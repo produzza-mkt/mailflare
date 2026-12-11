@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
-import { bootWorld, eventually, http, imapConnect, rawHttp, rawMessage, root, skipReason, sleep, smtpDeliver, TenantClient } from "./helpers/tenant-leak-world.mjs";
+import { bootWorld, contextErrors, eventually, http, imapConnect, rawHttp, rawMessage, root, skipReason, sleep, smtpDeliver, TenantClient } from "./helpers/tenant-leak-world.mjs";
 
 const require = createRequire(`${root}/package.json`);
 
@@ -389,6 +389,30 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 				b.ws.close();
 			}
 		});
+
+		test("a revision ping on the realtime socket is answered in the socket's own tenant", async () => {
+			// Socket events fire in the context of the connection, not of the upgrade request: the answer must still read
+			// the right tenant's data (and not close with 1011 because no tenant is in context).
+			const WebSocket = require("ws");
+			const ask = (t) => new Promise((resolve) => {
+				const ws = new WebSocket(`ws://127.0.0.1:${port()}/api/realtime`, { headers: { Host: t.host, Origin: `http://${t.host}`, Cookie: `ep_session=${t.admin.token}` } });
+				const timer = setTimeout(() => { ws.terminate(); resolve({ timeout: true }); }, 10_000);
+				ws.on("open", () => ws.send(JSON.stringify({ type: "ping", revision: null })));
+				ws.on("message", (data) => {
+					const text = data.toString();
+					if (!text.includes("revision")) return;
+					clearTimeout(timer);
+					ws.close();
+					resolve(JSON.parse(text));
+				});
+				ws.on("close", (code) => { clearTimeout(timer); resolve({ closed: code }); });
+				ws.on("error", () => resolve({ error: true }));
+			});
+			for (const t of [A, B]) {
+				const answer = await ask(t);
+				assert.equal(answer.type, "revision", `${t.host}: ${JSON.stringify(answer)}`);
+			}
+		});
 	});
 
 	describe("shared process state and caches", () => {
@@ -436,6 +460,21 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 				}
 			}
 			assert.deepEqual(failures, [], "B's host was served A's optimized icon (or the reverse)");
+		});
+
+		test("the Next image optimizer serves no app route through its host-blind cache, on any host", async () => {
+			// The app renders no next/image, so nothing legitimate needs /_next/image; an answer of 200 would mean a
+			// host-blind disk cache can hold tenant output again. Encoded and static sources are probed too.
+			const sources = ["/api/branding/icon", "/api/branding/icon?v=1", "%2Fapi%2Fbranding%2Ficon", "/icon-96.png", "/api/auth/me"];
+			const served = [];
+			for (const host of [A.host, B.host]) {
+				for (const source of sources) {
+					const path = `/_next/image?url=${source.includes("%") ? source : encodeURIComponent(source)}&w=64&q=75`;
+					const res = await http(port(), { host, path, headers: { Accept: "image/webp,*/*", Cookie: `ep_session=${(host === A.host ? A : B).admin.token}` } });
+					if (res.status === 200) served.push(`${host} ${source}: 200 ${res.headers["content-type"]}`);
+				}
+			}
+			assert.deepEqual(served, []);
 		});
 
 		test("failed logins on A do not lock out B (login rate limit)", async () => {
@@ -498,6 +537,19 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 			}
 		});
 
+		test("process-scoped admin routes (the shared server's update check and update) are not reachable by a tenant's primary admin", async () => {
+			// With GITHUB_UPDATE_* set on the process, GET used the operator's token and told any tenant admin how the
+			// shared server is set up; PATCH stored an auto-update choice for a server the tenant does not run.
+			const reached = [];
+			for (const path of ["/api/admin/update", "/api/admin/update/", "/api/admin//update", "/api/admin/update?x=1"]) {
+				for (const method of ["GET", "POST", "PATCH"]) {
+					const res = await A.admin.req(method, path, method === "GET" ? {} : { body: { autoUpdate: true, channel: "release" } });
+					if (res.status !== 404 && !(res.status >= 300 && res.status < 400)) reached.push(`${method} ${path}: ${res.status} ${res.text.slice(0, 120)}`);
+				}
+			}
+			assert.deepEqual(reached, []);
+		});
+
 		test("search and export in A never return B's mail", async () => {
 			const ownExport = await A.admin.get(`/api/export/messages?mailboxId=${A.adminMailbox.id}`);
 			assert.equal(ownExport.status, 200, `control: A exports its own mailbox: ${ownExport.status} ${ownExport.text.slice(0, 200)}`);
@@ -536,5 +588,10 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 				for (const needle of [A.id, B.id, A.domain, B.domain, "Collide"]) assert.ok(!res.text.includes(needle), `${host}${path}: ${res.text}`);
 			}
 		});
+	});
+
+	// Last: everything above ran; anything that touched tenant data outside a tenant shows in the server log.
+	test("no tenant code ran outside a tenant context (server log)", () => {
+		assert.deepEqual(contextErrors(world), []);
 	});
 });

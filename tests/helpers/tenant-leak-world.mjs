@@ -18,10 +18,24 @@ import { connectSmtpPlain, connectSmtpTls } from "./smtp-client.mjs";
 export const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const serverPath = join(root, "dist", "server.mjs");
 export const cliPath = join(root, "dist", "tenancy-cli.mjs");
-/** Why a suite skips: no built server. `node:test` prints it next to every skipped test. */
-export const skipReason = existsSync(serverPath) && existsSync(cliPath)
-	? false
-	: "dist/server.mjs is not built (node scripts/generate-docs-bundle.mjs && MAILFLARE_RUNTIME=node npx next build && node scripts/build-server.mjs)";
+/**
+ * Why a suite skips. The suites boot three servers (about three minutes), so they are opt-in: plain
+ * `node --test tests/*.test.mjs` skips them. Run them with `MAILFLARE_TENANT_LEAK=1 node --test tests/tenant-leak-*.test.mjs`
+ * after a build. `node:test` prints the reason next to every skipped test.
+ */
+export const skipReason = !["1", "true", "yes"].includes((process.env.MAILFLARE_TENANT_LEAK ?? "").toLowerCase())
+	? "opt-in: MAILFLARE_TENANT_LEAK=1 node --test tests/tenant-leak-*.test.mjs (boots the built server three times)"
+	: existsSync(serverPath) && existsSync(cliPath)
+		? false
+		: "dist/server.mjs is not built (node scripts/generate-docs-bundle.mjs && MAILFLARE_RUNTIME=node npx next build && node scripts/build-server.mjs)";
+
+/**
+ * Lines of the server log that show tenant code running outside any tenant's context. The server logs every
+ * TenantContextError where it is created (src/lib/tenancy), so one swallowed by its caller still shows here.
+ */
+export function contextErrors(world) {
+	return world.server.log().split(/\r?\n/).filter((line) => /TenantContextError|No tenant in context/.test(line));
+}
 
 // A throwaway self-signed certificate for localhost / 127.0.0.1 (test-only key, valid until 2126).
 export const TEST_KEY = `-----BEGIN PRIVATE KEY-----

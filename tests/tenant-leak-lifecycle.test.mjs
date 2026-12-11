@@ -3,10 +3,11 @@
 //
 // Run: node --test tests/tenant-leak-lifecycle.test.mjs   (skips when dist/server.mjs is not built)
 import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 import { domainToASCII } from "node:url";
-import { bootWorld, eventually, http, imapConnect, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
+import { bootWorld, contextErrors, eventually, http, imapConnect, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
 
 const require = createRequire(`${root}/package.json`);
 
@@ -15,6 +16,7 @@ let A;
 let B;
 let realtimeAfterSuspend = null;
 let imapAfterSuspend = null;
+let eventStreamAfterSuspend = null;
 
 const addDomain = (t, hostname) => t.admin.post("/api/domains", { hostname, skipDns: true });
 
@@ -67,13 +69,47 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			assert.equal(res.status, 400, `A claimed beta.test while B holds corp.beta.test: ${res.status} ${res.text.slice(0, 200)}`);
 		});
 
-		test("A claiming B's web host name as a mail domain does not take over that host", async (t) => {
-			const claim = await addDomain(A, "webmail.beta-corp.test");
-			t.diagnostic(`A adds mail domain webmail.beta-corp.test (B's HTTP host): ${claim.status} ${claim.text.slice(0, 120)}`);
+		test("A cannot claim B's web host name (or its parent or a child of it) as a mail domain, so autoconfig.<B's host> never serves A", async () => {
+			for (const hostname of ["webmail.beta-corp.test", "beta-corp.test", "x.webmail.beta-corp.test"]) {
+				const claim = await addDomain(A, hostname);
+				assert.equal(claim.status, 400, `A adds mail domain ${hostname} (related to B's HTTP host): ${claim.status} ${claim.text.slice(0, 120)}`);
+			}
 			const res = await http(world.port, { host: "webmail.beta-corp.test", path: "/api/auth/me", headers: { Cookie: `ep_session=${B.admin.token}` } });
 			assert.equal(res.status, 200, "B's host no longer serves B");
-			const autoconfig = await http(world.port, { host: "autoconfig.webmail.beta-corp.test", path: "/api/auth/me", headers: { Cookie: `ep_session=${A.admin.token}` } });
-			t.diagnostic(`autoconfig.webmail.beta-corp.test with A's session: ${autoconfig.status} (200 means A's app answers there)`);
+			for (const prefix of ["autoconfig", "autodiscover", "mta-sts"]) {
+				const served = await http(world.port, { host: `${prefix}.webmail.beta-corp.test`, path: "/api/auth/me", headers: { Cookie: `ep_session=${A.admin.token}` } });
+				assert.notEqual(served.status, 200, `${prefix}.webmail.beta-corp.test answers with A's app`);
+			}
+		});
+
+		test("the operator CLI refuses cross-tenant parent/child claims of domains and hosts unless forced", async () => {
+			const refused = (args) => assert.throws(() => world.cli(args), /another tenant/, args.join(" "));
+			refused(["domain", "add", A.id, `sub.${B.domain}`]);
+			refused(["domain", "add", A.id, "beta.test"]);
+			refused(["domain", "add", A.id, "webmail.beta-corp.test"]);
+			refused(["host", "add", A.id, `mail.${B.domain}`]);
+			refused(["host", "add", A.id, `mta-sts.${B.domain}`]);
+			// The operator may force it (a deliberate split of a zone between tenants), and release it again.
+			assert.match(world.cli(["domain", "add", A.id, `forced.${B.domain}`, "--force"]), /now belongs to tenant alpha/);
+			assert.match(world.cli(["domain", "remove", A.id, `forced.${B.domain}`]), /released/);
+		});
+
+	});
+
+	describe("setup links", () => {
+		test("a setup link expires, and setup-link issues a new one that replaces it", async () => {
+			const created = world.cli(["create", "delta", "--host", "d.test", "--setup-valid", "0.0008"]);
+			const first = created.match(/__mailflare_setup=([A-Za-z0-9_-]+)/)?.[1];
+			assert.ok(first, created);
+			assert.match(created, /expires/i);
+			await sleep(4000);
+			const expired = await http(world.port, { host: "d.test", path: `/?__mailflare_setup=${first}` });
+			assert.equal(expired.status, 404, "an expired setup link still opens setup");
+			const reissued = world.cli(["setup-link", "delta", "--host", "d.test", "--valid", "1"]).match(/__mailflare_setup=([A-Za-z0-9_-]+)/)?.[1];
+			assert.ok(reissued);
+			const fresh = await http(world.port, { host: "d.test", path: `/?__mailflare_setup=${reissued}` });
+			assert.equal(fresh.status, 303, "the re-issued link does not work");
+			assert.equal((await http(world.port, { host: "d.test", path: `/?__mailflare_setup=${first}` })).status, 404, "the old link works again");
 		});
 	});
 
@@ -98,6 +134,20 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			await submission.reply();
 			await submission.cmd("EHLO client.example");
 			assert.equal((await submission.authPlain(`admin@${A.domain}`, A.appPassword)).code, 235);
+
+			// A JMAP event stream (server-sent events) of A: a long-lived HTTP response that must end with the tenant.
+			let sseClosedAt = null;
+			const sse = await new Promise((resolve, reject) => {
+				const req = httpRequest({ host: "127.0.0.1", port: world.port, path: "/jmap/eventsource?types=*&closeafter=no&ping=10", headers: { Host: A.host, Accept: "text/event-stream", Authorization: `Basic ${Buffer.from(`admin@${A.domain}:${A.appPassword}`).toString("base64")}` }, agent: false, setHost: false }, (res) => {
+					res.on("data", () => {});
+					res.on("close", () => { sseClosedAt ??= Date.now(); });
+					res.on("error", () => { sseClosedAt ??= Date.now(); });
+					resolve({ req, status: res.statusCode });
+				});
+				req.on("error", reject);
+				req.end();
+			});
+			assert.equal(sse.status, 200, "A's JMAP event stream did not open");
 
 			const suspendedAt = Date.now();
 			world.cli(["suspend", A.id]);
@@ -125,9 +175,11 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			imap.write("DONE\r\n");
 			let lastOk = null;
 			let ending = "still answering OK after 40 s";
+			let transcript = "";
 			while (Date.now() - suspendedAt < 40_000) {
 				try {
 					const res = await imap.cmd("UID FETCH 1:* (BODY.PEEK[HEADER.FIELDS (SUBJECT)])", { ms: 10_000 });
+					transcript += res.text;
 					for (const needle of ["tenants", "TenantContext", "dist\\", "server.mjs"]) assert.ok(!res.text.includes(needle), `post-suspend IMAP answer leaks ${needle}: ${res.text}`);
 					if (res.status !== "OK") { ending = `${res.status} ${res.detail}`; break; }
 					lastOk = Date.now() - suspendedAt;
@@ -137,14 +189,18 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 				}
 				await sleep(1000);
 			}
-			imapAfterSuspend = { lastOk, ending };
-			t.diagnostic(`open IMAP session of A after suspend: last OK read at ${lastOk ?? "never"} ms, then: ${ending}`);
+			transcript += imap.buffer;
+			imapAfterSuspend = { lastOk, ending, bye: /\* BYE/.test(transcript), serverbug: /SERVERBUG|Internal error/.test(transcript) };
+			t.diagnostic(`open IMAP session of A after suspend: last OK read at ${lastOk ?? "never"} ms, then: ${ending}; BYE seen: ${imapAfterSuspend.bye}`);
 			imap.end();
 
 			// "A suspended tenant's background jobs and runtime stop within about 15 seconds": its realtime socket too.
-			await eventually(() => wsClosedAt !== null, { ms: 30_000, every: 500 });
+			await eventually(() => wsClosedAt !== null && sseClosedAt !== null, { ms: 30_000, every: 500 });
 			t.diagnostic(`realtime socket of A: ${wsClosedAt === null ? "still open 30 s after suspend" : `closed after ${wsClosedAt - suspendedAt} ms`}`);
+			t.diagnostic(`JMAP event stream of A: ${sseClosedAt === null ? "still open 30 s after suspend" : `closed after ${sseClosedAt - suspendedAt} ms`}`);
 			realtimeAfterSuspend = wsClosedAt === null ? "open" : `closed after ${wsClosedAt - suspendedAt} ms`;
+			eventStreamAfterSuspend = sseClosedAt === null ? "open" : `closed after ${sseClosedAt - suspendedAt} ms`;
+			sse.req.destroy();
 
 			world.cli(["activate", A.id]);
 			assert.ok(await eventually(async () => (await http(world.port, { host: A.host, path: "/api/auth/me", headers: { Cookie: `ep_session=${A.admin.token}` } })).status === 200, { ms: 30_000 }));
@@ -157,14 +213,44 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			assert.deepEqual(burst.filter(Boolean), []);
 		});
 
-		test("LIFECYCLE (not a leak): A's open IMAP session stops serving A's mail within 20 s of suspension (the runtime stops within about 15 s)", () => {
+		test("LIFECYCLE (not a leak): A's open IMAP session stops serving A's mail within 20 s of suspension and ends with a clean BYE", () => {
 			assert.notEqual(imapAfterSuspend, null, "the suspension test did not run");
 			assert.ok(imapAfterSuspend.lastOk === null || imapAfterSuspend.lastOk < 20_000, `last OK read ${imapAfterSuspend.lastOk} ms after suspend, then ${imapAfterSuspend.ending}`);
+			assert.equal(imapAfterSuspend.serverbug, false, `the session ended with an internal error: ${imapAfterSuspend.ending}`);
+			assert.equal(imapAfterSuspend.bye, true, `no * BYE before the session ended: ${imapAfterSuspend.ending}`);
 		});
 
 		test("LIFECYCLE (not a leak): A's open realtime WebSocket is closed when A is suspended", () => {
 			assert.notEqual(realtimeAfterSuspend, null, "the suspension test did not run");
 			assert.notEqual(realtimeAfterSuspend, "open", "A's realtime WebSocket stayed open 30 s into the suspension");
 		});
+
+		test("LIFECYCLE (not a leak): A's open JMAP event stream is closed when A is suspended", () => {
+			assert.notEqual(eventStreamAfterSuspend, null, "the suspension test did not run");
+			assert.notEqual(eventStreamAfterSuspend, "open", "A's JMAP event stream stayed open 30 s into the suspension");
+		});
+
+		test("config set, then suspend and activate back to back: the runtime is torn down and reopened with the new setting", async () => {
+			const plan = async () => (await A.admin.json("GET", "/api/licenses")).license.plan;
+			assert.equal(await plan(), "pro");
+			const mark = world.server.log().length;
+			world.cli(["config", "set", A.id, "MAILFLARE_LICENSE_PLAN=team"]);
+			world.cli(["suspend", A.id]);
+			world.cli(["activate", A.id]);
+			const live = await eventually(async () => {
+				const res = await A.admin.get("/api/licenses");
+				return res.status === 200 && res.json()?.license?.plan === "team";
+			}, { ms: 30_000 });
+			const log = world.server.since(mark);
+			assert.ok(live, `the new plan never applied; log since: ${log.slice(-1500)}`);
+			assert.match(log, /Tenant alpha: closed/, "A's old runtime was never closed");
+			// B was never touched.
+			assert.equal((await B.admin.json("GET", "/api/licenses")).license.plan, "pro");
+		});
+	});
+
+	// Last: everything above ran; anything that touched tenant data outside a tenant shows in the server log.
+	test("no tenant code ran outside a tenant context (server log)", () => {
+		assert.deepEqual(contextErrors(world), []);
 	});
 });

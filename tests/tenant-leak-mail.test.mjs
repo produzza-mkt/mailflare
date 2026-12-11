@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { after, before, describe, test } from "node:test";
-import { bootWorld, eventually, http, imapConnect, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
+import { bootWorld, contextErrors, eventually, http, imapConnect, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
 
 const require = createRequire(`${root}/package.json`);
 
@@ -16,6 +16,9 @@ let world;
 let A;
 let B;
 const sinks = {};
+// Both tenants get the same INBOUND_WEBHOOK_SECRET on purpose: an operator copying one value into every tenant must
+// not give them a shared signing key (forwarding-loop marker, undo tokens, OIDC state, calendar confirmations).
+const SHARED_OPERATOR_SECRET = "shared-operator-secret-0123456789abcdef";
 
 async function freePort() {
 	return new Promise((resolve) => {
@@ -64,8 +67,8 @@ describe("tenant leak: mail protocols", { skip: skipReason, timeout: 600_000 }, 
 		sinks.b = await startSink();
 		world = await bootWorld({
 			configure: (cli) => {
-				cli(["config", "set", "alpha", `SMTP_URL=smtp://127.0.0.1:${sinks.a.port}`, "APP_URL=http://a.test"]);
-				cli(["config", "set", "beta", `SMTP_URL=smtp://127.0.0.1:${sinks.b.port}`, "APP_URL=http://b.test"]);
+				cli(["config", "set", "alpha", `SMTP_URL=smtp://127.0.0.1:${sinks.a.port}`, "APP_URL=http://a.test", `INBOUND_WEBHOOK_SECRET=${SHARED_OPERATOR_SECRET}`]);
+				cli(["config", "set", "beta", `SMTP_URL=smtp://127.0.0.1:${sinks.b.port}`, "APP_URL=http://b.test", `INBOUND_WEBHOOK_SECRET=${SHARED_OPERATOR_SECRET}`]);
 			},
 		});
 		A = world.a;
@@ -265,20 +268,43 @@ describe("tenant leak: mail protocols", { skip: skipReason, timeout: 600_000 }, 
 	});
 
 	describe("inbound SMTP", () => {
-		test("one transaction to both tenants: each stores its own recipient only, no envelope of the other", async () => {
+		test("one transaction to both tenants: the other tenant's recipients are deferred (452 4.5.3) and retried apart; each stores exactly one copy, no envelope of the other", async () => {
+			// DATA has one reply for the whole transaction. With recipients of two tenants in it, B's refusal (550) or
+			// failure (451) would be reported for A's already stored copy too, and the sender's retry would duplicate it.
+			// So one transaction carries recipients of one tenant only, the way an MTA defers "too many recipients".
 			const subject = `Both tenants ${Date.now()}`;
 			const raw = rawMessage({ from: "multi@sender.example", to: "undisclosed-recipients:;", subject, body: "multi" });
-			const replies = await smtpDeliver(world.server.ports.smtp, { from: "multi@sender.example", to: [`admin@${A.domain}`, `admin@${B.domain}`, `user@${B.domain}`], raw });
-			assert.deepEqual(replies.rcpt.map((r) => r.code), [250, 250, 250]);
-			assert.equal(replies.end.code, 250);
+			const first = await smtpDeliver(world.server.ports.smtp, { from: "multi@sender.example", to: [`admin@${A.domain}`, `admin@${B.domain}`, `user@${B.domain}`], raw });
+			assert.deepEqual(first.rcpt.map((r) => r.code), [250, 452, 452]);
+			assert.match(first.rcpt[1].text, /4\.5\.3/);
+			assert.equal(first.end.code, 250);
+			// The sending MTA's retry: the deferred recipients, in a transaction of their own.
+			const retry = await smtpDeliver(world.server.ports.smtp, { from: "multi@sender.example", to: [`admin@${B.domain}`, `user@${B.domain}`], raw });
+			assert.deepEqual(retry.rcpt.map((r) => r.code), [250, 250]);
+			assert.equal(retry.end.code, 250);
 			for (const [t, other] of [[A, B], [B, A]]) {
 				const message = await eventually(async () => (await inbox(t)).find((m) => m.subject === subject), { ms: 30_000 });
 				assert.ok(message, `${t.id} did not get it`);
+				await sleep(1500);
+				assert.equal((await inbox(t)).filter((m) => m.subject === subject).length, 1, `${t.id} stored it more than once`);
 				const detail = await t.admin.json("GET", `/api/messages/${message.id}`);
 				const original = await t.admin.get(`/api/messages/${message.id}/original`);
 				const text = `${JSON.stringify(detail)}\n${original.text}`;
 				assert.ok(!text.includes(other.domain), `${t.id}'s copy names ${other.domain}: ${text.slice(0, 600)}`);
 			}
+		});
+
+		test("a reject rule of B never turns a transaction that A already stored into a 550", async () => {
+			// B refuses mail from this sender at RCPT; A's recipient in the same transaction is accepted and stored once.
+			const sender = `blocked-${Date.now()}@sender.example`;
+			const rule = await B.admin.req("POST", "/api/routing-rules/domain", { body: { domainId: B.domainId, matchField: "sender", matchOperator: "exact", matchValue: sender, action: "reject", rejectReason: "Blocked by B" } });
+			assert.ok(rule.status < 300, `B's reject rule: ${rule.status} ${rule.text.slice(0, 200)}`);
+			const subject = `B rejects ${Date.now()}`;
+			const replies = await smtpDeliver(world.server.ports.smtp, { from: sender, to: [`admin@${A.domain}`, `admin@${B.domain}`], raw: rawMessage({ from: sender, to: `admin@${A.domain}`, subject }) });
+			assert.equal(replies.rcpt[0].code, 250);
+			assert.ok(replies.rcpt[1].code >= 400, `B's recipient: ${replies.rcpt[1].text}`);
+			assert.equal(replies.end.code, 250, `A's stored copy reported as failed: ${replies.end?.text}`);
+			assert.ok(await eventually(async () => (await inbox(A)).some((m) => m.subject === subject), { ms: 30_000 }));
 		});
 
 		test("recipient domains route by owner regardless of case; unknown domains are refused like a foreign domain", async () => {
@@ -292,6 +318,27 @@ describe("tenant leak: mail protocols", { skip: skipReason, timeout: 600_000 }, 
 	});
 
 	describe("outbound tokens", () => {
+		test("tenants given the same operator secret still sign with different keys (forwarding-loop marker)", async () => {
+			// The marker is an HMAC over Message-ID and From, keyed with the install's signing secret: with a shared key,
+			// B would accept A's marker as its own and stop forwarding mail that A forwarded (or the reverse).
+			for (const t of [A, B]) {
+				const res = await t.user.req("PATCH", "/api/settings/forwarding", { body: { forwardingEmail: `fwd-${t.id}@external.example`, password: "Collide-User-456" } });
+				assert.equal(res.status, 200, `${t.id} forwarding: ${res.status} ${res.text}`);
+			}
+			const messageId = `<marker-${Date.now()}@sender.example>`;
+			const markers = {};
+			for (const t of [A, B]) {
+				const before = (t === A ? sinks.a : sinks.b).messages.length;
+				const raw = rawMessage({ from: "marker@sender.example", to: `user@${t.domain}`, subject: "Marker probe" }).replace(/^Message-ID: .*$/m, `Message-ID: ${messageId}`);
+				assert.equal((await smtpDeliver(world.server.ports.smtp, { from: "marker@sender.example", to: `user@${t.domain}`, raw })).end?.code, 250);
+				const forwarded = await eventually(() => (t === A ? sinks.a : sinks.b).messages.slice(before).find((m) => m.raw.includes(messageId)), { ms: 30_000 });
+				assert.ok(forwarded, `${t.id} did not forward; log: ${world.server.log().slice(-1500)}`);
+				markers[t.id] = forwarded.raw.match(/^X-Mailflare-Forwarded: *(\S+)/im)?.[1];
+				assert.ok(markers[t.id], `${t.id}'s forward carries no marker`);
+			}
+			assert.notEqual(markers[A.id], markers[B.id], "A and B produced the same signed marker: they share a signing key");
+		});
+
 		test("a password-reset token minted on A is refused on B (and still valid on A)", async () => {
 			const before = sinks.a.messages.length;
 			const res = await http(world.port, { method: "POST", host: A.host, path: "/api/auth/password-reset/request", body: { email: `admin@${A.domain}` } });
@@ -330,5 +377,10 @@ describe("tenant leak: mail protocols", { skip: skipReason, timeout: 600_000 }, 
 				assert.equal(res.status, 401, JSON.stringify(headers));
 			}
 		});
+	});
+
+	// Last: everything above ran; anything that touched tenant data outside a tenant shows in the server log.
+	test("no tenant code ran outside a tenant context (server log)", () => {
+		assert.deepEqual(contextErrors(world), []);
 	});
 });
