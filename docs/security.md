@@ -47,7 +47,7 @@ An **app password** lets a mail or calendar app sign in without your password or
 
 - Creating one needs a fresh identity check (password plus code, or passkey). So does an API key with the `jmap` scope.
 - 16 random characters, shown once, stored only as a SHA-256 hash.
-- Limited to chosen protocols (JMAP, and calendar and contacts when an admin turned a sync switch on) and mailboxes. It cannot open the web app or call `/api`.
+- Limited to chosen protocols (JMAP; calendar and contacts when an admin turned a sync switch on; IMAP and SMTP submission when the self-hosted listeners are on) and mailboxes. It cannot open the web app or call `/api`.
 - Exception: the mobile routes `/api/mobile/push` and `/api/mobile/avatar` accept the `jmap` scope, without the HTTPS check or guess limit.
 
 ### HTTPS
@@ -71,6 +71,27 @@ An **app password** lets a mail or calendar app sign in without your password or
 - 600 requests a minute per password (then 503 with `Retry-After`).
 - Writes (`PUT`, `DELETE`) also spend 120 a minute per user on their own limiter, `DAV_WRITE_RATE_LIMIT` (503 with `Retry-After`); without the binding writes are not limited.
 - Per user: 50 MB of calendar data and 5000 contacts or 20 MB of cards. A write past a limit gets 507; replacing a resource with a smaller one is always allowed.
+
+### IMAP and SMTP submission (self-hosted)
+
+Off by default (`IMAP_ENABLED`, `SUBMISSION_ENABLED`; Docker/Node only). Setup and proxy notes: [Docker](deploy-docker.md#mail-apps-imap-and-smtp-submission-optional).
+
+- **Login.** Only app passwords with the `imap` or `submission` protocol, never the account password (`LOGIN`/`AUTHENTICATE PLAIN` on IMAP, `AUTH PLAIN`/`LOGIN` on SMTP). The user name must be an address of a mailbox the key covers.
+- **TLS.** No password travels without TLS. Ports 993 and 465 are TLS from the first byte, and 143/587 offer no login mechanism until STARTTLS. Plain login exists only for local tests on a loopback bind. TLS 1.2 is the minimum, and the certificate is `SMTP_TLS_KEY`/`SMTP_TLS_CERT`, re-read every 10 minutes.
+- **Guessing.** Wrong passwords share the app-password guess budget with CalDAV and JMAP: 10 a minute per client address (IPv6 by /64). Each failure is answered after one second. Five failed logins end an IMAP connection and three end an SMTP one. A connection must log in within 2 minutes (IMAP) or 30 seconds (SMTP). **Behind a TCP proxy every client shares the proxy's address**, and so one budget; publish the ports directly.
+- **Connections and size.**
+  - IMAP: 500 connections per process, 30 per address and 20 per account. Lines, literals and queued commands are capped, as is the command rate (100/s). Each FETCH may return at most 128 MB.
+  - IMAP uploads (APPEND) are capped at `IMAP_MAX_MESSAGE_SIZE`, and the process spends at most 512 MiB on them at once.
+  - Idle timeout: 60 s before login and 30 min after.
+  - Submission: 100 connections per process and 10 per address. Message data has a process-wide memory budget, and messages are capped at 36 MiB.
+- **Revocation.** The key is re-checked every minute and before every write (IMAP) or every message (SMTP). Revoking it or disabling the user ends the session. Removing a sharing ends access to that mailbox at the next command.
+- **Not a relay.** Nothing is accepted before login. `MAIL FROM` and the `From` header must be addresses the login may send as. Mail goes through the web app's sending code (provider, DKIM, suppression list, limits, Sent copy). There are per-account hourly caps (`SUBMISSION_MAX_PER_HOUR`, `SUBMISSION_MAX_RECIPIENTS_PER_HOUR`), at most 50 recipients and 60 transactions a minute per connection. An `email.submit` audit entry is written.
+- **Permissions.** These are the web app's, re-checked per command:
+  - read-only shared mailboxes stay read-only;
+  - moving or expunging mail needs full access;
+  - other users' private drafts are invisible.
+- **Authentication results.** A message added by a mail app (APPEND, COPY) keeps the bytes the app sent, so its `Authentication-Results` headers are not trusted. Mailflare shows SPF/DKIM/DMARC only for messages it received itself.
+- **Logs.** Each failed login writes one line (`IMAP login failed ip=… reason=…`) for fail2ban; passwords are never logged. Successful logins write an audit entry at most once an hour per key and address.
 
 ### When keys are revoked
 
