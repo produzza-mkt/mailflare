@@ -23,6 +23,10 @@ function uploadSources(env = process.env): string[] {
 
 const nextConfig: NextConfig = {
 	distDir: runtime === "node" ? ".next-node" : undefined,
+	// Self-hosted: no image optimizer. The app renders no next/image, and /_next/image keeps its results on disk keyed
+	// by URL and width, not by host, for hours and across restarts: with several tenants (docs/multi-tenancy.md) one
+	// tenant's /api/branding/icon would be served on every host. Unoptimized, Next answers /_next/image with 404.
+	...(runtime === "node" ? { images: { unoptimized: true } } : {}),
 	turbopack: {
 		root: import.meta.dirname,
 		resolveAlias: runtime === "node"
