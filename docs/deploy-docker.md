@@ -334,6 +334,12 @@ Details and an Authentik walkthrough: [single sign-on](sso-oidc.md). Everything 
 | `OIDC_DISABLE_PASSWORD_LOGIN` | unset | `1` turns password sign-in and password reset off for everyone except the primary admin. |
 | `OIDC_TRUST_MFA` | unset | `1` counts the provider's sign-in as the second step for accounts that require one. |
 
+## Several installs in one container (optional)
+
+Set `MAILFLARE_TENANCY=1` and `MAILFLARE_TENANCY_KEY` to serve several independent installs (tenants) from one
+container, each on its own host names and mail domains. Tenants are managed with `node dist/tenancy-cli.mjs`, and an
+existing install can be adopted as the first tenant. See [multi-tenancy](multi-tenancy.md).
+
 ## Run without Docker
 
 Needs Node.js 22.

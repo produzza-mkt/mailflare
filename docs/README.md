@@ -7,6 +7,7 @@ Guides for setting up and running Mailflare. Looking for how to use the app? See
 - [Deployment and configuration](deployment.md)
 - [Deploying to Cloudflare](deploy-cloudflare.md)
 - [Self-hosting with Docker](deploy-docker.md)
+- [Multi-tenancy (several installs in one server)](multi-tenancy.md)
 - [Deploying to Vercel](deploy-vercel.md)
 - [Databases](databases.md)
 - [Troubleshooting](troubleshooting.md)

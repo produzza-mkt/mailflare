@@ -40,7 +40,7 @@ export async function startTenancy(options: { processEnv?: EnvSource; dataDir?: 
 	});
 	prefixConsole();
 	const ignored = ignoredProcessVariables(processEnv);
-	if (ignored.length) console.warn(`Tenancy: these variables are per tenant and their process values are ignored: ${ignored.join(", ")}. Set them per tenant (mailflare-tenant config set).`);
+	if (ignored.length) console.warn(`Tenancy: these variables are per tenant and their process values are ignored: ${ignored.join(", ")}. Set them per tenant (node dist/tenancy-cli.mjs config set).`);
 	const manager = new TenantManager({ registry, processEnv, migrationsDir: options.migrationsDir, start: options.start, imapNotifier: options.imapNotifier });
 	const results = await manager.startAll();
 	for (const result of results) {
