@@ -75,6 +75,7 @@ export function createNodeRuntime(): NodeRuntime {
 		APP_URL: optional("APP_URL")?.replace(/\/$/, ""),
 		// Whether a reverse proxy sits in front: its x-forwarded-proto is then trusted (server/index.ts).
 		TRUST_PROXY: optional("TRUST_PROXY"),
+		MAILFLARE_LICENSE_PLAN: optional("MAILFLARE_LICENSE_PLAN"),
 		INBOUND_WEBHOOK_SECRET: optional("INBOUND_WEBHOOK_SECRET"),
 		BACKUP_RECOVERY_SECRET: optional("BACKUP_RECOVERY_SECRET"),
 		// Resend provider settings (src/lib/email/outbound-provider.ts, resend-api.ts): the key fallback and a

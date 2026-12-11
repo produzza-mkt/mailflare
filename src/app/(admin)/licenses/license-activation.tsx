@@ -85,9 +85,11 @@ export function LicenseActivation({ children }: { children?: ReactNode }) {
 							{t("licenses.activatedBody", { plan: formatLicensePlan(license.plan, t) })}
 						</p>
 						<p className="mt-1 text-sm text-neutral-500">{license.seatLimit === null ? t("licenses.seatsUnlimited") : t("licenses.seats", { limit: license.seatLimit })}</p>
-						<Button type="button" variant="outline" className="mt-5" onClick={() => void submit("deactivate")} disabled={action !== null}>
-							{action === "deactivate" ? t("licenses.deactivating") : t("licenses.deactivate")}
-						</Button>
+						{!license.managedByEnv && (
+							<Button type="button" variant="outline" className="mt-5" onClick={() => void submit("deactivate")} disabled={action !== null}>
+								{action === "deactivate" ? t("licenses.deactivating") : t("licenses.deactivate")}
+							</Button>
+						)}
 						{status && <p role="status" className="mt-3 text-sm text-neutral-500">{status}</p>}
 					</div>
 				</CardContent>

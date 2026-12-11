@@ -5,6 +5,7 @@ import {
 	getLicenseErrorResponse,
 	getLicenseInstanceUrl,
 	parseLicenseKeyRequest,
+	rejectManagedLicense,
 	requireLicenseAdmin,
 } from "../utils";
 
@@ -12,6 +13,8 @@ export async function POST(request: Request) {
 	const env = getEnv();
 	const forbidden = await requireLicenseAdmin(env, request);
 	if (forbidden) return forbidden;
+	const managed = rejectManagedLicense(env);
+	if (managed) return managed;
 
 	try {
 		const { licenseKey } = await parseLicenseKeyRequest(request);
