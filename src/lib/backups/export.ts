@@ -4,14 +4,14 @@ import type { BackupTableGroupId, DatabaseBackupDocument, DatabaseBackupTable, D
 import { mergeLegacyMessageBodies } from "./utils";
 import { BACKUP_TABLE_GROUPS, getSelectedBackupTables } from "./table-groups";
 
-export const BACKUP_TABLES: DatabaseBackupTable[] = ["users", "user_compose_preferences", "domains", "primary_domain", "domain_tracking_hosts", "email_suppressions", "domain_deliverability", "mailboxes", "mailbox_access", "contacts", "contact_details", "dav_collections", "dav_cards", "folders", "conversation_labels", "mailbox_promotion_settings", "mailbox_sender_preferences", "api_keys", "messages", "message_attachments", "shared_attachment_links", "outbound_jobs", "message_tracking", "message_opens", "follow_ups", "conversation_notes", "routing_rules", "webhooks", "webhook_deliveries", "sessions", "audit_logs", "backup_settings", "backups", "app_settings", "deliverability_reports", "dmarc_daily_stats", "tls_daily_stats", "deliverability_alerts", "license_settings", "email_templates", "calendar_events", "dav_calendar_objects", "calendar_event_overrides", "calendar_occurrence_responses", "calendar_invite_tombstones", "booking_events", "booking_confirmation_templates", "auto_reply_deliveries", "spam_token_stats", "spam_reputation", "spam_feedback", "mailbox_aliases", "password_reset_tokens", "mfa_recovery_codes", "login_challenges", "passkey_credentials", "mailbox_agent_settings", "agent_conversations", "agent_chat_messages", "mcp_credentials", "agent_jobs", "agent_draft_metadata", "agent_send_approvals", "mcp_key_mailboxes", "ai_usage", "drive_items", "drive_upload_parts", "drive_shares"];
+export const BACKUP_TABLES: DatabaseBackupTable[] = ["users", "user_compose_preferences", "domains", "primary_domain", "domain_tracking_hosts", "email_suppressions", "domain_deliverability", "mailboxes", "mailbox_access", "contacts", "contact_details", "dav_collections", "dav_cards", "folders", "conversation_labels", "mailbox_promotion_settings", "mailbox_sender_preferences", "api_keys", "messages", "message_attachments", "imap_message_flags", "shared_attachment_links", "outbound_jobs", "message_tracking", "message_opens", "follow_ups", "conversation_notes", "routing_rules", "webhooks", "webhook_deliveries", "sessions", "audit_logs", "backup_settings", "backups", "app_settings", "deliverability_reports", "dmarc_daily_stats", "tls_daily_stats", "deliverability_alerts", "license_settings", "email_templates", "calendar_events", "dav_calendar_objects", "calendar_event_overrides", "calendar_occurrence_responses", "calendar_invite_tombstones", "booking_events", "booking_confirmation_templates", "auto_reply_deliveries", "spam_token_stats", "spam_reputation", "spam_feedback", "mailbox_aliases", "password_reset_tokens", "mfa_recovery_codes", "login_challenges", "passkey_credentials", "mailbox_agent_settings", "agent_conversations", "agent_chat_messages", "mcp_credentials", "agent_jobs", "agent_draft_metadata", "agent_send_approvals", "mcp_key_mailboxes", "ai_usage", "drive_items", "drive_upload_parts", "drive_shares"];
 /**
  * Tables every backup document must contain. Tables added to BACKUP_TABLES
  * after the format shipped are absent from older documents, so they stay
  * optional here and are filled in as empty on restore.
  */
 /** Added by migrations 0068 and later; databases that have not applied them yet back up and restore without them. */
-const LATER_MIGRATION_TABLES: DatabaseBackupTable[] = ["primary_domain", "domain_tracking_hosts", "message_tracking", "message_opens", "follow_ups", "conversation_labels", "conversation_notes", "user_compose_preferences", "booking_confirmation_templates", "mailbox_promotion_settings", "mailbox_sender_preferences", "dav_collections", "dav_cards", "dav_calendar_objects", "email_suppressions", "domain_deliverability", "deliverability_reports", "dmarc_daily_stats", "deliverability_alerts", "tls_daily_stats", "contact_details", "mcp_credentials"];
+const LATER_MIGRATION_TABLES: DatabaseBackupTable[] = ["primary_domain", "domain_tracking_hosts", "message_tracking", "message_opens", "follow_ups", "conversation_labels", "conversation_notes", "user_compose_preferences", "booking_confirmation_templates", "mailbox_promotion_settings", "mailbox_sender_preferences", "dav_collections", "dav_cards", "dav_calendar_objects", "email_suppressions", "domain_deliverability", "deliverability_reports", "dmarc_daily_stats", "deliverability_alerts", "tls_daily_stats", "contact_details", "mcp_credentials", "imap_message_flags"];
 const REQUIRED_BACKUP_TABLES: DatabaseBackupTable[] = ["users", "domains", "mailboxes", "mailbox_access", "contacts", "folders", "mailbox_promotion_settings", "mailbox_sender_preferences", "api_keys", "messages", "message_attachments", "outbound_jobs", "routing_rules", "webhooks", "webhook_deliveries", "sessions", "audit_logs", "backup_settings", "backups", "app_settings", "license_settings"];
 /**
  * Insert batches: one `db.batch` is one D1 query and one transaction, so rows go in as large batches, bounded by
@@ -103,7 +103,28 @@ export const INTERNAL_TABLES = [
 	// let an already-used undo token be replayed, and the table is rewritten by
 	// the installation that owns the tokens.
 	"message_action_undo_claims",
+	// Derived IMAP state is rebuilt from `messages` by the IMAP process (UIDs,
+	// mod-sequences, expunge log, MIME cache). Restoring it would pair old UIDs with
+	// new message rows, so a restore clears it and clients resync under a new
+	// UIDVALIDITY. `imap_message_flags` is NOT here: answered, forwarded, deleted and
+	// keyword flags are set by mail clients and exist nowhere else, so it is backed up
+	// with the messages. Keep this list and IMAP_STATE_TABLES below in step.
+	"imap_mailbox_state",
+	"imap_folder_state",
+	"imap_uids",
+	"imap_expunged",
+	"imap_message_cache",
 ];
+
+/**
+ * The derived IMAP tables restore must empty. Only the mailbox, folder-state and cache
+ * tables cascade away with their parents; `imap_uids` and `imap_expunged` have no
+ * foreign key (a deleted message must still resolve to its UID), so without an
+ * explicit delete they would keep stale UIDs that collide with the re-created folders.
+ * `imap_message_flags` is user data and is restored from the backup instead.
+ */
+const IMAP_STATE_TABLES = ["imap_expunged", "imap_uids", "imap_message_cache", "imap_folder_state", "imap_mailbox_state"];
+const IMAP_VALIDITY_BATCH = 50;
 
 /**
  * Groups a document of this format version was expected to cover. Format 1
@@ -417,10 +438,15 @@ async function applyDatabaseBackup(db: D1Database, content: ArrayBuffer, options
 		const columns = columnsFor(table);
 		for (const row of document.tables[table] ?? []) createInsertStatement(db, dialect, table, row, columns);
 	}
+	// Derived IMAP state is not in the backup, and databases that have not applied the IMAP migration lack the tables.
+	// UIDVALIDITY must still never go backwards (a client that cached the old value would trust stale UIDs), so the old
+	// values are read before anything changes and written back, bumped, once the mailboxes exist again.
+	const imapTables = IMAP_STATE_TABLES.filter((table) => existing.has(table));
+	const priorValidity = existing.has("imap_folder_state") ? (await db.prepare("SELECT id, mailbox_id, folder_key, uidvalidity FROM imap_folder_state").all<{ id: string; mailbox_id: string; folder_key: string; uidvalidity: number }>()).results : [];
 	if (options.maxQueries !== undefined) {
 		const safety = recoveringKey ? { own: 0, queries: 0 } : await estimateBackupQueries(db);
 		const inserts = restoreTables.reduce((total, table) => total + insertBatches(document.tables[table] ?? []).length, 0);
-		const teardown = restoreTables.length + 4;
+		const teardown = restoreTables.length + 4 + imapTables.length + (priorValidity.length ? 1 + Math.ceil(priorValidity.length / IMAP_VALIDITY_BATCH) : 0);
 		// Table and column lookups above, the estimate itself and a margin for the audit entry that follows.
 		const total = 22 + safety.own + safety.queries + teardown + inserts;
 		if (total > options.maxQueries) throw new Error(`Restore refused: it needs about ${total} database queries (safety backup ${safety.queries}, teardown ${teardown}, inserts ${inserts}) and at most ${options.maxQueries} are allowed per request. Nothing was changed.`);
@@ -435,6 +461,7 @@ async function applyDatabaseBackup(db: D1Database, content: ArrayBuffer, options
 		}
 	}
 	try {
+		for (const table of imapTables) await db.prepare(`DELETE FROM ${table}`).run();
 		// Mark users deleted before removing them: the passkey trigger permits the
 		// cascade to remove the last credential only for an account that is being
 		// purged. Deleting users first also empties the table the restore inserts
@@ -455,6 +482,16 @@ async function applyDatabaseBackup(db: D1Database, content: ArrayBuffer, options
 				const statements = chunk.map((row) => createInsertStatement(db, dialect, table, row, columns));
 				// MySQL checks foreign keys per statement, so the batch suspends them for its own connection.
 				if (statements.length > 0) await db.batch(dialect === "mysql" ? [db.prepare("SET FOREIGN_KEY_CHECKS = 0"), ...statements, db.prepare("SET FOREIGN_KEY_CHECKS = 1")] : statements);
+			}
+		}
+		if (priorValidity.length) {
+			// Empty folders that remember only a UIDVALIDITY above every value clients have seen. The next sync fills them
+			// (a folder that no longer exists is dropped by the reconcile); nothing else about the old state survives.
+			const mailboxIds = new Set((await db.prepare("SELECT id FROM mailboxes").all<{ id: string }>()).results.map((row) => row.id));
+			const now = Math.floor(Date.now() / 1000);
+			const carried = priorValidity.filter((row) => mailboxIds.has(row.mailbox_id));
+			for (let index = 0; index < carried.length; index += IMAP_VALIDITY_BATCH) {
+				await db.batch(carried.slice(index, index + IMAP_VALIDITY_BATCH).map((row) => db.prepare("INSERT INTO imap_folder_state (id, mailbox_id, folder_key, uidvalidity, uid_next, highest_modseq) VALUES (?, ?, ?, ?, 1, 1)").bind(row.id, row.mailbox_id, row.folder_key, Math.max(now, Number(row.uidvalidity) + 1))));
 			}
 		}
 	} catch (error) {

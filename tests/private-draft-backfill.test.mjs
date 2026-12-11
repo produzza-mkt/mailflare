@@ -8,6 +8,8 @@ import { loadApp, sharedMailboxSeed } from "./helpers/real-db.mjs";
 // The security-hardening migration adds messages.private_draft and backfills it for existing rows:
 // every draft, and outbound mail in Trash, Archive or the inbox that was never submitted for sending.
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** Fork-only migrations (docs/fork-migrations.md): a reserved range that sorts after every upstream one. */
+const FORK_MIGRATION = /^9\d{3}_.*\.sql$/;
 const { app } = await loadApp("private-draft-backfill", `
 	export { currentChangeScope, emailChangesSince } from "./src/lib/jmap/changes.ts";
 `);
@@ -17,10 +19,12 @@ after(() => rmSync(staging, { recursive: true, force: true }));
 test("existing drafts, and moved never-sent outbound mail, become private; sent mail does not", async (t) => {
 	// A database as it was before the migration: everything up to it, applied.
 	const source = join(root, "drizzle", "migrations");
-	// 0103 reads the column 0090 adds, so it waits too.
+	// 0103 reads the column 0090 adds, so it waits too, and so do the fork's own migrations, which run after every
+	// upstream one and may read it as well (9003 does).
 	const later = ["0090_security_hardening", "0103_private_templates"];
+	const forkMigrations = readdirSync(source).filter((name) => FORK_MIGRATION.test(name)).sort();
 	mkdirSync(join(staging, "meta"));
-	for (const name of readdirSync(source)) if (name.endsWith(".sql") && !later.some((tag) => name.startsWith(tag))) cpSync(join(source, name), join(staging, name));
+	for (const name of readdirSync(source)) if (name.endsWith(".sql") && !later.some((tag) => name.startsWith(tag)) && !FORK_MIGRATION.test(name)) cpSync(join(source, name), join(staging, name));
 	const journal = JSON.parse(readFileSync(join(source, "meta", "_journal.json"), "utf8"));
 	journal.entries = journal.entries.filter((entry) => !later.includes(entry.tag));
 	writeFileSync(join(staging, "meta", "_journal.json"), JSON.stringify(journal));
@@ -51,7 +55,7 @@ test("existing drafts, and moved never-sent outbound mail, become private; sent 
 	const before = await app.currentChangeScope(newCtx());
 	assert.ok(before.seq > 0);
 	assert.ok(!("type" in await app.emailChangesSince(newCtx(), { sinceState: before.state })), "valid before the migration");
-	assert.deepEqual(await app.applyMigrations(database, join(root, "drizzle", "migrations")), ["0090_security_hardening.sql", "0103_private_templates.sql"]);
+	assert.deepEqual(await app.applyMigrations(database, join(root, "drizzle", "migrations")), ["0090_security_hardening.sql", "0103_private_templates.sql", ...forkMigrations]);
 	// The migration raises the change floor past every state issued before it, so such clients resync.
 	const floor = database.db.prepare("SELECT seq FROM jmap_change_floor WHERE id = 1").get().seq;
 	assert.equal(floor, database.db.prepare("SELECT max(seq) AS seq FROM jmap_changes").get().seq);
