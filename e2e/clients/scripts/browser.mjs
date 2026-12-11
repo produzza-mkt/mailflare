@@ -118,6 +118,16 @@ try {
 		} else {
 			out.startBody = start.text;
 		}
+	} else if (args.op === "setup-link") {
+		// Open the one-time tenant setup link, land on /setup, then submit the first-run form's request from the page.
+		const res = await page.goto(args.link);
+		out.status = res?.status();
+		await page.waitForLoadState("networkidle").catch(() => {});
+		out.landed = page.url();
+		out.setupFormVisible = await page.locator('input[type="password"]').first().isVisible().catch(() => false);
+		const reg = await api("POST", "/api/auth/register", args.register);
+		out.registerStatus = reg.status;
+		out.registerError = reg.json?.error ?? null;
 	} else if (args.op === "logout-authentik") {
 		await page.goto(`https://auth.e2e.test/flows/-/default/invalidation/`);
 		out.finalUrl = page.url();

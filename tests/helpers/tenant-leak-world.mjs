@@ -23,9 +23,28 @@ export const cliPath = join(root, "dist", "tenancy-cli.mjs");
  * `node --test tests/*.test.mjs` skips them. Run them with `MAILFLARE_TENANT_LEAK=1 node --test tests/tenant-leak-*.test.mjs`
  * after a build. `node:test` prints the reason next to every skipped test.
  */
+/**
+ * Container mode (e2e harness): `TENANT_LEAK_DOCKER_IMAGE=<image>` boots that Docker image instead of dist/server.mjs,
+ * with /data on a throwaway named volume and the ports published on loopback. The CLI runs in the same image against
+ * the same volume, and the server log is `docker logs`. The tests are unchanged; what cannot work across the container
+ * boundary (booting a second server from a host directory) fails with a message that says so.
+ */
+export const dockerImage = process.env.TENANT_LEAK_DOCKER_IMAGE || null;
+const dockerVolumes = new Map();
+function dockerVolume(dataDir) {
+	if (!dockerVolumes.has(dataDir)) {
+		const name = `mfe2e-leak-${process.pid}-${dockerVolumes.size}-${Date.now().toString(36)}`;
+		spawnSync("docker", ["volume", "create", "--label", "mfe2e=1", name], { encoding: "utf8" });
+		dockerVolumes.set(dataDir, name);
+	}
+	return dockerVolumes.get(dataDir);
+}
+/** Inside the container, a loopback sink of the host is reached through host.docker.internal. */
+const toContainerArg = (arg) => (dockerImage ? arg.replace(/smtp:\/\/127\.0\.0\.1:/g, "smtp://host.docker.internal:") : arg);
+
 export const skipReason = !["1", "true", "yes"].includes((process.env.MAILFLARE_TENANT_LEAK ?? "").toLowerCase())
 	? "opt-in: MAILFLARE_TENANT_LEAK=1 node --test tests/tenant-leak-*.test.mjs (boots the built server three times)"
-	: existsSync(serverPath) && existsSync(cliPath)
+	: dockerImage || (existsSync(serverPath) && existsSync(cliPath))
 		? false
 		: "dist/server.mjs is not built (node scripts/generate-docs-bundle.mjs && MAILFLARE_RUNTIME=node npx next build && node scripts/build-server.mjs)";
 
@@ -142,6 +161,11 @@ export function rawHttp(port, text, { ms = 5000 } = {}) {
 }
 
 export function cli(dataDir, args) {
+	if (dockerImage) {
+		const result = spawnSync("docker", ["run", "--rm", "-v", `${dockerVolume(dataDir)}:/data`, "-e", "DATA_DIR=/data", "-e", `MAILFLARE_TENANCY_KEY=${TENANCY_KEY}`, dockerImage, "node", "dist/tenancy-cli.mjs", ...args.map(toContainerArg)], { encoding: "utf8", env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
+		if (result.status !== 0) throw new Error(`tenancy-cli ${args.join(" ")} failed: ${result.stderr || result.stdout}`);
+		return result.stdout;
+	}
 	const result = spawnSync(process.execPath, [cliPath, ...args], {
 		cwd: root,
 		env: { ...process.env, DATA_DIR: dataDir, MAILFLARE_TENANCY_KEY: TENANCY_KEY },
@@ -191,6 +215,7 @@ export async function bootServer({ dataDir, extraEnv = {}, tenancy = true, nodeA
 		SPAM_DOMAIN_AGE_CHECK: "0",
 		...extraEnv,
 	};
+	if (dockerImage) return bootContainer({ dataDir, env, ports, certDir, tenancy, nodeArgs });
 	const child = spawn(process.execPath, [...nodeArgs, serverPath], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
 	let output = "";
 	child.stdout.on("data", (chunk) => { output += chunk.toString(); });
@@ -218,6 +243,55 @@ export async function bootServer({ dataDir, extraEnv = {}, tenancy = true, nodeA
 				await Promise.race([exited, sleep(5000)]);
 				if (child.exitCode === null) child.kill("SIGKILL");
 			}
+		},
+	};
+}
+
+/** Container-mode boot: same environment, listeners on 0.0.0.0 inside, published on the same loopback ports outside. */
+async function bootContainer({ dataDir, env, ports, certDir, tenancy, nodeArgs }) {
+	if (!tenancy || nodeArgs.length) throw new Error("container mode: booting a second server from a host directory with --env-file is not supported (not run in container mode)");
+	const run = (args) => spawnSync("docker", args, { encoding: "utf8", env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
+	const inner = { http: 3000, smtp: 2525, imap: 993, submission: 465 };
+	const cenv = {
+		...Object.fromEntries(Object.entries(env).filter(([k]) => !["PATH", "SystemRoot", "TEMP", "TMP"].includes(k))),
+		DATA_DIR: "/data",
+		HOST: "0.0.0.0",
+		PORT: String(inner.http),
+		SMTP_INBOUND_HOST: "0.0.0.0",
+		SMTP_INBOUND_PORT: String(inner.smtp),
+		IMAP_HOST: "0.0.0.0",
+		IMAP_PORT: String(inner.imap),
+		SUBMISSION_HOST: "0.0.0.0",
+		SUBMISSIONS_PORT: String(inner.submission),
+		SMTP_TLS_KEY: "/tmp/leakcert/key.pem",
+		SMTP_TLS_CERT: "/tmp/leakcert/cert.pem",
+	};
+	const name = `mfe2e-leak-${process.pid}-${Date.now().toString(36)}`;
+	const created = run(["create", "--name", name, "--label", "mfe2e=1", "--add-host", "host.docker.internal:host-gateway", ...(process.env.TENANT_LEAK_DOCKER_NETWORK ? ["--network", process.env.TENANT_LEAK_DOCKER_NETWORK] : []), ...(process.env.TENANT_LEAK_DOCKER_DNS ? ["--dns", process.env.TENANT_LEAK_DOCKER_DNS] : []), "-v", `${dockerVolume(dataDir)}:/data`,
+		"-p", `127.0.0.1:${ports.http}:${inner.http}`, "-p", `127.0.0.1:${ports.smtp}:${inner.smtp}`, "-p", `127.0.0.1:${ports.imap}:${inner.imap}`, "-p", `127.0.0.1:${ports.submission}:${inner.submission}`,
+		...Object.entries(cenv).flatMap(([k, v]) => ["-e", `${k}=${v}`]), dockerImage]);
+	if (created.status !== 0) throw new Error(`docker create failed: ${created.stderr}`);
+	run(["cp", certDir, `${name}:/tmp/leakcert`]);
+	const started = run(["start", name]);
+	if (started.status !== 0) throw new Error(`docker start failed: ${started.stderr}`);
+	const log = () => { const r = run(["logs", name]); return `${r.stdout}${r.stderr}`; };
+	const deadline = Date.now() + 120_000;
+	while (!/SMTP submission listening/.test(log())) {
+		if (Date.now() > deadline) throw new Error(`container did not boot in time:\n${log()}`);
+		await sleep(500);
+	}
+	let stopped = false;
+	return {
+		ports,
+		dataDir,
+		child: { exitCode: null, kill() {} },
+		log,
+		since: (mark) => log().slice(mark),
+		async stop() {
+			if (stopped) return;
+			stopped = true;
+			run(["rm", "-f", name]);
+			run(["volume", "rm", "-f", dockerVolume(dataDir)]);
 		},
 	};
 }

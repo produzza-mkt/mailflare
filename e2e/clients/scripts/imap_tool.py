@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """IMAP probes with Python's standard imaplib (an implementation independent of Mailflare). Prints one JSON line."""
 import email
+import email.utils
 import hashlib
 import imaplib
 import json
@@ -118,12 +119,17 @@ def cmd_ops(args):
     log["store_seen"] = m.uid("STORE", first, "+FLAGS", "(\\Seen \\Flagged)")[0]
     typ, data = m.uid("FETCH", first, "(FLAGS)")
     log["flags_after_store"] = data[0].decode() if data and data[0] else None
-    caps = [c.decode() if isinstance(c, bytes) else c for c in m.capabilities]
+    typ, capdata = m.capability()  # imaplib keeps only the pre-login list
+    caps = capdata[0].decode().upper().split()
+    log["capabilities_after_login"] = caps
     if "MOVE" in caps:
         typ, data = m._simple_command("UID", "MOVE", second, quote(f"E2E-{tag}-renamed"))
         log["uid_move"] = typ
     else:
         log["uid_move"] = "no MOVE capability"
+        log["uid_copy"] = m.uid("COPY", second, quote(f"E2E-{tag}-renamed"))[0]
+        m.uid("STORE", second, "+FLAGS", "(\Deleted)")
+        m.expunge()
     typ, data = m.select(quote(f"E2E-{tag}-renamed"))
     log["dest_exists_after_move"] = int(data[0])
     # Delete + expunge in the custom folder: Mailflare moves expunged mail to Trash.
