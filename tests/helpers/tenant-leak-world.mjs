@@ -446,6 +446,8 @@ export async function bootWorld({ extraEnv = {}, configure } = {}) {
 	}
 	world.stop = async () => {
 		await server.stop();
+		// TENANT_LEAK_LOG=<dir> keeps each server's output for inspection.
+		if (process.env.TENANT_LEAK_LOG) writeFileSync(join(process.env.TENANT_LEAK_LOG, `server-${process.pid}-${Date.now()}.log`), server.log());
 		if (!process.env.TENANT_LEAK_KEEP) rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 	};
 	return world;
