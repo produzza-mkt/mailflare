@@ -17,6 +17,7 @@ import { closeExpunge, runCopy, runExpunge, runMove } from "./commands/transfer"
 import { runSearch } from "./commands/search";
 import { AUTH_LIMITS, Framer, PRE_AUTH_LIMITS, tagOf } from "./framing";
 import type { Notifier } from "./notifier";
+import type { MailTenantResolver, MailTenantScope } from "../tenancy/mail-scope";
 
 /**
  * One IMAP connection: framing, the state machine (not authenticated, authenticated,
@@ -45,6 +46,8 @@ export type ConnectionContext = {
 	releaseAppend: (bytes: number) => void;
 	/** Overrides of the timers below, for tests. */
 	timeouts?: Partial<{ preAuthIdleMs: number; authIdleMs: number; loginDeadlineMs: number; revalidateMs: number; writeStallMs: number }>;
+	/** Multi-tenancy: the tenant of the login address's domain. Without it the connection uses `env` and `notifier` above. */
+	tenantFor?: MailTenantResolver;
 };
 
 export const PRE_AUTH_IDLE_MS = 60_000;
@@ -118,6 +121,8 @@ export class ImapConnection {
 	private ended = false;
 	/** Updates the notifier found while a command ran; sent before the next tagged response that may carry them. */
 	dirty = false;
+	/** Multi-tenancy: the tenant this session logged in to; its env, notifier and context serve every command after login. */
+	private tenant: MailTenantScope | null = null;
 	idling = false;
 	/** CONDSTORE is on for this connection (ENABLE, or the first use of a mod-sequence feature): flag updates carry MODSEQ. */
 	condstore = false;
@@ -141,10 +146,14 @@ export class ImapConnection {
 	}
 
 	get env(): CloudflareEnv {
-		return this.context.env;
+		return this.tenant ? this.tenant.env : this.context.env;
 	}
 	get notifier(): Notifier {
-		return this.context.notifier;
+		return this.tenant?.notifier ?? this.context.notifier;
+	}
+	/** Connections per user are counted per tenant. */
+	private userKey(userId: string): string {
+		return this.tenant ? `${this.tenant.key}/${userId}` : userId;
 	}
 	get fetchByteBudget(): number {
 		return this.context.fetchByteBudget;
@@ -199,7 +208,7 @@ export class ImapConnection {
 		if (this.revalidateTimer) clearInterval(this.revalidateTimer);
 		this.deselect();
 		this.framer.dispose();
-		if (this.identity) this.context.releaseUser(this.identity.userId);
+		if (this.identity) this.context.releaseUser(this.userKey(this.identity.userId));
 		this.identity = null;
 		this.socket.destroy();
 		this.signal();
@@ -392,7 +401,7 @@ export class ImapConnection {
 		const tag = command.tag;
 		const name = command.command.toUpperCase();
 		try {
-			const completion = await this.dispatch(name, command, body);
+			const completion = await (this.tenant ? this.tenant.run(() => this.dispatch(name, command, body)) : this.dispatch(name, command, body));
 			if (this.closed || this.ended) return;
 			if (completion?.skipResponse) return;
 			if (!this.endAfterResponse && !this.closing) await this.flushBeforeResponse(name);
@@ -575,6 +584,10 @@ export class ImapConnection {
 	/** The key row and the user are read again: a revoked app password ends the session. */
 	async checkCredentials(inCommand = false): Promise<boolean> {
 		if (!this.identity) return false;
+		if (this.tenant && !this.tenant.active()) {
+			await this.bye("Service unavailable", !inCommand);
+			return false;
+		}
 		let current: ImapIdentity | null;
 		try {
 			current = await revalidateIdentity(this.env, this.identity);
@@ -768,16 +781,31 @@ export class ImapConnection {
 
 	private async authorize(username: string, secret: string): Promise<Completion> {
 		if (!this.loginAllowed()) throw new ImapError("NO", "Log in only over TLS", "PRIVACYREQUIRED");
+		if (!this.context.tenantFor) return this.completeLogin(username, secret);
+		// Multi-tenancy: the login address's domain names the tenant. An unknown domain or a suspended tenant ends like
+		// any wrong login (same answer, same pause), so a client learns nothing about which domains are served.
+		const tenant = await this.context.tenantFor(username.trim().toLowerCase()).catch(() => null);
+		if (!tenant) return this.failLogin("no_mailbox", username);
+		this.tenant = tenant;
+		try {
+			return await tenant.run(() => this.completeLogin(username, secret));
+		} finally {
+			if (!this.identity) this.tenant = null;
+		}
+	}
+
+	private async completeLogin(username: string, secret: string): Promise<Completion> {
 		const result = await authenticateImap(this.env, { username, secret, ip: this.remoteAddress, client: this.clientName });
 		if (!result.ok) return this.failLogin(result.reason, username);
-		if (!this.context.admitUser(result.identity.userId)) throw new ImapError("NO", "Too many connections for this account", "UNAVAILABLE");
+		if (!this.context.admitUser(this.userKey(result.identity.userId))) throw new ImapError("NO", "Too many connections for this account", "UNAVAILABLE");
 		this.identity = result.identity;
 		this.phase = "auth";
 		this.framer.limits = { ...AUTH_LIMITS, maxAppend: this.context.maxMessageSize };
 		if (this.deadlineTimer) clearTimeout(this.deadlineTimer);
 		this.deadlineTimer = null;
 		this.armIdle();
-		this.revalidateTimer = setInterval(() => void this.checkCredentials(), this.context.timeouts?.revalidateMs ?? REVALIDATE_MS);
+		const tenant = this.tenant;
+		this.revalidateTimer = setInterval(() => void (tenant ? tenant.run(() => this.checkCredentials()) : this.checkCredentials()), this.context.timeouts?.revalidateMs ?? REVALIDATE_MS);
 		this.revalidateTimer.unref();
 		return { code: `CAPABILITY ${this.capabilities().join(" ")}`, text: "Logged in" };
 	}

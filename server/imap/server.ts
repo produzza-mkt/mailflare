@@ -5,6 +5,7 @@ import { APPEND_MEMORY_FACTOR, DEFAULT_IMAP_MAX_PER_IP, DEFAULT_MAX_MESSAGE_SIZE
 import type { CertificateMaterial } from "../runtime/tls-files";
 import { ImapConnection, type ConnectionContext } from "./connection";
 import { Notifier, type RealtimeSource } from "./notifier";
+import type { MailTenantResolver } from "../tenancy/mail-scope";
 
 /**
  * The IMAP listeners: implicit TLS (993) and, when asked, a plain port that must
@@ -39,6 +40,8 @@ export type ImapServerOptions = {
 	timeouts?: ConnectionContext["timeouts"];
 	/** The realtime hub, so new mail reaches IDLE clients at once instead of at the next poll. */
 	realtime?: RealtimeSource;
+	/** Multi-tenancy: routes each login to the tenant of its address's domain (each tenant brings its own notifier). */
+	tenantFor?: MailTenantResolver;
 };
 
 export const DEFAULT_MAX_PER_IP = DEFAULT_IMAP_MAX_PER_IP;
@@ -124,6 +127,7 @@ export class ImapServer {
 				this.appendInFlight = Math.max(0, this.appendInFlight - bytes * APPEND_MEMORY_FACTOR);
 			},
 			timeouts: this.options.timeouts,
+			tenantFor: this.options.tenantFor,
 		};
 	}
 

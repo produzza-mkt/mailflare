@@ -8,6 +8,7 @@ import { authenticateSubmission, revalidateIdentity, type ImapIdentity, type Log
 import { DEFAULT_SUBMISSION_MAX_PER_IP, DEFAULT_SUBMISSION_PER_HOUR, isLoopbackHost } from "@/lib/imap/config";
 import { SubmissionLimiter, SubmissionError, authorizeMailFrom, normalizeAddress, submissionSizeLimit, submitMessage, MAX_RECIPIENTS } from "@/lib/imap/submission";
 import type { CertificateMaterial } from "./runtime/tls-files";
+import type { MailTenantResolver, MailTenantScope } from "./tenancy/mail-scope";
 
 /**
  * The SMTP submission listeners: STARTTLS (587) and implicit TLS (465), for mail apps that log in with an app
@@ -47,6 +48,8 @@ export type SubmissionServerOptions = {
 	maxTransactionsPerMinute?: number;
 	/** Idle time after which a connection is closed. */
 	idleTimeoutMs?: number;
+	/** Multi-tenancy: routes each login to the tenant of its address's domain; the session then works in that tenant only. */
+	tenantFor?: MailTenantResolver;
 };
 
 export const DEFAULT_MAX_CONNECTIONS = 100;
@@ -115,13 +118,15 @@ const MAX_USERNAME = 320;
 const MAX_SECRET = 256;
 
 /** `dropData` gives back the data-budget charge of the message being received, if any; it is safe to call more than once. */
-type Guard = { socket: Socket; failures: number; transactions: number[]; authenticated: boolean; timers: NodeJS.Timeout[]; stops: Array<() => void>; dropData: (() => void) | null; release: () => void };
+type Guard = { socket: Socket; failures: number; transactions: number[]; authenticated: boolean; timers: NodeJS.Timeout[]; stops: Array<() => void>; dropData: (() => void) | null; release: () => void; tenant?: MailTenantScope | null };
 
 export class SubmissionServer {
 	readonly allowPlaintext: boolean;
 	private readonly submit: SMTPServer;
 	private readonly implicit: SMTPServer;
 	private readonly limiter: SubmissionLimiter;
+	/** Multi-tenancy: one sending limiter per tenant. */
+	private readonly tenantLimiters = new Map<string, SubmissionLimiter>();
 	private readonly guards = new Map<string, Guard>();
 	private readonly byIp = new Map<string, number>();
 	private admitted = 0;
@@ -253,6 +258,23 @@ export class SubmissionServer {
 		this.guards.set(id, guard);
 	}
 
+	/**
+	 * The env a session works with, and its tenant's context around `work`. Without multi-tenancy that is the one env;
+	 * with it, the tenant the session logged in to, and nothing at all before login.
+	 */
+	private inSession<T>(session: SMTPServerSession, work: (env: CloudflareEnv, limiter: SubmissionLimiter) => Promise<T>): Promise<T> {
+		if (!this.options.tenantFor) return work(this.options.env, this.limiter);
+		const tenant = this.guards.get(session.id)?.tenant;
+		if (!tenant) return Promise.reject(new Error("SMTP submission session has no tenant"));
+		let limiter = this.tenantLimiters.get(tenant.key);
+		if (!limiter) {
+			limiter = new SubmissionLimiter(this.options.maxPerHour ?? DEFAULT_SUBMISSION_PER_HOUR, this.options.maxRecipientsPerHour ?? (this.options.maxPerHour ?? DEFAULT_SUBMISSION_PER_HOUR) * 5);
+			this.tenantLimiters.set(tenant.key, limiter);
+		}
+		const tenantLimiter = limiter;
+		return tenant.run(() => work(tenant.env, tenantLimiter));
+	}
+
 	/** The SIZE limit follows the admin's outgoing limit, which can change while the server runs. */
 	private async refreshSize(): Promise<void> {
 		const now = Date.now();
@@ -271,7 +293,9 @@ export class SubmissionServer {
 
 	private async onConnect(session: SMTPServerSession, callback: (error?: Error) => void): Promise<void> {
 		if (this.stopping) return callback(smtpError(421, "Service shutting down"));
-		await this.refreshSize();
+		// With multi-tenancy the admin's limit is a tenant's setting, unknown before login: SIZE advertises the process
+		// cap and the tenant's limit is applied to the message itself (onData).
+		if (!this.options.tenantFor) await this.refreshSize();
 		callback();
 	}
 
@@ -288,7 +312,14 @@ export class SubmissionServer {
 		const secret = typeof auth.password === "string" ? auth.password : "";
 		let result;
 		try {
-			result = !username || !secret || username.length > MAX_USERNAME || secret.length > MAX_SECRET ? ({ ok: false, reason: "malformed" } as const) : await authenticateSubmission(this.options.env, { username, secret, ip: session.remoteAddress || null, client: "SMTP" });
+			const malformed = !username || !secret || username.length > MAX_USERNAME || secret.length > MAX_SECRET;
+			if (malformed) result = { ok: false, reason: "malformed" } as const;
+			else if (this.options.tenantFor) {
+				// The login address's domain names the tenant; an unknown domain or a suspended tenant fails like a wrong password.
+				const tenant = await this.options.tenantFor(username.trim().toLowerCase()).catch(() => null);
+				result = tenant ? await tenant.run(() => authenticateSubmission(tenant.env, { username, secret, ip: session.remoteAddress || null, client: "SMTP" })) : ({ ok: false, reason: "no_mailbox" } as const);
+				if (result.ok && guard) guard.tenant = tenant;
+			} else result = await authenticateSubmission(this.options.env, { username, secret, ip: session.remoteAddress || null, client: "SMTP" });
 		} catch (error) {
 			console.error("SMTP submission login failed to run", error);
 			return callback(smtpError(454, "Temporary authentication failure"));
@@ -312,7 +343,10 @@ export class SubmissionServer {
 	/** An open session whose key is deleted, loses its scope or whose user is disabled is closed within the interval. */
 	private watchKey(guard: Guard, identity: ImapIdentity): void {
 		const timer = setInterval(() => {
-			void revalidateIdentity(this.options.env, identity, "submission").then(
+			if (guard.tenant && !guard.tenant.active()) return void guard.socket.destroy();
+			const tenant = guard.tenant;
+			const check = () => revalidateIdentity(tenant ? tenant.env : this.options.env, identity, "submission");
+			void (tenant ? tenant.run(check) : check()).then(
 				(still) => {
 					if (!still) guard.socket.destroy();
 				},
@@ -327,8 +361,10 @@ export class SubmissionServer {
 	private async stillLoggedIn(session: SMTPServerSession): Promise<ImapIdentity | null> {
 		const identity = session.user as ImapIdentity | undefined;
 		if (!identity?.keyId) return null;
+		const tenant = this.guards.get(session.id)?.tenant;
+		if (tenant && !tenant.active()) return null;
 		try {
-			const fresh = await revalidateIdentity(this.options.env, identity, "submission");
+			const fresh = await this.inSession(session, (env) => revalidateIdentity(env, identity, "submission"));
 			if (fresh) (session as { user?: unknown }).user = fresh;
 			return fresh;
 		} catch (error) {
@@ -354,9 +390,13 @@ export class SubmissionServer {
 		if (!this.allowTransaction(session)) return callback(smtpError(450, "Too many transactions, slow down"));
 		const identity = await this.stillLoggedIn(session);
 		if (!identity) return callback(smtpError(421, "Credentials revoked"));
-		if (!this.limiter.hasRoom(identity.userId)) return callback(smtpError(450, "Sending limit reached, try again later"));
 		try {
-			await authorizeMailFrom(this.options.env, identity, address.address);
+			const full = await this.inSession(session, async (env, limiter) => {
+				if (!limiter.hasRoom(identity.userId)) return true;
+				await authorizeMailFrom(env, identity, address.address);
+				return false;
+			});
+			if (full) return callback(smtpError(450, "Sending limit reached, try again later"));
 			callback();
 		} catch (error) {
 			if (error instanceof SubmissionError) return callback(fromSubmission(error));
@@ -411,7 +451,13 @@ export class SubmissionServer {
 				if (!identity) return callback(smtpError(421, "Credentials revoked"));
 				const mailFrom = session.envelope.mailFrom ? session.envelope.mailFrom.address : "";
 				const recipients = session.envelope.rcptTo.map((recipient) => recipient.address);
-				const { messageId } = await submitMessage(this.options.env, identity, { mailFrom, recipients, raw: Buffer.concat(chunks), ip: session.remoteAddress || null }, this.limiter);
+				const outcome = await this.inSession(session, async (env, limiter) => {
+					// Multi-tenancy: the tenant's own outgoing limit (SIZE could only advertise the process cap).
+					if (this.options.tenantFor && received > Math.min(submissionSizeLimit(await getOutboundAttachmentMaxMb(env).catch(() => DEFAULT_OUTBOUND_MB)), this.hardSizeCap)) return null;
+					return submitMessage(env, identity, { mailFrom, recipients, raw: Buffer.concat(chunks), ip: session.remoteAddress || null }, limiter);
+				});
+				if (!outcome) return callback(smtpError(552, "Message exceeds size limit"));
+				const { messageId } = outcome;
 				callback(null, `Queued as ${messageId}`);
 			} catch (error) {
 				if (error instanceof SubmissionError) return callback(fromSubmission(error));

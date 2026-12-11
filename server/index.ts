@@ -1,5 +1,6 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
+import type { Duplex } from "node:stream";
 import { parse } from "node:url";
 import next from "next";
 import { WebSocketServer } from "ws";
@@ -27,26 +28,14 @@ import { applyMigrations } from "./runtime/migrate";
 import { startScheduler } from "./runtime/scheduler";
 import { startSmtpListener } from "./runtime/smtp";
 import { readCertificate, watchCertificate } from "./runtime/tls-files";
+import type { NodeRuntime } from "./runtime/types";
+import { startTenancy, tenancyRequested } from "./tenancy";
+import { runWithTenant } from "./tenancy/context";
+import { noTenantEnv } from "./tenancy/mail-scope";
 
-/**
- * The self-hosted entrypoint: one Node process serving the Next app, the
- * realtime WebSocket, the SMTP listener, the job queues and the backup
- * schedule, the same jobs worker.ts spreads across Cloudflare products.
- */
-async function main() {
-	const port = Number(process.env.PORT ?? 3000);
-	const host = process.env.HOST ?? "0.0.0.0";
-	const dev = process.env.NODE_ENV !== "production";
-	installPublicFetch();
-	const runtime = createNodeRuntime();
+/** The job consumers of one runtime: the single one, or each tenant's in tenancy mode (where they run in its context). */
+function attachConsumers(runtime: NodeRuntime) {
 	const { env } = runtime;
-	globalThis.__mailflareNodeEnv = env;
-
-	const migrated = runtime.database
-		? await applyMigrations(runtime.database, resolve(process.env.MIGRATIONS_DIR ?? join(process.cwd(), "drizzle", "migrations")))
-		: (await applyPendingMigrations(env.DB)).applied;
-	if (migrated.length) console.log(`Applied ${migrated.length} migration(s): ${migrated.join(", ")}`);
-
 	runtime.inboundQueue.setConsumer(async (body) => {
 		if (isInboundQueueMessage(body)) await processInboundMessage(env, body);
 	}, {
@@ -66,17 +55,56 @@ async function main() {
 	runtime.agentQueue.setConsumer(async (body) => {
 		if (typeof body === "object" && body !== null && (body as { kind?: unknown }).kind === "agent.draft" && typeof (body as { jobId?: unknown }).jobId === "string") await processAgentDraftJob(env, (body as { jobId: string }).jobId);
 	});
+}
 
-	const app = next({ dev, dir: process.cwd(), hostname: host, port });
-	const handle = app.getRequestHandler();
-	await app.prepare();
-
+/**
+ * The self-hosted entrypoint: one Node process serving the Next app, the
+ * realtime WebSocket, the SMTP listener, the job queues and the backup
+ * schedule, the same jobs worker.ts spreads across Cloudflare products.
+ */
+async function main() {
+	const port = Number(process.env.PORT ?? 3000);
+	const host = process.env.HOST ?? "0.0.0.0";
+	const dev = process.env.NODE_ENV !== "production";
+	installPublicFetch();
+	const migrationsDir = resolve(process.env.MIGRATIONS_DIR ?? join(process.cwd(), "drizzle", "migrations"));
 	// Set TRUST_PROXY=1 when a reverse proxy terminates in front of this
 	// process; the client IP it appended to x-forwarded-for is then trusted.
 	// Direct exposure must leave it unset so only the socket IP is trusted.
 	const trustProxy = ["1", "true", "yes"].includes((process.env.TRUST_PROXY ?? "").toLowerCase());
 
-	const server = createServer({ maxHeaderSize: resolveMaxHeaderSize(process.env.MAX_HTTP_HEADER_SIZE) }, (request, response) => {
+	// Multi-tenancy (MAILFLARE_TENANCY=1, docs/multi-tenancy.md): a runtime per tenant, each started the way the
+	// single runtime is started below, and every entry point routed to its tenant. Off, none of it runs.
+	const tenancy = tenancyRequested()
+		? await startTenancy({
+			migrationsDir,
+			trustProxy,
+			imapNotifier: readImapConfig(process.env).enabled ? {} : null,
+			start: (tenantRuntime) => {
+				attachConsumers(tenantRuntime);
+				return startScheduler(tenantRuntime.env);
+			},
+		})
+		: null;
+	const runtime = tenancy ? null : createNodeRuntime();
+	// In tenancy mode the listeners hold an env that throws until a session has been routed to its tenant.
+	const env = runtime ? runtime.env : noTenantEnv();
+	if (runtime) {
+		globalThis.__mailflareNodeEnv = env;
+
+		const migrated = runtime.database
+			? await applyMigrations(runtime.database, migrationsDir)
+			: (await applyPendingMigrations(env.DB)).applied;
+		if (migrated.length) console.log(`Applied ${migrated.length} migration(s): ${migrated.join(", ")}`);
+
+		attachConsumers(runtime);
+	}
+
+	const app = next({ dev, dir: process.cwd(), hostname: host, port });
+	const handle = app.getRequestHandler();
+	await app.prepare();
+
+	const serve = (request: IncomingMessage, response: ServerResponse, env: CloudflareEnv) => {
 		// An mta-sts.<domain> host serves the policy file and nothing else of the app.
 		const blocked = guardMtaStsHost({ hostname: hostnameOf(request.headers.host ?? ""), pathname: parse(request.url ?? "/").pathname ?? "/", method: request.method ?? "GET" });
 		if (blocked) {
@@ -104,10 +132,15 @@ async function main() {
 		// CalDAV/CardDAV: PROPFIND and REPORT cannot be Next route handlers, so they are served before Next.
 		if (isDavPath(parsedUrl.pathname ?? "")) return void serveFetch(handleDavRequest, request, response, env);
 		void handle(request, response, parsedUrl);
+	};
+
+	const server = createServer({ maxHeaderSize: resolveMaxHeaderSize(process.env.MAX_HTTP_HEADER_SIZE) }, (request, response) => {
+		if (tenancy) void tenancy.http(request, response, (opened) => serve(request, response, opened.runtime.env));
+		else serve(request, response, env);
 	});
 
 	const wss = new WebSocketServer({ noServer: true });
-	server.on("upgrade", (request, socket, head) => {
+	const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer, env: CloudflareEnv, realtime: NodeRuntime["realtime"]) => {
 		if (isMtaStsHost(hostnameOf(request.headers.host ?? ""))) {
 			socket.destroy();
 			return;
@@ -132,28 +165,39 @@ async function main() {
 				socket.destroy();
 				return;
 			}
-			wss.handleUpgrade(request, socket, head, (ws) => runtime.realtime.attach(auth.user.id, ws, auth.sessionId));
+			wss.handleUpgrade(request, socket, head, (ws) => realtime.attach(auth.user.id, ws, auth.sessionId));
 		}).catch((error) => {
 			// A failed session lookup must not leave the socket hanging.
 			console.error("Realtime session lookup failed", error);
 			socket.write("HTTP/1.1 500 Internal Server Error\r\n\r\n");
 			socket.destroy();
 		});
+	};
+	server.on("upgrade", (request, socket, head) => {
+		if (!tenancy) return upgrade(request, socket, head, env, runtime!.realtime);
+		// The realtime socket follows the same routing as a request: its Host picks the tenant, nothing else.
+		const resolved = tenancy.manager.resolveHost(request.headers.host);
+		if (resolved.kind !== "tenant" || resolved.setupPending || !(request.url ?? "").startsWith("/")) return void socket.destroy();
+		void tenancy.manager.open(resolved.id).then(
+			(opened) => runWithTenant(opened.scope, () => upgrade(request, socket, head, opened.runtime.env, opened.runtime.realtime)),
+			() => socket.destroy(),
+		);
 	});
 
 	server.listen(port, host, () => {
-		console.log(`Mailflare listening on http://${host}:${port} (data in ${runtime.dataDir})`);
+		console.log(`Mailflare listening on http://${host}:${port} (data in ${runtime ? runtime.dataDir : `${tenancy!.registry.root}, one directory per tenant`})`);
 	});
 
 	const smtpPort = Number(process.env.SMTP_INBOUND_PORT ?? 25);
 	const certificateFiles = process.env.SMTP_TLS_KEY && process.env.SMTP_TLS_CERT ? { keyPath: process.env.SMTP_TLS_KEY, certPath: process.env.SMTP_TLS_CERT } : null;
 	const smtpServer = smtpPort > 0
-		? startSmtpListener(env, runtime.mailer, {
+		? startSmtpListener(env, runtime?.mailer ?? null, {
 			port: smtpPort,
 			host: process.env.SMTP_INBOUND_HOST,
 			maxSize: Number(process.env.SMTP_MAX_SIZE ?? 36 * 1024 * 1024),
 			hostname: process.env.MAIL_HOSTNAME,
 			tls: certificateFiles,
+			tenantFor: tenancy?.inboundTenantFor,
 		})
 		: null;
 
@@ -177,7 +221,8 @@ async function main() {
 					maxConnections: imapConfig.maxConnections,
 					maxPerIp: imapConfig.maxPerIp,
 					maxMessageSize: imapConfig.maxMessageSize,
-					realtime: runtime.realtime,
+					realtime: runtime?.realtime,
+					tenantFor: tenancy?.mailTenantFor,
 				});
 				const bound = await imapServer.start();
 				console.log(`IMAP listening on ${imapConfig.host ?? "all interfaces"}, port ${[bound.tlsPort, bound.starttlsPort].filter((value) => value !== null).join(", ")}`);
@@ -209,6 +254,7 @@ async function main() {
 					maxPerHour: submissionConfig.maxPerHour,
 					maxRecipientsPerHour: submissionConfig.maxRecipientsPerHour,
 					maxSize: submissionConfig.maxSize,
+					tenantFor: tenancy?.mailTenantFor,
 				});
 				const bound = await submissionServer.start();
 				console.log(`SMTP submission listening on ${submissionConfig.host ?? "all interfaces"}, port ${[bound.starttlsPort, bound.tlsPort].filter((value) => value !== null).join(", ")}`);
@@ -226,7 +272,8 @@ async function main() {
 			smtpServer?.updateSecureContext({ key: material.key, cert: material.cert });
 		})
 		: () => {};
-	const stopScheduler = startScheduler(env);
+	// In tenancy mode each tenant's scheduler was started with its runtime.
+	const stopScheduler = runtime ? startScheduler(env) : () => {};
 
 	let shuttingDown = false;
 	const shutdown = () => {
@@ -241,7 +288,10 @@ async function main() {
 		const listeners = Promise.allSettled([imapServer?.stop(), submissionServer?.stop()]);
 		// Running jobs get to finish; pending ones stay in queue.sqlite for the next boot, and a job cut off by
 		// the deadline is delivered again then. The deadline stays under Docker's default 10 s stop grace period.
-		const drained = Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()]);
+		// With tenancy, each tenant's queues and scheduler are stopped the same way.
+		const drained = runtime
+			? Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()])
+			: Promise.allSettled([tenancy!.stop()]);
 		const closed = new Promise<void>((resolve) => server.close(() => resolve()));
 		void Promise.all([listeners, drained, closed]).then(() => process.exit(0));
 		setTimeout(() => process.exit(0), 8000).unref();

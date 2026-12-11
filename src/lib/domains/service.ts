@@ -25,6 +25,7 @@ import { assertNoRelatedDomain } from "@/lib/domains/adopt-zone";
 import { normalizeHostname } from "@/lib/domains/utils";
 import { hasCloudflareCredentials } from "@/lib/runtime";
 import { createAuditLog } from "@/lib/mailboxes/audit";
+import { claimMailDomain } from "@/lib/tenancy";
 import { assertDomainRemovable, assertMxChangeAllowed, ForceDeleteConfirmError, forceCleanupMtaSts, type ForceCleanup, republishMtaStsAfterMxChange } from "@/lib/deliverability/mta-sts-guard";
 
 export type DomainDnsView = {
@@ -59,6 +60,8 @@ export async function addDomainForUser(
 	if (claimedHostname && claimedHostname.userId !== userId) {
 		throw new Error("Domain is already registered");
 	}
+	// Multi-tenancy: a domain belongs to one tenant only (no-op otherwise; throws "Domain is already registered").
+	claimMailDomain(normalizedHostname);
 	// A re-add provisions the zone again (MX records, Email Routing, receiving provider), so it is an MX change like any other.
 	if (claimedHostname) await assertMxChangeAllowed(env, claimedHostname);
 	else await assertNoRelatedDomain(db, userId, normalizedHostname);

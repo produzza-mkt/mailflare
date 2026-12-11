@@ -13,6 +13,8 @@ export function getNodeEnv(): CloudflareEnv | undefined {
 }
 
 export function isNodeRuntime(env?: Pick<CloudflareEnv, "MAILFLARE_RUNTIME">): boolean {
+	// Multi-tenancy (Node only) answers without reading a tenant's env, so this works outside any tenant too.
+	if (!env && globalThis.__mailflareTenancy) return true;
 	return (env ?? getNodeEnv())?.MAILFLARE_RUNTIME === "node";
 }
 
