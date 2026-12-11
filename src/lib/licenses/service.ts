@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { licenseSettings } from "@/db/schema";
 import { LICENSE_PRODUCT_IDS } from "./constants";
 import { callPaymugLicenseApi } from "./paymug";
+import { getLicensePlanOverride } from "./override";
 import type { LicenseEntitlements, LicensePlan, LicenseStatus, PaymugLicenseAction } from "./types";
 import { hashLicenseKey, normalizeLicensePlan, parseFeatures } from "./utils";
 
@@ -33,6 +34,10 @@ async function getOrCreateLicenseSettings(env: CloudflareEnv) {
 	return settings;
 }
 
+function overrideLicenseStatus(plan: Exclude<LicensePlan, "community">): LicenseStatus {
+	return { plan, state: "active", features: [], seatLimit: null, instanceId: "environment", instanceUrl: null, active: true, activatedAt: null, validatedAt: null, managedByEnv: true };
+}
+
 function toLicenseStatus(settings: typeof licenseSettings.$inferSelect): LicenseStatus {
 	const active = settings.state === "active" && (settings.plan === "pro" || settings.plan === "team");
 	return {
@@ -49,6 +54,8 @@ function toLicenseStatus(settings: typeof licenseSettings.$inferSelect): License
 }
 
 export async function getLicenseStatus(env: CloudflareEnv): Promise<LicenseStatus> {
+	const override = getLicensePlanOverride(env);
+	if (override) return overrideLicenseStatus(override);
 	return toLicenseStatus(await getOrCreateLicenseSettings(env));
 }
 
@@ -76,6 +83,7 @@ async function updateLicenseFromPaymug(
 	instanceUrl: string,
 	requestedPlan?: Exclude<LicensePlan, "community">,
 ): Promise<LicenseStatus> {
+	if (getLicensePlanOverride(env)) throw new Error("The license plan is set by the server configuration (MAILFLARE_LICENSE_PLAN)");
 	const settings = await getOrCreateLicenseSettings(env);
 	const licenseKeyHash = licenseKey ? await hashLicenseKey(licenseKey) : null;
 	if (action === "validate" && (!licenseKeyHash || settings.licenseKeyHash !== licenseKeyHash)) {

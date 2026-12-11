@@ -196,6 +196,7 @@ Migrations run at startup. If one fails, the container exits; see the logs. To r
 | `RESEND_OMIT_HEADERS` | empty | Comma-separated headers to leave out, such as `Auto-Submitted` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | unset | Amazon SES; overrides saved credentials |
 | `INBOUND_WEBHOOK_SECRET` | unset | Enables `/api/inbound` for the relay |
+| `MAILFLARE_LICENSE_PLAN` | unset | `team` or `pro` keeps this install on that plan with unlimited seats, without a license key or Paymug. Other values are ignored. |
 | `INBOUND_REQUIRE_SIGNED_HEADERS` | unset | `1` refuses old relays that do not sign headers with a timestamp (their requests can be replayed). Redeploy the relay first. |
 
 ### Notifications and AI

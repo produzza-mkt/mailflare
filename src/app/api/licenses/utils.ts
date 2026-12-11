@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { assertPrimaryAdmin } from "@/lib/auth/admin";
 import { requireUser } from "@/lib/auth/cookies";
+import { getLicensePlanOverride } from "@/lib/licenses/override";
 import type { LicenseKeyRequest } from "./types";
 
 const licenseKeySchema = z.object({
@@ -16,6 +17,13 @@ export async function requireLicenseAdmin(env: CloudflareEnv, request: Request):
 	} catch {
 		return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 	}
+}
+
+/** Activation, validation and deactivation are off while MAILFLARE_LICENSE_PLAN sets the plan. */
+export function rejectManagedLicense(env: CloudflareEnv): NextResponse | null {
+	return getLicensePlanOverride(env)
+		? NextResponse.json({ error: "The license plan is set by the server configuration (MAILFLARE_LICENSE_PLAN)" }, { status: 409 })
+		: null;
 }
 
 export async function parseLicenseKeyRequest(request: Request): Promise<LicenseKeyRequest> {

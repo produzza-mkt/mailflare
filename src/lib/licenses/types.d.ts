@@ -25,6 +25,8 @@ export type LicenseStatus = {
 	active: boolean;
 	activatedAt: Date | null;
 	validatedAt: Date | null;
+	/** True when MAILFLARE_LICENSE_PLAN fixes the plan; activation is disabled. */
+	managedByEnv?: boolean;
 };
 
 export type LicenseActivationInput = {
