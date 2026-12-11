@@ -3,7 +3,7 @@ import { bad, no } from "@/lib/imap/errors";
 import { decodeFolderName } from "@/lib/imap/folders";
 import { addRefusal, findFolder, mayAddTo } from "@/lib/imap/namespace";
 import { compactSet, parseSequenceSet, resolveRanges, selectByNumber, selectByUid } from "@/lib/imap/sets";
-import { MAX_COPY_MESSAGES, MAX_MOVE_MESSAGES, copyMessages, deleteUnchanged, expungeDeleted, loadFolderRows, moveMessages, uidsOf, type Destination, type MessageRow } from "@/lib/imap/transfer";
+import { MAX_COPY_MESSAGES, MAX_MOVE_MESSAGES, copyMessages, deleteUnchanged, expungeDeleted, isOwnDraft, loadFolderRows, moveMessages, uidsOf, type Destination, type MessageRow } from "@/lib/imap/transfer";
 import type { Completion, ImapConnection } from "../connection";
 import { args, text, type Arg } from "./args";
 
@@ -72,6 +72,8 @@ export async function runMove(c: ImapConnection, command: ParsedCommand, uidMode
 	if (dest.mailboxId === selected.mailboxId && dest.key === selected.view.folderKey) throw no("The messages are already in that folder", "CANNOT");
 	const { picked } = await pick(c, command, uidMode, MAX_MOVE_MESSAGES);
 	if (!picked.rows.length) return;
+	// A MOVE takes the messages out of this folder, which needs full access unless they are all the user's own drafts.
+	if (!(await c.canManage(selected.mailboxId)) && !picked.rows.every((row) => isOwnDraft(row, c.identity!.userId))) throw no("Moving mail needs full access to the mailbox", "NOPERM");
 	const destIds = await moveInto(c, picked, dest);
 	const code = await copyUid(c, dest, picked, destIds);
 	if (code) c.untagged(`OK [${code}] Moved`);
@@ -104,7 +106,7 @@ export async function runExpunge(c: ImapConnection, command: ParsedCommand, uidM
 	} else if (setArg !== undefined) throw bad("EXPUNGE takes no arguments");
 	await c.requireWritable();
 	const selected = c.selected!;
-	await expungeDeleted(c.env, c.identity!, selected.mailboxId, selected.view.folderKey as never, only);
+	await expungeDeleted(c.env, c.identity!, selected.mailboxId, selected.view.folderKey as never, only, !(await c.canManage(selected.mailboxId)));
 	// Sequence numbers may change now (RFC 3501 7.4.1), so the client is told which messages went.
 	await c.pushUpdates();
 	// With QRESYNC the tagged answer carries the folder's highest mod-sequence (RFC 7162 sections 3.2.7 and 3.2.9).
@@ -117,7 +119,7 @@ export async function closeExpunge(c: ImapConnection): Promise<void> {
 	if (!selected || selected.readOnly) return;
 	try {
 		await c.requireMailboxWritable(selected.mailboxId);
-		await expungeDeleted(c.env, c.identity!, selected.mailboxId, selected.view.folderKey as never);
+		await expungeDeleted(c.env, c.identity!, selected.mailboxId, selected.view.folderKey as never, undefined, !(await c.canManage(selected.mailboxId)));
 	} catch (error) {
 		// A login that may no longer write just closes; the messages stay flagged.
 		console.warn("IMAP CLOSE could not expunge", error);

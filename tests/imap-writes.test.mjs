@@ -400,6 +400,33 @@ test("MOVE and COPY need write permission on both folders", async (t) => {
 	assert.equal(w.sqlite.prepare("SELECT count(*) AS n FROM messages").get().n, 2);
 });
 
+test("a delegate without full access keeps flags and own drafts but cannot move or expunge the mailbox's mail (as JMAP)", async (t) => {
+	const w = await world(t);
+	w.sqlite.prepare("UPDATE mailbox_access SET permission = 'send_on_behalf' WHERE id = 'ma1'").run();
+	const key = await w.addKey({ id: "k1" });
+	w.addMessage({ id: "s1", mailbox_id: "ms", to_addr: "team@other.test" });
+	w.addMessage({ id: "s2", mailbox_id: "ms", to_addr: "team@other.test" });
+	w.addMessage({ id: "sd", mailbox_id: "ms", user_id: "u1", status: "draft", direction: "outbound", private_draft: 1 });
+	const client = await loggedIn(w, key);
+	t.after(() => client.end());
+	await client.cmd("SELECT Shared/team@other.test/INBOX");
+	assert.match((await client.cmd("MOVE 1 Shared/team@other.test/Archive")).detail, /^\[NOPERM\]/);
+	assert.equal((await client.cmd("MOVE 1 Shared/team@other.test/Drafts")).detail, "[NOPERM] Moving mail needs full access to the mailbox", "a received message must not become the delegate's private draft");
+	assert.equal((await client.cmd("MOVE 1 INBOX")).detail, "[NOPERM] Moving mail needs full access to the mailbox", "nor be taken to the delegate's own mailbox");
+	assert.equal((await client.cmd("STORE 1:2 +FLAGS (\\Deleted)")).status, "OK", "flags stay allowed");
+	await client.cmd("EXPUNGE");
+	await client.cmd("CLOSE");
+	assert.equal(flagsOf(w, "s1").deleted, 1, "still flagged, not removed");
+	assert.equal(statusOf(w, "s1").status, "received");
+	assert.equal(statusOf(w, "s2").status, "received");
+	assert.equal(w.sqlite.prepare("SELECT user_id, private_draft FROM messages WHERE id = 's1'").get().user_id, "u2");
+	// The delegate's own draft may still go, as JMAP lets a delegate delete its own drafts.
+	await client.cmd("SELECT Shared/team@other.test/Drafts");
+	await client.cmd("STORE 1 +FLAGS (\\Deleted)");
+	await client.cmd("EXPUNGE");
+	assert.equal(w.sqlite.prepare("SELECT count(*) AS n FROM messages WHERE id = 'sd'").get().n, 0);
+});
+
 test("COPY duplicates the row, the raw bytes and the attachments, keeps the flags, and answers COPYUID", async (t) => {
 	const w = await world(t);
 	const key = await w.addKey({ id: "k1" });

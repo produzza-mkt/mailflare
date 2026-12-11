@@ -24,6 +24,9 @@ import { ensureFolderState, syncMailbox } from "./sync";
  * they were read in, so a message another client filed in the meantime is left where it is.
  */
 export type MessageRow = typeof messages.$inferSelect;
+
+/** A draft this user wrote: the one thing a delegate without full access may move or remove (JMAP `emailSet`). */
+export const isOwnDraft = (row: Pick<MessageRow, "status" | "userId">, userId: string): boolean => row.status === "draft" && row.userId === userId;
 export type Destination = { mailboxId: string; key: FolderKey; ownerUserId: string };
 
 /** Messages one MOVE may carry, and one COPY (each copy writes objects). */
@@ -242,7 +245,11 @@ const MAX_EXPUNGE_CANDIDATES = 10_000;
  * before it goes, goes only if it is still in this folder and still flagged, and the removal itself only matches
  * the status and folder it was read in, so what another client changed meanwhile is never lost. Returns how many were removed from the folder.
  */
-export async function expungeDeleted(env: CloudflareEnv, identity: ImapIdentity, mailboxId: string, key: FolderKey, only?: (uid: number) => boolean): Promise<number> {
+/**
+ * `ownDraftsOnly`: the login has no full access to the mailbox, so only its own drafts may go (JMAP's rule); anything
+ * else flagged \Deleted stays where it is, flagged.
+ */
+export async function expungeDeleted(env: CloudflareEnv, identity: ImapIdentity, mailboxId: string, key: FolderKey, only?: (uid: number) => boolean, ownDraftsOnly = false): Promise<number> {
 	await syncMailbox(env, mailboxId);
 	// Only messages the user may see are candidates: another user's flagged draft is neither expunged nor counted against the cap.
 	const candidates = (
@@ -257,7 +264,7 @@ export async function expungeDeleted(env: CloudflareEnv, identity: ImapIdentity,
 	).filter((row) => !only || only(Number(row.uid)));
 	let removed = 0;
 	for (const chunk of chunksOf(candidates.map((row) => row.message_id), 90 - DRAFT_FILTER_PARAMS)) {
-		const current = (await loadFolderRows(env, mailboxId, key, chunk, identity.userId)).filter((entry) => entry.deleted).map((entry) => entry.row);
+		const current = (await loadFolderRows(env, mailboxId, key, chunk, identity.userId)).filter((entry) => entry.deleted && (!ownDraftsOnly || isOwnDraft(entry.row, identity.userId))).map((entry) => entry.row);
 		if (!current.length) continue;
 		const permanent = current.filter((row) => row.status === "trash" || row.status === "draft");
 		removed += (await trashUnchanged(env, identity, current.filter((row) => !permanent.includes(row)))).length;

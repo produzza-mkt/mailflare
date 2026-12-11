@@ -563,6 +563,15 @@ export class ImapConnection {
 		if (!mailbox || mailbox.permission === "read_only") throw new ImapError("NO", "The mailbox is read-only", "NOPERM");
 	}
 
+	/**
+	 * Whether this login may move mail out of the mailbox or remove it: full access only, as JMAP (`emailSet`) and the
+	 * REST routes (`canManage`) decide. Other delegates keep flags and may still remove their own drafts.
+	 */
+	async canManage(mailboxId: string): Promise<boolean> {
+		const mailbox = (await this.namespace()).mailboxes.find((entry) => entry.id === mailboxId);
+		return mailbox?.permission === "full_access";
+	}
+
 	/** The key row and the user are read again: a revoked app password ends the session. */
 	async checkCredentials(inCommand = false): Promise<boolean> {
 		if (!this.identity) return false;
