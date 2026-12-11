@@ -1,0 +1,363 @@
+import { and, asc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { getDb } from "@/db";
+import { auditLogs, oidcIdentities, oidcLogoutJtis, oidcRefreshTokens, oidcSessions, sessions, users } from "@/db/schema";
+import { getAccountSeatError } from "@/lib/licenses/seats";
+import { createAuditLog } from "@/lib/mailboxes/audit";
+import { getUserMailRevision } from "@/lib/realtime/revision";
+import { isOidcEnabled, readOffboardingSettings, readOidcConfig } from "./config";
+import { deleteRefreshToken, findIdentityBySubject, readRefreshToken, rotateRefreshToken, type OidcIdentity } from "./identities";
+import { getProviderMetadata, refreshGrant } from "./provider";
+import type { OidcConfig, OidcProviderMetadata } from "./types";
+
+/**
+ * Fork: offboarding through the OpenID Connect provider (docs/sso-oidc.md, "Offboarding").
+ *
+ * Every account bound to a provider identity that has a refresh token is checked every `OIDC_ACCESS_CHECK_MINUTES`
+ * by a refresh grant. Only HTTP 400 `invalid_grant` counts as a refusal, and a refusal suspends the account only when:
+ * - it persists: a second refusal at least `OIDC_REVOCATION_GRACE_MINUTES` after the first (24 hours when the
+ *   attempt before it got no answer, since that attempt may have consumed our own token), or a valid back-channel
+ *   logout token named the account within the last 15 minutes (two independent signals agree);
+ * - the token is not one that can have lapsed on its own (expired per the provider, or unused for seven days);
+ * - it is not one of many: when more accounts are refused within an hour than `OIDC_OFFBOARDING_MAX_PER_HOUR`, or
+ *   more than half of the monitored accounts, the provider is the likelier cause (restored, re-created, keys or
+ *   subject mode changed) and nobody is suspended until that clears.
+ * Network errors, timeouts, 5xx, 429, redirects, unexpected bodies, discovery failures and client errors
+ * (`invalid_client` and the like) never count.
+ *
+ * Suspension sets `users.disabled` (which already refuses web sessions, app passwords on every protocol, API and MCP
+ * keys, and ends open IMAP and submission sessions within their 60-second revalidation), deletes the web sessions,
+ * and records why. Mail keeps arriving and nothing is deleted except the dead refresh token. It is undone by an admin
+ * (re-enabling the account), or by the person's next provider sign-in unless `OIDC_OFFBOARDING_AUTO_REINSTATE=0`.
+ *
+ * States of `oidc_identities.state`:
+ * - `active`: monitored, last answer fine.
+ * - `suspect`: refused at least once, waiting for confirmation.
+ * - `suspended`: suspended by this feature (or found refused while already disabled).
+ * - `unmonitored`: bound, but no usable refresh token (provider sent none, token lapsed, admin reinstated): not
+ *   checked until the next provider sign-in.
+ */
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+/** A token unused this long may have expired on its own (Authentik's default validity is 30 days). */
+export const STALE_TOKEN_MS = 7 * 24 * HOUR_MS;
+/** Grace after a refusal that followed an unanswered attempt (which may have rotated our token away). */
+export const AMBIGUOUS_GRACE_MS = 24 * HOUR_MS;
+/** A logout token this recent corroborates a refusal. */
+export const CORROBORATION_MS = 15 * MINUTE_MS;
+/** Retry delay after an attempt without a usable answer. */
+const RETRY_UNKNOWN_MS = 5 * MINUTE_MS;
+/** Accounts checked per run (the scheduler runs every minute on Node). */
+const BATCH = 25;
+/** Consecutive attempts without an answer that end the run: the provider is down, wait for the next one. */
+const MAX_UNKNOWN_STREAK = 3;
+const LEASE_MS = 2 * MINUTE_MS;
+
+export type AccessCheckReport = { checked: number; ok: number; refused: number; unknown: number; suspended: number; held: number; lapsed: number; stopped?: string };
+
+type Settings = OidcConfig["offboarding"];
+type UserRow = typeof users.$inferSelect;
+
+const db = (env: CloudflareEnv) => getDb(env);
+
+/** The scheduled job: a bounded batch of due accounts. Does nothing (no query) unless OIDC and offboarding are on. */
+export async function runOidcAccessChecks(env: CloudflareEnv, now = new Date()): Promise<AccessCheckReport | null> {
+	if (!isOidcEnabled(env) || !readOffboardingSettings(env).enabled) return null;
+	const config = readOidcConfig(env);
+	if (!config) return null;
+	const report: AccessCheckReport = { checked: 0, ok: 0, refused: 0, unknown: 0, suspended: 0, held: 0, lapsed: 0 };
+	await reconcileAdminReinstatements(env, now);
+	await db(env).delete(oidcLogoutJtis).where(lt(oidcLogoutJtis.expiresAt, now));
+	let metadata: OidcProviderMetadata;
+	try {
+		metadata = await getProviderMetadata(config);
+	} catch (error) {
+		console.warn(`OIDC access check skipped: ${error instanceof Error ? error.message : "discovery failed"}`);
+		return { ...report, stopped: "discovery" };
+	}
+	const settings = config.offboarding;
+	const due = await dueIdentities(env, settings, now);
+	let unknownStreak = 0;
+	const confirmed: { identity: OidcIdentity; user: UserRow; corroborated: boolean }[] = [];
+	for (const { identity, user } of due) {
+		if (!(await takeLease(env, identity.userId, now))) continue;
+		report.checked += 1;
+		const result = await checkOne(env, config, metadata, identity, now);
+		if (result === "ok") {
+			report.ok += 1;
+			unknownStreak = 0;
+		} else if (result === "unknown") {
+			report.unknown += 1;
+			unknownStreak += 1;
+		} else if (result === "misconfigured") {
+			report.unknown += 1;
+			return { ...report, stopped: "misconfigured" };
+		} else if (result === "lapsed") {
+			report.lapsed += 1;
+			unknownStreak = 0;
+		} else {
+			report.refused += 1;
+			unknownStreak = 0;
+			if (result.confirmed) confirmed.push({ identity: result.identity, user, corroborated: result.corroborated });
+		}
+		if (unknownStreak >= MAX_UNKNOWN_STREAK) {
+			report.stopped = "provider_unavailable";
+			break;
+		}
+	}
+	for (const candidate of confirmed) {
+		if (await suspensionsHeld(env, settings, now)) {
+			report.held += 1;
+			continue;
+		}
+		await suspendAccount(env, candidate.identity, candidate.user, candidate.corroborated ? "provider_refused_after_logout" : "provider_refused", now);
+		report.suspended += 1;
+	}
+	return report;
+}
+
+/** Monitored accounts whose check is due, oldest first; the primary admin only when `OIDC_OFFBOARDING_PRIMARY_ADMIN`. */
+async function dueIdentities(env: CloudflareEnv, settings: Settings, now: Date): Promise<{ identity: OidcIdentity; user: UserRow }[]> {
+	const staleBefore = new Date(now.getTime() - settings.checkIntervalMinutes * MINUTE_MS);
+	const rows = await db(env)
+		.select({ identity: oidcIdentities, user: users })
+		.from(oidcIdentities)
+		.innerJoin(users, eq(users.id, oidcIdentities.userId))
+		.where(and(
+			inArray(oidcIdentities.state, ["active", "suspect"]),
+			or(isNull(oidcIdentities.leaseUntil), lt(oidcIdentities.leaseUntil, now)),
+			eq(users.disabled, false),
+			isNull(users.deletedAt),
+			settings.includePrimaryAdmin ? undefined : eq(users.isPrimaryAdmin, false),
+			or(lte(oidcIdentities.checkDueAt, now), and(isNull(oidcIdentities.checkDueAt), or(isNull(oidcIdentities.lastCheckedAt), lte(oidcIdentities.lastCheckedAt, staleBefore)))),
+		))
+		.orderBy(asc(sql`coalesce(${oidcIdentities.checkDueAt}, ${oidcIdentities.lastCheckedAt}, 0)`))
+		.limit(BATCH);
+	return rows;
+}
+
+async function takeLease(env: CloudflareEnv, userId: string, now: Date): Promise<boolean> {
+	const taken = await db(env)
+		.update(oidcIdentities)
+		.set({ leaseUntil: new Date(now.getTime() + LEASE_MS) })
+		.where(and(eq(oidcIdentities.userId, userId), or(isNull(oidcIdentities.leaseUntil), lt(oidcIdentities.leaseUntil, now))))
+		.returning({ userId: oidcIdentities.userId });
+	return taken.length > 0;
+}
+
+type CheckResult = "ok" | "unknown" | "misconfigured" | "lapsed" | { identity: OidcIdentity; confirmed: boolean; corroborated: boolean };
+
+/** One refresh grant for one account, and what it means for that account's state. Releases the lease. */
+async function checkOne(env: CloudflareEnv, config: OidcConfig, metadata: OidcProviderMetadata, identity: OidcIdentity, now: Date): Promise<CheckResult> {
+	const update = (values: Partial<typeof oidcIdentities.$inferInsert>) => db(env).update(oidcIdentities).set({ leaseUntil: null, lastCheckedAt: now, ...values }).where(eq(oidcIdentities.userId, identity.userId));
+	const stored = await readRefreshToken(env, identity.userId);
+	if (!stored) {
+		await update({ state: "unmonitored", lastError: "no refresh token", checkDueAt: null });
+		return "lapsed";
+	}
+	const outcome = await refreshGrant(config, metadata, stored.token);
+	if (outcome.kind === "ok") {
+		if (outcome.refreshToken && outcome.refreshToken !== stored.token) {
+			try {
+				await rotateRefreshToken(env, identity.userId, stored.version, outcome.refreshToken, outcome.refreshExpiresIn, now);
+			} catch (error) {
+				// The provider rotated, we could not keep the new token: the next refusal may be our own doing.
+				console.error("OIDC access check could not store the rotated refresh token", error instanceof Error ? error.name : "error");
+				await update({ indeterminateAt: now, lastError: "rotated token not stored", checkDueAt: null });
+				return "unknown";
+			}
+		}
+		await update({ state: "active", lastOkAt: now, suspectSince: null, suspectCount: 0, suspectAmbiguous: false, indeterminateAt: null, checkDueAt: null, lastError: null });
+		return "ok";
+	}
+	if (outcome.kind === "unknown") {
+		await update({ indeterminateAt: now, lastError: outcome.reason.slice(0, 200), checkDueAt: new Date(now.getTime() + RETRY_UNKNOWN_MS) });
+		return "unknown";
+	}
+	if (outcome.kind === "misconfigured") {
+		console.error(`OIDC access check stopped: ${outcome.reason}. Check OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and the provider's grant types. Nobody is suspended for this.`);
+		await update({ lastError: outcome.reason.slice(0, 200), checkDueAt: new Date(now.getTime() + RETRY_UNKNOWN_MS) });
+		return "misconfigured";
+	}
+	// invalid_grant. First rule out a token that may simply have lapsed.
+	const expired = !!stored.expiresAt && stored.expiresAt.getTime() <= now.getTime();
+	const lastOk = identity.lastOkAt?.getTime() ?? identity.boundAt.getTime();
+	if (expired || now.getTime() - lastOk > STALE_TOKEN_MS) {
+		await deleteRefreshToken(env, identity.userId);
+		await update({ state: "unmonitored", lastError: expired ? "refresh token expired" : "refresh token unused too long", checkDueAt: null, suspectSince: null, suspectCount: 0, suspectAmbiguous: false, indeterminateAt: null });
+		await createAuditLog(env, { targetUserId: identity.userId, action: "auth.oidc_monitoring_lapsed", metadata: { reason: expired ? "refresh_token_expired" : "refresh_token_stale" } });
+		return "lapsed";
+	}
+	const corroborated = !!identity.logoutAt && now.getTime() - identity.logoutAt.getTime() <= CORROBORATION_MS;
+	const first = identity.state !== "suspect" || !identity.suspectSince;
+	const suspectSince = first ? now : identity.suspectSince!;
+	const ambiguous = (first ? false : identity.suspectAmbiguous) || !!identity.indeterminateAt;
+	const count = first ? 1 : identity.suspectCount + 1;
+	const graceMs = Math.max(config.offboarding.graceMinutes * MINUTE_MS, ambiguous ? AMBIGUOUS_GRACE_MS : 0);
+	const confirmed = corroborated || (count >= 2 && now.getTime() - suspectSince.getTime() >= graceMs);
+	// Recheck when the grace ends (at least a minute later, so even a zero grace asks twice).
+	const recheckAt = new Date(Math.max(suspectSince.getTime() + graceMs, now.getTime() + MINUTE_MS));
+	const values = { state: "suspect", suspectSince, suspectCount: count, suspectAmbiguous: ambiguous, indeterminateAt: null, lastError: "provider refused the refresh token (invalid_grant)", checkDueAt: recheckAt } as const;
+	await update(values);
+	if (first) console.warn(`OIDC access check: the provider refused an account's refresh token; ${confirmed ? "confirmed" : "waiting for confirmation"}`);
+	return { identity: { ...identity, ...values, leaseUntil: null, lastCheckedAt: now }, confirmed, corroborated };
+}
+
+/**
+ * The mass-refusal hold: more accounts refused (waiting or suspended) within the last hour than the limit, or more
+ * than half of the monitored ones, means the provider rather than the people changed. Logged every run and recorded
+ * in the audit log once an hour while it lasts.
+ */
+async function suspensionsHeld(env: CloudflareEnv, settings: Settings, now: Date): Promise<boolean> {
+	const hourAgo = new Date(now.getTime() - HOUR_MS);
+	const [counts] = await db(env)
+		.select({
+			waiting: sql<number>`sum(case when ${oidcIdentities.state} = 'suspect' then 1 else 0 end)`,
+			recent: sql<number>`sum(case when ${oidcIdentities.state} = 'suspended' and ${oidcIdentities.suspendedAt} >= ${Math.floor(hourAgo.getTime() / 1000)} then 1 else 0 end)`,
+			monitored: sql<number>`sum(case when ${oidcIdentities.state} in ('active', 'suspect') then 1 else 0 end)`,
+		})
+		.from(oidcIdentities);
+	const refused = Number(counts?.waiting ?? 0) + Number(counts?.recent ?? 0);
+	const monitored = Number(counts?.monitored ?? 0) + Number(counts?.recent ?? 0);
+	const held = refused > settings.maxPerHour || (monitored >= 2 && refused * 2 > monitored);
+	if (!held) return false;
+	console.error(`OIDC offboarding is holding suspensions: ${refused} accounts refused by the provider within an hour (limit ${settings.maxPerHour}, ${monitored} monitored). Check the provider; nobody is suspended until this clears.`);
+	const [recentNotice] = await db(env).select({ id: auditLogs.id }).from(auditLogs).where(and(eq(auditLogs.action, "auth.oidc_suspension_held"), gte(auditLogs.createdAt, hourAgo))).limit(1);
+	if (!recentNotice) await createAuditLog(env, { action: "auth.oidc_suspension_held", metadata: { refused, monitored, limit: settings.maxPerHour } });
+	return true;
+}
+
+/**
+ * Suspends one account: disabled (unless it already was, or it is the primary admin), web sessions deleted, the dead
+ * refresh token dropped, open realtime sockets told to go. Mail, keys, passkeys and settings stay.
+ */
+export async function suspendAccount(env: CloudflareEnv, identity: OidcIdentity, user: UserRow, reason: string, now = new Date()): Promise<void> {
+	const flipped = await db(env)
+		.update(users)
+		.set({ disabled: true })
+		.where(and(eq(users.id, user.id), eq(users.disabled, false), isNull(users.deletedAt), readOffboardingSettings(env).includePrimaryAdmin ? undefined : eq(users.isPrimaryAdmin, false)))
+		.returning({ id: users.id });
+	await db(env).delete(sessions).where(eq(sessions.userId, user.id));
+	await deleteRefreshToken(env, user.id);
+	await db(env).update(oidcIdentities).set({
+		state: "suspended",
+		suspendedAt: now,
+		suspendedReason: reason,
+		disabledByOffboarding: flipped.length > 0,
+		checkDueAt: null,
+		leaseUntil: null,
+	}).where(eq(oidcIdentities.userId, user.id));
+	await createAuditLog(env, {
+		targetUserId: user.id,
+		action: "auth.oidc_suspended",
+		metadata: { reason, issuer: identity.issuer, firstRefusalAt: identity.suspectSince?.toISOString() ?? now.toISOString(), alreadyDisabled: flipped.length === 0 },
+	});
+	console.warn(`OIDC offboarding suspended account ${user.id} (${reason})`);
+	await closeRealtime(env, user.id);
+}
+
+/** Realtime sockets whose session is gone close on the hub's next delivery; send one now. */
+async function closeRealtime(env: CloudflareEnv, userId: string): Promise<void> {
+	if (!env.REALTIME) return;
+	try {
+		const revision = await getUserMailRevision(env, userId);
+		await env.REALTIME.getByName(userId).fetch("https://mailflare-realtime/notify", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ type: "revision", revision, changed: true }),
+		});
+	} catch {
+		// Best effort: the sockets also close at their next ping.
+	}
+}
+
+/**
+ * A suspension this feature made, lifted by a new provider sign-in of the same identity (the provider vouches for the
+ * person again). False when the setting is off, the suspension was not ours, or no license seat is free.
+ */
+export async function reinstateAfterSignIn(env: CloudflareEnv, config: Pick<OidcConfig, "offboarding">, identity: OidcIdentity, now = new Date()): Promise<boolean> {
+	if (!config.offboarding.autoReinstate || identity.state !== "suspended" || !identity.disabledByOffboarding) return false;
+	if (await getAccountSeatError(env)) {
+		console.warn(`OIDC offboarding could not reinstate account ${identity.userId}: no license seat is free`);
+		return false;
+	}
+	const enabled = await db(env).update(users).set({ disabled: false }).where(and(eq(users.id, identity.userId), eq(users.disabled, true), isNull(users.deletedAt))).returning({ id: users.id });
+	if (enabled.length === 0) return false;
+	await db(env).update(oidcIdentities).set({ state: "active", suspendedAt: null, suspendedReason: null, disabledByOffboarding: false, suspectSince: null, suspectCount: 0, suspectAmbiguous: false, indeterminateAt: null, logoutAt: null, lastOkAt: now }).where(eq(oidcIdentities.userId, identity.userId));
+	await createAuditLog(env, { targetUserId: identity.userId, action: "auth.oidc_reinstated", metadata: { by: "provider_sign_in", suspendedAt: identity.suspendedAt?.toISOString() ?? null } });
+	return true;
+}
+
+/**
+ * An admin re-enabled an account this feature had suspended: the suspension is over, and its refresh token is dead, so
+ * the account is unmonitored until the person signs in through the provider again.
+ */
+async function reconcileAdminReinstatements(env: CloudflareEnv, now: Date): Promise<void> {
+	const rows = await db(env)
+		.select({ userId: oidcIdentities.userId, suspendedAt: oidcIdentities.suspendedAt })
+		.from(oidcIdentities)
+		.innerJoin(users, eq(users.id, oidcIdentities.userId))
+		.where(and(eq(oidcIdentities.state, "suspended"), eq(users.disabled, false)));
+	for (const row of rows) {
+		await deleteRefreshToken(env, row.userId);
+		await db(env).update(oidcIdentities).set({ state: "unmonitored", suspendedAt: null, suspendedReason: null, disabledByOffboarding: false, suspectSince: null, suspectCount: 0, suspectAmbiguous: false, lastCheckedAt: now }).where(and(eq(oidcIdentities.userId, row.userId), eq(oidcIdentities.state, "suspended")));
+		await createAuditLog(env, { targetUserId: row.userId, action: "auth.oidc_reinstated", metadata: { by: "admin", suspendedAt: row.suspendedAt?.toISOString() ?? null } });
+	}
+}
+
+/**
+ * A validated back-channel logout token: ends the web sessions of that provider session (`sid`), or, without a known
+ * `sid`, every provider-created web session of the account bound to `sub`. When offboarding is on, the account's access
+ * check is moved to the next run: a logout alone never suspends anyone (Authentik also sends one for an ordinary
+ * sign-out or an expired session), but a refusal right after it is corroborated.
+ */
+export async function applyBackchannelLogout(env: CloudflareEnv, claims: { iss: string; sub?: string; sid?: string }, now = new Date()): Promise<void> {
+	const bound = claims.sub ? await findIdentityBySubject(env, claims.iss, claims.sub) : null;
+	if (claims.sub && !bound && !claims.sid) return;
+	let rows: { sessionId: string; userId: string }[] = [];
+	if (claims.sid) {
+		rows = await db(env).select({ sessionId: oidcSessions.sessionId, userId: oidcSessions.userId }).from(oidcSessions).where(eq(oidcSessions.sid, claims.sid));
+		// With both claims, both must name the same account.
+		if (claims.sub) rows = bound ? rows.filter((row) => row.userId === bound.userId) : [];
+	}
+	if (rows.length === 0 && bound) {
+		rows = await db(env).select({ sessionId: oidcSessions.sessionId, userId: oidcSessions.userId }).from(oidcSessions).where(eq(oidcSessions.userId, bound.userId));
+	}
+	const userIds = new Set(rows.map((row) => row.userId));
+	if (bound) userIds.add(bound.userId);
+	for (let index = 0; index < rows.length; index += 90) {
+		await db(env).delete(sessions).where(inArray(sessions.id, rows.slice(index, index + 90).map((row) => row.sessionId)));
+	}
+	const checking = readOffboardingSettings(env).enabled;
+	for (const userId of userIds) {
+		await db(env).update(oidcIdentities).set({ logoutAt: now, ...(checking ? { checkDueAt: now } : {}) }).where(and(eq(oidcIdentities.userId, userId), ne(oidcIdentities.state, "suspended")));
+		await createAuditLog(env, { targetUserId: userId, action: "auth.oidc_backchannel_logout", metadata: { sessions: rows.filter((row) => row.userId === userId).length } });
+		await closeRealtime(env, userId);
+	}
+}
+
+/** For the admin listing: every bound account with its check state. */
+export async function listOidcIdentities(env: CloudflareEnv) {
+	return db(env)
+		.select({
+			userId: oidcIdentities.userId,
+			email: users.email,
+			disabled: users.disabled,
+			isPrimaryAdmin: users.isPrimaryAdmin,
+			issuer: oidcIdentities.issuer,
+			state: oidcIdentities.state,
+			boundAt: oidcIdentities.boundAt,
+			lastSignInAt: oidcIdentities.lastSignInAt,
+			lastCheckedAt: oidcIdentities.lastCheckedAt,
+			lastOkAt: oidcIdentities.lastOkAt,
+			suspectSince: oidcIdentities.suspectSince,
+			suspendedAt: oidcIdentities.suspendedAt,
+			suspendedReason: oidcIdentities.suspendedReason,
+			lastError: oidcIdentities.lastError,
+			hasRefreshToken: sql<number>`case when ${oidcRefreshTokens.userId} is null then 0 else 1 end`,
+		})
+		.from(oidcIdentities)
+		.innerJoin(users, eq(users.id, oidcIdentities.userId))
+		.leftJoin(oidcRefreshTokens, eq(oidcRefreshTokens.userId, oidcIdentities.userId))
+		.orderBy(asc(users.email));
+}

@@ -75,16 +75,17 @@ async function verifySignature(key: Jwk, alg: Algorithm, signingInput: string, s
 }
 
 /**
- * Full ID token validation (OpenID Connect Core 3.1.3.7): signature against the provider's JWKS
- * (asymmetric algorithms only, honouring `kid`, refetching the key set once for an unknown one),
- * `iss` exact match, `aud` contains the client id, `azp` when there are several audiences, `exp`
- * and `iat` within the allowed skew, the flow's `nonce`, and for a step-up a fresh `auth_time`.
+ * The signature check shared by ID tokens and back-channel logout tokens: a compact JWS (three parts; an encrypted
+ * five-part JWE is refused) with an asymmetric algorithm, verified against the provider's keys, honouring `kid` and
+ * refetching the key set once for an unknown one. Returns the decoded header and payload; claims are not checked.
  */
-export async function validateIdToken(token: string, expected: IdTokenExpectations): Promise<IdTokenClaims> {
-	const now = expected.now ?? Math.floor(Date.now() / 1000);
+export async function verifySignedJwt(
+	token: string,
+	getKeys: (refresh: boolean) => Promise<Jwk[]>,
+): Promise<{ header: Record<string, unknown>; claims: Record<string, unknown> }> {
 	if (typeof token !== "string" || token.length > 16 * 1024) throw new IdTokenError("too large");
 	const parts = token.split(".");
-	// Five parts would be an encrypted ID token (JWE), which this relying party does not request.
+	// Five parts would be an encrypted token (JWE), which this relying party does not request.
 	if (parts.length !== 3) throw new IdTokenError("not a signed JWT");
 	const [headerPart, payloadPart, signaturePart] = parts;
 	const header = parseJson(headerPart, "header");
@@ -99,9 +100,9 @@ export async function validateIdToken(token: string, expected: IdTokenExpectatio
 		throw new IdTokenError("malformed signature");
 	}
 	const signingInput = `${headerPart}.${payloadPart}`;
-	let candidates = matchingKeys(await expected.getKeys(false), alg as Algorithm, kid);
+	let candidates = matchingKeys(await getKeys(false), alg as Algorithm, kid);
 	// Key rotation: a kid we have not seen yet means our cached set is stale. Refetch once, never more.
-	if (candidates.length === 0 && kid !== undefined) candidates = matchingKeys(await expected.getKeys(true), alg as Algorithm, kid);
+	if (candidates.length === 0 && kid !== undefined) candidates = matchingKeys(await getKeys(true), alg as Algorithm, kid);
 	if (candidates.length === 0) throw new IdTokenError("no matching key");
 	let verified = false;
 	for (const key of candidates) {
@@ -111,8 +112,18 @@ export async function validateIdToken(token: string, expected: IdTokenExpectatio
 		}
 	}
 	if (!verified) throw new IdTokenError("bad signature");
+	return { header, claims: parseJson(payloadPart, "payload") };
+}
 
-	const claims = parseJson(payloadPart, "payload") as IdTokenClaims;
+/**
+ * Full ID token validation (OpenID Connect Core 3.1.3.7): signature against the provider's JWKS
+ * (asymmetric algorithms only, honouring `kid`, refetching the key set once for an unknown one),
+ * `iss` exact match, `aud` contains the client id, `azp` when there are several audiences, `exp`
+ * and `iat` within the allowed skew, the flow's `nonce`, and for a step-up a fresh `auth_time`.
+ */
+export async function validateIdToken(token: string, expected: IdTokenExpectations): Promise<IdTokenClaims> {
+	const now = expected.now ?? Math.floor(Date.now() / 1000);
+	const claims = (await verifySignedJwt(token, expected.getKeys)).claims as IdTokenClaims;
 	if (claims.iss !== expected.issuer) throw new IdTokenError("wrong issuer");
 	const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
 	if (!audiences.every((value) => typeof value === "string") || !audiences.includes(expected.clientId)) throw new IdTokenError("wrong audience");

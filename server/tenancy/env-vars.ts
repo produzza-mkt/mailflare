@@ -117,6 +117,13 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	OIDC_AUTO_PROVISION: "tenant",
 	OIDC_DISABLE_PASSWORD_LOGIN: "tenant",
 	OIDC_TRUST_MFA: "tenant",
+	OIDC_OFFBOARDING: "tenant",
+	OIDC_ACCESS_CHECK_MINUTES: "tenant",
+	OIDC_REVOCATION_GRACE_MINUTES: "tenant",
+	OIDC_OFFBOARDING_MAX_PER_HOUR: "tenant",
+	OIDC_OFFBOARDING_AUTO_REINSTATE: "tenant",
+	OIDC_OFFBOARDING_PRIMARY_ADMIN: "tenant",
+	OIDC_BACKCHANNEL_LOGOUT: "tenant",
 
 	// Per tenant when set, else the process value: the Turnstile site key is baked into the image, so its secret is shared by default.
 	TURNSTILE_SECRET_KEY: "inherit",

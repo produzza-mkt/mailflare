@@ -6,7 +6,8 @@ import { getUserFromSession, hashSessionToken, SESSION_COOKIE } from "@/lib/auth
 import { createStepUpGrant, StaleStepUpProofError } from "@/lib/auth/webauthn/grants";
 import { isOidcEnabled, readOidcConfig } from "@/lib/auth/oidc/config";
 import { findUserForClaims, oidcStepUpPolicy, resolveOidcAccount, secondFactorMethods } from "@/lib/auth/oidc/accounts";
-import { clearFlowCookie, finishOidcFlow, OidcFlowError, readOidcFlow, resultCookie } from "@/lib/auth/oidc/flow";
+import { clearFlowCookie, finishOidcFlow, OidcFlowError, readOidcFlow, resultCookie, type OidcFlowTokens } from "@/lib/auth/oidc/flow";
+import { bindIdentity, getIdentity, recordOidcSession, recordProviderSignIn, sameIdentity } from "@/lib/auth/oidc/identities";
 import { loginErrorRedirect, redirectTo, stepUpErrorRedirect } from "@/lib/auth/oidc/responses";
 import type { OidcConfig, OidcFlowState } from "@/lib/auth/oidc/types";
 import { readRequestCookie, withQuery } from "@/lib/auth/oidc/utils";
@@ -28,8 +29,8 @@ export async function GET(request: Request) {
 		flow.mode === "step_up" && flow.stepUp ? stepUpErrorRedirect(flow.stepUp.returnTo, code) : loginErrorRedirect(code, { add: flow.add });
 	if (!(await allowLoginAttempt(env, request))) return fail("rate_limited");
 	try {
-		const claims = await finishOidcFlow(config, flow, new URL(request.url).searchParams);
-		return flow.mode === "step_up" ? await finishStepUp(env, request, config, flow, claims) : await finishLogin(env, request, config, flow, claims);
+		const tokens = await finishOidcFlow(config, flow, new URL(request.url).searchParams);
+		return flow.mode === "step_up" ? await finishStepUp(env, request, config, flow, tokens) : await finishLogin(env, request, config, flow, tokens);
 	} catch (error) {
 		if (error instanceof OidcFlowError) return fail(error.code);
 		console.error("OIDC callback failed", error instanceof Error ? error.name : "unknown error");
@@ -37,10 +38,19 @@ export async function GET(request: Request) {
 	}
 }
 
-async function finishLogin(env: CloudflareEnv, request: Request, config: OidcConfig, flow: OidcFlowState, claims: Awaited<ReturnType<typeof finishOidcFlow>>) {
+/** Offboarding is on but the provider sent no refresh token: the account cannot be checked (see docs/sso-oidc.md). */
+function warnWithoutRefreshToken(config: OidcConfig, tokens: OidcFlowTokens) {
+	if (config.offboarding.enabled && !tokens.refreshToken) console.warn("OIDC offboarding: the provider issued no refresh token, so this account is not monitored. Allow the offline_access scope at the provider.");
+}
+
+async function finishLogin(env: CloudflareEnv, request: Request, config: OidcConfig, flow: OidcFlowState, tokens: OidcFlowTokens) {
+	const { claims } = tokens;
 	const account = await resolveOidcAccount(env, config, claims);
 	if (!account.ok) return loginErrorRedirect(account.code, { add: flow.add });
 	const { user } = account;
+	// The provider vouched for this identity just now: fresh refresh token, any pending refusal cleared.
+	await recordProviderSignIn(env, user.id, tokens);
+	warnWithoutRefreshToken(config, tokens);
 	const methods = await secondFactorMethods(env, config, user);
 	if (methods === null) return loginErrorRedirect("second_factor_unavailable", { add: flow.add });
 	if (methods.length > 0) {
@@ -58,11 +68,15 @@ async function finishLogin(env: CloudflareEnv, request: Request, config: OidcCon
 		console.error("OIDC sign-in could not carry the session cookie onto the redirect");
 		return loginErrorRedirect("unavailable", { add: flow.add });
 	}
+	// Remember the provider session (`sid`) behind this web session, for back-channel logout.
+	const sessionToken = cookies.find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1).split(";")[0];
+	if (sessionToken) await recordOidcSession(env, user.id, decodeURIComponent(sessionToken), claims.sid).catch((error) => console.error("OIDC session record failed", error instanceof Error ? error.name : "error"));
 	const cookie = await resultCookie(env, { kind: "session", userId: user.id, next: flow.next });
 	return redirectTo("/login/sso", [clearFlowCookie(), ...cookies, cookie]);
 }
 
-async function finishStepUp(env: CloudflareEnv, request: Request, config: OidcConfig, flow: OidcFlowState, claims: Awaited<ReturnType<typeof finishOidcFlow>>) {
+async function finishStepUp(env: CloudflareEnv, request: Request, config: OidcConfig, flow: OidcFlowState, tokens: OidcFlowTokens) {
+	const { claims } = tokens;
 	const binding = flow.stepUp;
 	if (!binding) return loginErrorRedirect("invalid");
 	const fail = (code: Parameters<typeof stepUpErrorRedirect>[1]) => stepUpErrorRedirect(binding.returnTo, code);
@@ -72,10 +86,17 @@ async function finishStepUp(env: CloudflareEnv, request: Request, config: OidcCo
 	const user = await getUserFromSession(env, sessionToken);
 	if (!user || user.id !== binding.userId) return fail("session_changed");
 	if (user.disabled || user.deletedAt) return fail("account_disabled");
-	// The provider account must be this account: the same verified address.
-	const found = await findUserForClaims(env, claims);
-	if ("code" in found) return fail(found.code);
-	if (found.email !== user.email.trim().toLowerCase()) return fail("wrong_account");
+	// The provider account must be this account: its bound identity, or (not bound yet) the same verified address,
+	// which then binds it.
+	const identity = await getIdentity(env, user.id);
+	if (identity) {
+		if (!sameIdentity(identity, claims.iss, claims.sub)) return fail("wrong_account");
+	} else {
+		const found = await findUserForClaims(env, claims);
+		if ("code" in found) return fail(found.code);
+		if (found.email !== user.email.trim().toLowerCase()) return fail("wrong_account");
+		if (!(await bindIdentity(env, user.id, claims.iss, claims.sub))) return fail("wrong_account");
+	}
 	const policy = oidcStepUpPolicy(config, user, binding.action);
 	if (policy === "refused" || (policy === "code" && !binding.codeVerified)) return fail("second_factor_unavailable");
 	let stepUpToken: string;
@@ -90,6 +111,8 @@ async function finishStepUp(env: CloudflareEnv, request: Request, config: OidcCo
 	} catch (error) {
 		return fail(error instanceof StaleStepUpProofError ? "session_changed" : "invalid");
 	}
+	await recordProviderSignIn(env, user.id, tokens);
+	warnWithoutRefreshToken(config, tokens);
 	const cookie = await resultCookie(env, { kind: "step_up", userId: user.id, stepUpToken, action: binding.action, targetUserId: binding.targetUserId });
 	return redirectTo(withQuery(binding.returnTo, { oidc_step_up: binding.action }), [clearFlowCookie(), cookie]);
 }

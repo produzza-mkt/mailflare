@@ -93,7 +93,7 @@ function sameString(a: string, b: string): boolean {
  * Finish the authorization response: CSRF check through `state`, code exchange with the PKCE verifier,
  * and full ID token validation. Throws `OidcFlowError` with a stable code; nothing secret is logged.
  */
-export async function finishOidcFlow(config: OidcConfig, flow: OidcFlowState, params: URLSearchParams): Promise<IdTokenClaims> {
+export async function finishOidcFlow(config: OidcConfig, flow: OidcFlowState, params: URLSearchParams): Promise<OidcFlowTokens> {
 	const providerError = params.get("error");
 	const state = params.get("state");
 	if (!state || !sameString(state, flow.state)) throw new OidcFlowError("invalid", "state mismatch");
@@ -106,14 +106,15 @@ export async function finishOidcFlow(config: OidcConfig, flow: OidcFlowState, pa
 	if (!code || code.length > 4096) throw new OidcFlowError("invalid", "missing code");
 	try {
 		const metadata = await getProviderMetadata(config);
-		const idToken = await exchangeCode(config, metadata, { code, verifier: flow.verifier });
-		return await validateIdToken(idToken, {
+		const { idToken, refreshToken, refreshExpiresIn } = await exchangeCode(config, metadata, { code, verifier: flow.verifier });
+		const claims = await validateIdToken(idToken, {
 			issuer: metadata.issuer,
 			clientId: config.clientId,
 			nonce: flow.nonce,
 			authenticatedAfter: flow.mode === "step_up" ? flow.iat : undefined,
 			getKeys: (refresh) => getProviderKeys(metadata.jwks_uri, { refresh }),
 		});
+		return { claims, refreshToken, refreshExpiresIn };
 	} catch (error) {
 		if (error instanceof IdTokenError || error instanceof OidcProviderError) {
 			console.warn(`OIDC sign-in refused: ${error.message}`);
@@ -122,6 +123,9 @@ export async function finishOidcFlow(config: OidcConfig, flow: OidcFlowState, pa
 		throw error;
 	}
 }
+
+/** A finished flow: the validated ID token's claims, and the refresh token when the provider issued one. */
+export type OidcFlowTokens = { claims: IdTokenClaims; refreshToken: string | null; refreshExpiresIn: number | null };
 
 type ResultInput = OidcResult extends infer R ? (R extends OidcResult ? Omit<R, "v" | "exp"> : never) : never;
 

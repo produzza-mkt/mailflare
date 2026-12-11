@@ -239,6 +239,13 @@ links issued before the upgrade stop working once. With tenancy off nothing chan
 | `OIDC_AUTO_PROVISION` | tenant | Single sign-on (OIDC) |
 | `OIDC_DISABLE_PASSWORD_LOGIN` | tenant | Single sign-on (OIDC) |
 | `OIDC_TRUST_MFA` | tenant | Single sign-on (OIDC) |
+| `OIDC_OFFBOARDING` | tenant | Single sign-on (OIDC) |
+| `OIDC_ACCESS_CHECK_MINUTES` | tenant | Single sign-on (OIDC) |
+| `OIDC_REVOCATION_GRACE_MINUTES` | tenant | Single sign-on (OIDC) |
+| `OIDC_OFFBOARDING_MAX_PER_HOUR` | tenant | Single sign-on (OIDC) |
+| `OIDC_OFFBOARDING_AUTO_REINSTATE` | tenant | Single sign-on (OIDC) |
+| `OIDC_OFFBOARDING_PRIMARY_ADMIN` | tenant | Single sign-on (OIDC) |
+| `OIDC_BACKCHANNEL_LOGOUT` | tenant | Single sign-on (OIDC) |
 | `TURNSTILE_SECRET_KEY` | inherit | Bot check (Turnstile secret; the site key is baked into the image) |
 
 ## Per-tenant backup and restore

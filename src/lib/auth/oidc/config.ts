@@ -22,9 +22,42 @@ type OidcEnv = Pick<
 	| "OIDC_AUTO_PROVISION"
 	| "OIDC_DISABLE_PASSWORD_LOGIN"
 	| "OIDC_TRUST_MFA"
+	| "OIDC_OFFBOARDING"
+	| "OIDC_ACCESS_CHECK_MINUTES"
+	| "OIDC_REVOCATION_GRACE_MINUTES"
+	| "OIDC_OFFBOARDING_MAX_PER_HOUR"
+	| "OIDC_OFFBOARDING_AUTO_REINSTATE"
+	| "OIDC_OFFBOARDING_PRIMARY_ADMIN"
+	| "OIDC_BACKCHANNEL_LOGOUT"
 >;
 
 const flag = (value: string | undefined) => ["1", "true", "yes", "on"].includes((value ?? "").trim().toLowerCase());
+
+/** A switch that is on unless set to an "off" word (`0`, `false`, `no`, `off`). */
+const flagDefaultOn = (value: string | undefined) => !["0", "false", "no", "off"].includes((value ?? "").trim().toLowerCase());
+
+/** Whole minutes within [min, max]; anything else (unset, not a number) is the default. */
+function minutes(value: string | undefined, fallback: number, min: number, max: number): number {
+	const text = (value ?? "").trim();
+	if (!/^d{1,6}$/.test(text)) return fallback;
+	return Math.min(max, Math.max(min, Number(text)));
+}
+
+export const DEFAULT_ACCESS_CHECK_MINUTES = 15;
+export const DEFAULT_REVOCATION_GRACE_MINUTES = 15;
+export const DEFAULT_OFFBOARDING_MAX_PER_HOUR = 5;
+
+/** Offboarding settings (docs/sso-oidc.md, "Offboarding"). Every value has a safe default; the feature is off unless switched on. */
+export function readOffboardingSettings(env: Partial<OidcEnv>): OidcConfig["offboarding"] {
+	return {
+		enabled: flag(env.OIDC_OFFBOARDING),
+		checkIntervalMinutes: minutes(env.OIDC_ACCESS_CHECK_MINUTES, DEFAULT_ACCESS_CHECK_MINUTES, 5, 1440),
+		graceMinutes: minutes(env.OIDC_REVOCATION_GRACE_MINUTES, DEFAULT_REVOCATION_GRACE_MINUTES, 0, 1440),
+		maxPerHour: minutes(env.OIDC_OFFBOARDING_MAX_PER_HOUR, DEFAULT_OFFBOARDING_MAX_PER_HOUR, 1, 10_000),
+		autoReinstate: flagDefaultOn(env.OIDC_OFFBOARDING_AUTO_REINSTATE),
+		includePrimaryAdmin: flag(env.OIDC_OFFBOARDING_PRIMARY_ADMIN),
+	};
+}
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -70,7 +103,9 @@ export function getOidcConfig(env: Partial<OidcEnv>): OidcConfig | null {
 	}
 	const requested = (env.OIDC_SCOPES?.trim() || DEFAULT_OIDC_SCOPES).split(/\s+/).filter(Boolean);
 	// `openid` is what makes this an OpenID Connect request; `email` carries the claim accounts are matched on.
-	const scopes = [...new Set(["openid", ...requested])].join(" ");
+	const offboarding = readOffboardingSettings(env);
+	// The access check needs a refresh token, which providers issue only for `offline_access` (Authentik included).
+	const scopes = [...new Set(["openid", ...requested, ...(offboarding.enabled ? ["offline_access"] : [])])].join(" ");
 	return {
 		issuer,
 		clientId,
@@ -80,6 +115,8 @@ export function getOidcConfig(env: Partial<OidcEnv>): OidcConfig | null {
 		autoProvision: flag(env.OIDC_AUTO_PROVISION),
 		disablePasswordLogin: flag(env.OIDC_DISABLE_PASSWORD_LOGIN),
 		trustMfa: flag(env.OIDC_TRUST_MFA),
+		offboarding,
+		backchannelLogout: flag(env.OIDC_BACKCHANNEL_LOGOUT),
 		redirectUri: `${appOrigin}${OIDC_CALLBACK_PATH}`,
 		appOrigin,
 	};

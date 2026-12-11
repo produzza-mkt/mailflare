@@ -106,6 +106,20 @@ interface CloudflareEnv {
 	OIDC_DISABLE_PASSWORD_LOGIN?: string;
 	/** "1" counts the provider's sign-in as the account's second step. */
 	OIDC_TRUST_MFA?: string;
+	/** Fork, offboarding (docs/sso-oidc.md): "1" checks every bound account at the provider and suspends revoked ones. */
+	OIDC_OFFBOARDING?: string;
+	/** Minutes between two checks of one account (default 15, 5 to 1440). */
+	OIDC_ACCESS_CHECK_MINUTES?: string;
+	/** Minutes a refusal must persist before suspension (default 15, 0 to 1440). */
+	OIDC_REVOCATION_GRACE_MINUTES?: string;
+	/** More refusals than this within an hour hold every suspension (default 5). */
+	OIDC_OFFBOARDING_MAX_PER_HOUR?: string;
+	/** "0" keeps a provider suspension until an admin lifts it; by default a new provider sign-in lifts it. */
+	OIDC_OFFBOARDING_AUTO_REINSTATE?: string;
+	/** "1" lets offboarding suspend the primary admin too (off: the primary admin is the break-glass account). */
+	OIDC_OFFBOARDING_PRIMARY_ADMIN?: string;
+	/** "1" accepts OpenID Connect back-channel logout tokens at /api/auth/oidc/backchannel-logout. */
+	OIDC_BACKCHANNEL_LOGOUT?: string;
 	/** VAPID public key (uncompressed P-256 point, URL-safe base64) for Web Push. */
 	VAPID_PUBLIC_KEY?: string;
 	/** VAPID private scalar (URL-safe base64). Keep this secret. */

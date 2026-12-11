@@ -11,16 +11,17 @@ import { createUserAccountSchema } from "@/lib/validators";
 import type { StepUpAction } from "@/lib/auth/webauthn/step-up-types";
 import type { IdTokenClaims, OidcConfig, OidcErrorCode } from "./types";
 import { displayNameFromClaims, isEmailVerified, normalizeClaimEmail, randomToken } from "./utils";
+import { bindIdentity, findIdentityBySubject, getIdentity, sameIdentity } from "./identities";
+import { reinstateAfterSignIn } from "./offboarding";
 
 type User = typeof users.$inferSelect;
 export type OidcAccountResult = { ok: true; user: User; created: boolean } | { ok: false; code: OidcErrorCode };
 
 /**
- * Version 1 account matching: the ID token's `email`, compared case-insensitively with `users.email`,
- * and only when the provider asserts `email_verified: true`. No `sub` is stored, so this trusts the
- * configured issuer to assert verified addresses honestly; anyone who can make that issuer assert an
- * address can sign in as its account. Configure only an issuer the operator controls. Binding accounts
- * to `sub` is a planned follow-up (it needs a schema change).
+ * Email matching, used only until an account is bound: the ID token's `email`, compared case-insensitively with
+ * `users.email`, and only when the provider asserts `email_verified: true`. This trusts the configured issuer to
+ * assert verified addresses honestly. Once an account has signed in through the provider, it is bound to the
+ * token's `iss` + `sub` (see `resolveOidcAccount`), and email no longer decides.
  */
 export async function findUserForClaims(env: CloudflareEnv, claims: IdTokenClaims): Promise<{ email: string; user: User | null } | { code: OidcErrorCode }> {
 	if (!isEmailVerified(claims.email_verified)) return { code: "email_unverified" };
@@ -32,15 +33,49 @@ export async function findUserForClaims(env: CloudflareEnv, claims: IdTokenClaim
 	return { email, user: user ?? null };
 }
 
+/**
+ * The account a validated ID token signs in to (fork: bound to the provider identity, docs/sso-oidc.md):
+ * 1. An account bound to this `iss` + `sub` is the one, whatever email the token carries now (a rename at the
+ *    provider keeps working). If offboarding suspended it and `OIDC_OFFBOARDING_AUTO_REINSTATE` is on, this sign-in
+ *    lifts the suspension; any other disabled account is refused.
+ * 2. Otherwise the verified email finds the account, as before. If that account is already bound to another
+ *    identity (another `sub`, or another issuer), the sign-in is refused: someone else's provider account now
+ *    asserts this address. If it is unbound, this first sign-in binds it.
+ * 3. No account: provisioning (when on) creates one and binds it.
+ */
 export async function resolveOidcAccount(env: CloudflareEnv, config: OidcConfig, claims: IdTokenClaims): Promise<OidcAccountResult> {
+	const bound = await findIdentityBySubject(env, claims.iss, claims.sub);
+	if (bound) {
+		const db = getDb({ DB: env.DB_PRIMARY ?? env.DB } as CloudflareEnv);
+		const [user] = await db.select().from(users).where(eq(users.id, bound.userId)).limit(1);
+		if (!user || user.deletedAt) return { ok: false, code: "account_disabled" };
+		if (user.disabled) {
+			if (!(await reinstateAfterSignIn(env, config, bound))) return { ok: false, code: "account_disabled" };
+			const [reinstated] = await db.select().from(users).where(eq(users.id, bound.userId)).limit(1);
+			return reinstated ? { ok: true, user: reinstated, created: false } : { ok: false, code: "account_disabled" };
+		}
+		return { ok: true, user, created: false };
+	}
 	const found = await findUserForClaims(env, claims);
 	if ("code" in found) return { ok: false, code: found.code };
 	if (found.user) {
+		const identity = await getIdentity(env, found.user.id);
+		if (identity && !sameIdentity(identity, claims.iss, claims.sub)) {
+			console.warn("OIDC sign-in refused: the account is bound to another provider identity");
+			return { ok: false, code: "wrong_account" };
+		}
 		if (found.user.disabled || found.user.deletedAt) return { ok: false, code: "account_disabled" };
+		if (!identity && !(await bindIdentity(env, found.user.id, claims.iss, claims.sub))) return { ok: false, code: "wrong_account" };
 		return { ok: true, user: found.user, created: false };
 	}
 	if (!config.autoProvision) return { ok: false, code: "no_account" };
-	return provisionOidcAccount(env, found.email, claims);
+	const provisioned = await provisionOidcAccount(env, found.email, claims);
+	if (provisioned.ok && !(await bindIdentity(env, provisioned.user.id, claims.iss, claims.sub))) {
+		// Created a moment ago by a concurrent sign-in of another identity with this address.
+		const identity = await getIdentity(env, provisioned.user.id);
+		if (!identity || !sameIdentity(identity, claims.iss, claims.sub)) return { ok: false, code: "wrong_account" };
+	}
+	return provisioned;
 }
 
 /**

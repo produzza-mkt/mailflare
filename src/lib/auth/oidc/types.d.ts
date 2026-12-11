@@ -13,6 +13,23 @@ export type OidcConfig = {
 	disablePasswordLogin: boolean;
 	/** The provider's sign-in counts as the account's second step (`OIDC_TRUST_MFA`). */
 	trustMfa: boolean;
+	/** Provider access checks and suspension (docs/sso-oidc.md, "Offboarding"). */
+	offboarding: {
+		/** `OIDC_OFFBOARDING`: off by default. Adds `offline_access` to the requested scopes. */
+		enabled: boolean;
+		/** `OIDC_ACCESS_CHECK_MINUTES` (default 15, 5 to 1440): how often each account is checked at the provider. */
+		checkIntervalMinutes: number;
+		/** `OIDC_REVOCATION_GRACE_MINUTES` (default 15, 0 to 1440): a refusal must persist this long before suspension. */
+		graceMinutes: number;
+		/** `OIDC_OFFBOARDING_MAX_PER_HOUR` (default 5): more refusals than this at once look like a provider problem, and nobody is suspended. */
+		maxPerHour: number;
+		/** `OIDC_OFFBOARDING_AUTO_REINSTATE` (default on): a new provider sign-in lifts a suspension this feature made. */
+		autoReinstate: boolean;
+		/** `OIDC_OFFBOARDING_PRIMARY_ADMIN` (default off): the primary admin is never suspended unless this is on. */
+		includePrimaryAdmin: boolean;
+	};
+	/** `OIDC_BACKCHANNEL_LOGOUT`: accept logout tokens at `/api/auth/oidc/backchannel-logout`. */
+	backchannelLogout: boolean;
 	/** `<APP_URL>/api/auth/oidc/callback`. */
 	redirectUri: string;
 	/** Origin of `APP_URL`; every redirect this feature issues is built from it. */

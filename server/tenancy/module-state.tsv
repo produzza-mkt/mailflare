@@ -97,6 +97,7 @@ src/lib/auth/cookies.ts	MUTATING_METHODS	immutable	constant set, never changed
 src/lib/auth/oidc/config.ts	LOOPBACK	immutable	constant set, never changed
 src/lib/auth/oidc/provider.ts	discoveryCache	shared	public provider metadata keyed by issuer URL; same issuer, same document
 src/lib/auth/oidc/provider.ts	jwksCache	shared	public signing keys keyed by JWKS URL
+src/lib/auth/oidc/provider.ts	CLIENT_ERRORS	immutable	constant set of OAuth error codes, never changed
 src/lib/avatar-upload-client.ts	ALLOWED_SOURCE_TYPES	immutable	constant set, never changed
 src/lib/aws/sns-signature.ts	certCache	shared	public AWS signing certificates keyed by URL
 src/lib/calendar/confirmation.ts	CONFIRMED_CALENDAR_TOOLS	immutable	constant set, never changed
