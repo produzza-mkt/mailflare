@@ -120,7 +120,7 @@ Claiming a job is a conditional update from `queued` or `retrying` to `sending`.
 
 Every later write is fenced on `lease_owner`. A worker that lost its lease changes nothing.
 
-The **delivery sweep** runs once a second after start and then every minute (the scheduled job "Outbound delivery sweep"). It works on 25 jobs per pass, in each tenant's own database:
+The **delivery sweep** runs once, one second after the server starts, and then every minute (the scheduled job "Outbound delivery sweep"). It works on 25 jobs per pass, in each tenant's own database:
 
 - **Expired lease.** If the provider was called (`call_started_at` set), the attempt counts as ambiguous. Otherwise it counts as temporary.
 - **`retrying` job more than 60 s past due**, or with no delivery row: the sweep wakes it.
@@ -134,6 +134,7 @@ A domain may name a secondary provider: Resend or SES, other than its primary.
 Endpoint `GET|PUT /api/domains/:id/sending/fallback`:
 
 - `GET` shows the secondary and, for each possible one, its DNS records and whether it verifies.
+- `POST {provider}` registers the domain with that provider and publishes its DNS records, so it can verify.
 - `PUT {provider}` enables one. It is refused unless that provider has credentials and has verified the domain's DNS (DKIM and return path).
 - `PUT {provider: null}` removes it.
 
@@ -214,6 +215,8 @@ When a send is over a ceiling:
 - The sender gets `429` (web and API), `451` (SMTP) or `forbiddenToSend` (JMAP), with the time to wait.
 - Admins get one alert per account or tenant per hour, through the banner, the webhook and a log line.
 
+The ceiling counts automatic mail as well (auto-replies, invitations, booking confirmations).
+
 SMTP submission keeps its in-memory `SubmissionLimiter` as well. The ceiling lives in the database instead, so it holds across processes and restarts, and per tenant.
 
 ## Settings
@@ -240,7 +243,7 @@ SMTP submission keeps its in-memory `SubmissionLimiter` as well. The ceiling liv
 
 ### Account suspended or quota exhausted
 
-1. You see a 100% quota alert, or a refusal with `account` scope in the log (`AccountSuspendedException`, `SendingPausedException`, or a Resend 403 on the account).
+1. You see a 100% quota alert, or a refusal with `account` scope in the log (`AccountSuspendedException`, `SendingPausedException`, or a Resend 401 / `suspended_api_key`).
 2. Messages keep retrying for the retry window. With a secondary, they fail over at once.
 3. Resolve the account with the provider: billing, a sending review, or a quota raise. For SES, a paused tenant affects only that tenant.
 4. If the account will not come back within the window, make the secondary the primary for the affected domains, or raise `OUTBOUND_RETRY_HOURS`.

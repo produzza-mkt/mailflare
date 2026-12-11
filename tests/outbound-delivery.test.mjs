@@ -757,6 +757,13 @@ test("SES sends name the install's SES tenant and configuration set; a malformed
 	h.env.SES_TENANT_NAME = "acme corp!";
 	await assert.rejects(send.sendEmail(h.env, h.input()), /SES_TENANT_NAME/);
 	assert.equal(aws.sends.length, 2, "no provider call");
+
+	// The SES setting concerns SES only: a Resend domain still sends.
+	const resend = await fakeResend(t);
+	const k = await createFixture(t, { resendUrl: resend.url });
+	k.env.SES_TENANT_NAME = "acme corp!";
+	const other = await send.sendEmail(k.env, k.input());
+	assert.equal(k.message(other.messageId).status, "sent");
 });
 
 test("domain setup creates the SES tenant once and associates the identity and configuration set with it", async (t) => {

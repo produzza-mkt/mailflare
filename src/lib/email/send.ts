@@ -307,8 +307,6 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, leas
 		// Fork (docs/outbound-delivery.md): the primary, or the domain's secondary while the primary is kept out; a job
 		// that had an ambiguous attempt stays on that provider.
 		const pinned = (await getDeliveryRow(db, jobId))?.ambiguousProvider ?? null;
-		// Checked before any provider call: a bad setting fails the message plainly rather than as a provider error.
-		const sesOptions = getSesTenantSettings(env);
 		const candidates = await chooseProviders(env, primary, await getFallbackConfig(env, from, primary.provider), pinned);
 		// Files past the provider and Gmail-safe encoded budget go out as download cards; the admin's
 		// outgoing limit still applies. Only files that can still be attached are read into memory.
@@ -332,6 +330,8 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, leas
 				await db.update(messages).set({ textBody: prepared.text ?? null, htmlBody: prepared.html ?? null }).where(eq(messages.id, messageId));
 			}
 			const html = input.trackOpens && prepared.html ? await withTrackingPixel(env, messageId, from, prepared.html, input.publicOrigin) : prepared.html;
+			// Read before the call: a bad SES setting fails the message plainly rather than as a provider error.
+			const sesOptions = provider.provider === "ses" ? getSesTenantSettings(env) : undefined;
 			// Mark the call under our lease, then classify whatever the provider says.
 			const call = await noteProviderCall(env, lease, provider.provider, () => mintRfcMessageId(from));
 			if (!call) {
