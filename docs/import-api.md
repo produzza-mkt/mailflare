@@ -62,7 +62,7 @@ All under `/api/migration/v1/`. Every create takes a `sourceKey` (the source's i
 | `PUT calendar?userId=&name=&sourceKey=&reminderMinutes=` | calendar | One iCalendar resource through the CalDAV PUT path. |
 | `PUT contacts?userId=&name=&sourceKey=` | contacts | One vCard through the CardDAV PUT path. |
 | `POST drive/folders` | drive | A folder (with the source's dates). |
-| `PUT drive/files?ownerId=&parentId=&name=&contentType=&size=&sourceKey=&createdAt=&modifiedAt=` | drive | One file, streamed to storage in 16 MiB parts; a body whose length differs from `size` is discarded. |
+| `PUT drive/files?ownerId=&parentId=&name=&contentType=&size=&sourceKey=&createdAt=&modifiedAt=&replaces=` | drive | One file, streamed to storage in 16 MiB parts; a body whose length differs from `size` is discarded. `replaces` (an item this API imported): the newer version takes over its public link (same URL) and shares, and the old one moves to Trash. |
 | `POST drive/shares` | sharing | View or edit for another account, on an imported item. |
 | `POST drive/link` | sharing | The read-only "anyone with the link" URL of an imported item. |
 | `GET reconcile?userId=` | reconcile | Counts and sizes for one account (messages by state, labels, events, cards, Drive items, shares, links, imported items). |

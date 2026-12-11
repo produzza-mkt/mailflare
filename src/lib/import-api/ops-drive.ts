@@ -57,6 +57,8 @@ export async function ensureDriveFolder(ctx: ImportContext): Promise<Response> {
 /**
  * PUT /drive/files?ownerId=&parentId=&name=&contentType=&size=&sourceKey=&createdAt=&modifiedAt= with the file as the body.
  * `size` must match the bytes sent (else the upload is discarded). Answers the stored size.
+ * `replaces=<itemId>`: a newer version of a file this API imported. Once the new file is stored, the old one moves to
+ * Trash and hands over its public link (same URL) and its shares, so a re-import never leaves two copies.
  */
 export async function uploadDriveFile(ctx: ImportContext): Promise<Response> {
 	const params = ctx.url.searchParams;
@@ -97,9 +99,26 @@ export async function uploadDriveFile(ctx: ImportContext): Promise<Response> {
 		await ctx.env.BUCKET.delete(key).catch(() => undefined);
 		return json({ itemId: saved.targetId, size: saved.bytes, created: false });
 	}
+	const replaced = await replaceImportedFile(ctx, params.get("replaces"), owner.id, id);
 	ctx.audit.items = 1;
 	ctx.audit.bytes = size;
-	return json({ itemId: id, size, created: true }, 201);
+	return json({ itemId: id, size, created: true, replaced }, 201);
+}
+
+/** Moves an older imported version to Trash, handing its link token and shares to the new item. */
+async function replaceImportedFile(ctx: ImportContext, oldId: string | null, ownerId: string, newItemId: string): Promise<boolean> {
+	if (!oldId || oldId === newItemId) return false;
+	const db = getDb(ctx.env);
+	const [old] = await db.select().from(driveItems).where(eq(driveItems.id, oldId)).limit(1);
+	if (!old || old.kind !== "file" || old.ownerId !== ownerId || old.trashedAt) return false;
+	const [mine] = await db.select({ key: importItems.sourceKey }).from(importItems).where(eq(importItems.targetId, old.id)).limit(1);
+	if (!mine) return false;
+	await db.update(driveItems).set({ linkToken: null, trashedAt: new Date() }).where(eq(driveItems.id, old.id));
+	if (old.linkToken) await db.update(driveItems).set({ linkToken: old.linkToken }).where(eq(driveItems.id, newItemId));
+	for (const share of await db.select().from(driveShares).where(eq(driveShares.itemId, old.id))) {
+		await db.insert(driveShares).values({ id: newId("dsh"), itemId: newItemId, userId: share.userId, role: share.role, createdAt: new Date() }).onConflictDoNothing();
+	}
+	return true;
 }
 
 /** Streams the request body to `key`: one put for a small file, 16 MiB multipart parts otherwise. Returns the bytes read. */

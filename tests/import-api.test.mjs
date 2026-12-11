@@ -258,6 +258,19 @@ test("drive: files stream in and keep their dates; a size mismatch is discarded;
 	assert.equal(rec.drive.byKind.file.count, 2);
 	assert.equal(rec.drive.shares, 1);
 	assert.ok(!JSON.stringify(rec).includes("big.bin"));
+	// A newer version replaces the imported one: old goes to Trash and hands over its link (same URL) and shares.
+	const v2 = await call(env, secret, "PUT", "drive/files", { query: { ownerId: "admin", parentId: folder.itemId, name: "big.bin", size: 3, sourceKey: "drive:b1@v2", replaces: itemId }, body: "abc" });
+	assert.equal(v2.status, 201);
+	const next = await v2.json();
+	assert.equal(next.replaced, true);
+	const token = link.url.split("/").pop();
+	assert.equal(sqlite.prepare("select id from drive_items where link_token = ?").get(token).id, next.itemId);
+	assert.ok(sqlite.prepare("select trashed_at from drive_items where id = ?").get(itemId).trashed_at);
+	assert.equal(sqlite.prepare("select count(*) n from drive_shares where item_id = ?").get(next.itemId).n, 1);
+	// It never trashes an item it did not import.
+	const v3 = await (await call(env, secret, "PUT", "drive/files", { query: { ownerId: "admin", name: "x", size: 1, sourceKey: "drive:x2", replaces: "own" }, body: "z" })).json();
+	assert.equal(v3.replaced, false);
+	assert.equal(sqlite.prepare("select trashed_at from drive_items where id = 'own'").get().trashed_at, null);
 });
 
 test("every operation has a scope, except whoami", () => {
