@@ -576,6 +576,10 @@ test("the admin listing shows each binding and its state; unbinding needs the pr
 	assert.equal(alice.suspendedReason, "provider_refused");
 	assert.equal(listed.accounts.find((row) => row.userId === "bob").monitored, true);
 	assert.equal(JSON.stringify(listed).includes("rt-"), false, "never a token");
+	const event = listed.events.find((row) => row.action === "auth.oidc_suspended");
+	assert.equal(event.targetUserId, "alice", "the audit trail is readable by the tenant's account admins");
+	assert.ok(event.targetEmail);
+	assert.ok(listed.events.every((row) => row.action.startsWith("auth.oidc_")));
 	globalThis.off.actor = { id: "carol", role: "admin", isPrimaryAdmin: false, canManageUsers: true };
 	const forbidden = await app.adminAction(new Request("https://mail.a.test/api/admin/oidc/accounts", { method: "POST", headers: { Authorization: "Bearer x" }, body: JSON.stringify({ userId: "bob", action: "unbind" }) }));
 	assert.equal(forbidden.status, 403);

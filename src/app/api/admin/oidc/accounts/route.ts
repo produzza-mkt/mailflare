@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { aliasedTable, desc, eq, like } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { oidcIdentities, oidcRefreshTokens } from "@/db/schema";
+import { auditLogs, oidcIdentities, oidcRefreshTokens, users } from "@/db/schema";
+import { parseLimit } from "@/lib/api/query-params";
 import { getEnv } from "@/lib/cloudflare";
 import { requireSessionUser } from "@/lib/api/auth";
 import { canManageUsers, isPrimaryAdmin } from "@/lib/auth/admin";
@@ -35,7 +36,21 @@ export async function GET(request: Request) {
 		oidc: isOidcEnabled(env),
 		offboarding: settings.enabled ? { checkIntervalMinutes: settings.checkIntervalMinutes, graceMinutes: settings.graceMinutes, maxPerHour: settings.maxPerHour, autoReinstate: settings.autoReinstate, includesPrimaryAdmin: settings.includePrimaryAdmin } : null,
 		accounts: rows.map((row) => ({ ...row, monitored: (row.state === "active" || row.state === "suspect") && !!row.hasRefreshToken && (!row.isPrimaryAdmin || settings.includePrimaryAdmin), hasRefreshToken: !!row.hasRefreshToken })),
+		events: await recentOidcEvents(env, parseLimit(new URL(request.url).searchParams.get("events"), 100, 200)),
 	}, { headers: NO_STORE });
+}
+
+/** The offboarding audit trail (`auth.oidc_*`), newest first: the admin audit page lists sign-ins and sign-outs only. */
+async function recentOidcEvents(env: CloudflareEnv, limit: number) {
+	const actors = aliasedTable(users, "oidc_event_actors");
+	return getDb(env)
+		.select({ id: auditLogs.id, action: auditLogs.action, metadata: auditLogs.metadata, createdAt: auditLogs.createdAt, targetUserId: auditLogs.targetUserId, targetEmail: users.email, actorEmail: actors.email })
+		.from(auditLogs)
+		.leftJoin(users, eq(users.id, auditLogs.targetUserId))
+		.leftJoin(actors, eq(actors.id, auditLogs.actorUserId))
+		.where(like(auditLogs.action, "auth.oidc_%"))
+		.orderBy(desc(auditLogs.createdAt))
+		.limit(limit);
 }
 
 export async function POST(request: Request) {

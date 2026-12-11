@@ -204,13 +204,17 @@ If the provider loses its tokens (restored from an old backup, the application r
 - **When:** more than `OIDC_OFFBOARDING_MAX_PER_HOUR` accounts (default 5) are refused, counting those waiting for confirmation and those suspended in the last hour. Or, with at least two monitored accounts, more than half of them are.
 - **Signals:** the server logs an error at every run, and the audit log records `auth.oidc_suspension_held` once an hour.
 - **Accounts:** they stay `suspect` and keep working. They clear by themselves when the provider accepts their tokens again, or when the person signs in again.
-- **Real mass departure:** if many people really left at once, raise `OIDC_OFFBOARDING_MAX_PER_HOUR` for that day, or disable the accounts in **Admin → Accounts**.
+- **Real mass departure:** the hold does not expire by itself. Accounts waiting for confirmation count however old their first refusal is, so six real departures with the default limit stay held. Disable the accounts in **Admin → Accounts**, or raise `OIDC_OFFBOARDING_MAX_PER_HOUR` above the number waiting until they are suspended, then set it back.
 
 The primary admin is never checked or suspended unless `OIDC_OFFBOARDING_PRIMARY_ADMIN=1`, and keeps password sign-in even with `OIDC_DISABLE_PASSWORD_LOGIN`. So there is always a way in.
 
 ### Worst-case delays
 
-These are the times from deactivation at the provider to loss of access in Mailflare, with the defaults (check every 15 minutes, grace 15 minutes) on Node. They assume the provider is reachable; unknown answers do not count, so an outage delays the check by its length.
+These are the times from deactivation at the provider to loss of access in Mailflare, with the defaults (check every 15 minutes, grace 15 minutes) on Node. They assume the provider is reachable; unknown answers do not count, so an outage delays the check by its length. They do not hold:
+
+- when the refusal is ambiguous (at least 24 hours, see above);
+- while the [mass-refusal hold](#when-the-provider-is-the-problem) is in force (until an operator acts);
+- beyond the throughput limit below.
 
 | Access | Authentik 2026.8+ with back-channel logout, user had a live Authentik session | Otherwise (refresh check only) |
 | --- | --- | --- |
@@ -262,7 +266,8 @@ How the figures add up:
   | `auth.oidc_monitoring_lapsed` | A token lapsed, and the account is now unmonitored. |
   | `auth.oidc_backchannel_logout` | A logout token ended sessions. |
 
-- There is no screen for these yet: the admin audit page lists sign-ins and sign-outs only. Read them through the API or the database.
+- `GET /api/admin/oidc/accounts` also returns these events (`events`, newest first, the latest 100; `?events=200` for more), with the account's address and, for admin actions, who did it.
+- There is no screen for these yet: the admin audit page lists sign-ins and sign-outs only.
 
 ### Back-channel logout endpoint
 
