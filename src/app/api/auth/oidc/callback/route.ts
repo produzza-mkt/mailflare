@@ -7,7 +7,7 @@ import { createStepUpGrant, StaleStepUpProofError } from "@/lib/auth/webauthn/gr
 import { isOidcEnabled, readOidcConfig } from "@/lib/auth/oidc/config";
 import { findUserForClaims, oidcStepUpPolicy, resolveOidcAccount, secondFactorMethods } from "@/lib/auth/oidc/accounts";
 import { clearFlowCookie, finishOidcFlow, OidcFlowError, readOidcFlow, resultCookie, type OidcFlowTokens } from "@/lib/auth/oidc/flow";
-import { bindIdentity, getIdentity, recordOidcSession, recordProviderSignIn, sameIdentity } from "@/lib/auth/oidc/identities";
+import { abandonStepUpSession, bindIdentity, finishStepUpSession, getIdentity, recordOidcSession, recordProviderSignIn, sameIdentity } from "@/lib/auth/oidc/identities";
 import { loginErrorRedirect, redirectTo, stepUpErrorRedirect } from "@/lib/auth/oidc/responses";
 import type { OidcConfig, OidcFlowState } from "@/lib/auth/oidc/types";
 import { readRequestCookie, withQuery } from "@/lib/auth/oidc/utils";
@@ -25,16 +25,22 @@ export async function GET(request: Request) {
 	const flow = config ? await readOidcFlow(env, request) : null;
 	if (!config) return loginErrorRedirect("unavailable");
 	if (!flow) return loginErrorRedirect("expired");
-	const fail = (code: Parameters<typeof loginErrorRedirect>[0]) =>
-		flow.mode === "step_up" && flow.stepUp ? stepUpErrorRedirect(flow.stepUp.returnTo, code) : loginErrorRedirect(code, { add: flow.add });
-	if (!(await allowLoginAttempt(env, request))) return fail("rate_limited");
+	const fail = async (code: Parameters<typeof loginErrorRedirect>[0]) => {
+		if (flow.mode === "step_up" && flow.stepUp) {
+			// Fork: a back-channel logout held back during this step-up applies now that it did not finish.
+			await abandonStepUpSession(env, flow.stepUp.sessionHash).catch(() => false);
+			return stepUpErrorRedirect(flow.stepUp.returnTo, code);
+		}
+		return loginErrorRedirect(code, { add: flow.add });
+	};
+	if (!(await allowLoginAttempt(env, request))) return await fail("rate_limited");
 	try {
 		const tokens = await finishOidcFlow(config, flow, new URL(request.url).searchParams);
 		return flow.mode === "step_up" ? await finishStepUp(env, request, config, flow, tokens) : await finishLogin(env, request, config, flow, tokens);
 	} catch (error) {
-		if (error instanceof OidcFlowError) return fail(error.code);
+		if (error instanceof OidcFlowError) return await fail(error.code);
 		console.error("OIDC callback failed", error instanceof Error ? error.name : "unknown error");
-		return fail("unavailable");
+		return await fail("unavailable");
 	}
 }
 
@@ -79,7 +85,10 @@ async function finishStepUp(env: CloudflareEnv, request: Request, config: OidcCo
 	const { claims } = tokens;
 	const binding = flow.stepUp;
 	if (!binding) return loginErrorRedirect("invalid");
-	const fail = (code: Parameters<typeof stepUpErrorRedirect>[1]) => stepUpErrorRedirect(binding.returnTo, code);
+	const fail = async (code: Parameters<typeof stepUpErrorRedirect>[1]) => {
+		await abandonStepUpSession(env, binding.sessionHash);
+		return stepUpErrorRedirect(binding.returnTo, code);
+	};
 	// The grant is bound to the session that started the step-up; the browser must still carry it.
 	const sessionToken = readRequestCookie(request, SESSION_COOKIE);
 	if (!sessionToken || (await hashSessionToken(sessionToken)) !== binding.sessionHash) return fail("session_changed");
@@ -113,6 +122,8 @@ async function finishStepUp(env: CloudflareEnv, request: Request, config: OidcCo
 	}
 	await recordProviderSignIn(env, user.id, tokens);
 	warnWithoutRefreshToken(config, tokens);
+	// Fork: the session now follows the provider session this step-up created, and the hold on its logout ends.
+	await finishStepUpSession(env, binding.sessionHash, claims.sid);
 	const cookie = await resultCookie(env, { kind: "step_up", userId: user.id, stepUpToken, action: binding.action, targetUserId: binding.targetUserId });
 	return redirectTo(withQuery(binding.returnTo, { oidc_step_up: binding.action }), [clearFlowCookie(), cookie]);
 }

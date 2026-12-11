@@ -2080,6 +2080,10 @@ export const oidcSessions = sqliteTable("oidc_sessions", {
 	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
 	sid: text("sid"),
 	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+	/** Until when a step-up at the provider is pending for this session: the provider ends its old session then, and the back-channel logout for the old `sid` must not end this one. */
+	stepUpUntil: timestamp("step_up_until"),
+	/** A back-channel logout by `sid` arrived during the step-up and was held; it applies if the step-up fails or lapses. */
+	logoutDeferredAt: timestamp("logout_deferred_at"),
 }, (t) => [
 	index("oidc_sessions_sid_idx").on(t.sid),
 	index("oidc_sessions_user_idx").on(t.userId),

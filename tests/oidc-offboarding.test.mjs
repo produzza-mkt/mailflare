@@ -34,15 +34,15 @@ after(() => rmSync(directory, { recursive: true, force: true }));
 await build({
 	stdin: {
 		contents: `
-			export { runOidcAccessChecks, applyBackchannelLogout, listOidcIdentities, STALE_TOKEN_MS } from "./src/lib/auth/oidc/offboarding.ts";
-			export { bindIdentity, saveRefreshToken, readRefreshToken, recordOidcSession, recordProviderSignIn, getIdentity, encryptRefreshToken } from "./src/lib/auth/oidc/identities.ts";
+			export { runOidcAccessChecks, applyBackchannelLogout, applyDeferredLogouts, listOidcIdentities, STALE_TOKEN_MS } from "./src/lib/auth/oidc/offboarding.ts";
+			export { bindIdentity, saveRefreshToken, readRefreshToken, recordOidcSession, markStepUpPending, finishStepUpSession, abandonStepUpSession, recordProviderSignIn, getIdentity, encryptRefreshToken } from "./src/lib/auth/oidc/identities.ts";
 			export { resolveOidcAccount } from "./src/lib/auth/oidc/accounts.ts";
 			export { getOidcConfig } from "./src/lib/auth/oidc/config.ts";
 			export { validateLogoutToken, BACKCHANNEL_LOGOUT_EVENT } from "./src/lib/auth/oidc/logout-token.ts";
 			export { refreshGrant, clearOidcProviderCache } from "./src/lib/auth/oidc/provider.ts";
 			export { POST as backchannelLogout } from "./src/app/api/auth/oidc/backchannel-logout/route.ts";
 			export { GET as adminList, POST as adminAction } from "./src/app/api/admin/oidc/accounts/route.ts";
-			export { createSession, getUserFromSession } from "./src/lib/auth/session.ts";
+			export { createSession, getUserFromSession, hashSessionToken } from "./src/lib/auth/session.ts";
 			export { authenticateApiKeyValue } from "./src/lib/api/key-auth.ts";
 			export { clearApiKeyVerificationCache } from "./src/lib/api/find-api-key.ts";
 			export { authenticateMcpRequest } from "./src/lib/mcp/auth.ts";
@@ -345,6 +345,131 @@ test("a logout token alone (ordinary sign-out at the provider) ends sessions but
 	await app.backchannelLogout(logoutRequest(tenant, await tenant.provider.sign(tenant.provider.logoutClaims({ sub }))));
 	assert.equal(await app.getUserFromSession(tenant.env, other), null);
 	assert.ok(await app.getUserFromSession(tenant.env, passkeySession));
+});
+
+// ---- Step-up and back-channel logout ----------------------------------------------------------------------
+
+/** A provider session with a web session; `hold` marks a step-up pending, as the step-up route does. */
+async function providerSession(tenant, userId, sid, { hold = false, at = new Date() } = {}) {
+	const token = await app.createSession(tenant.env, userId);
+	await app.recordOidcSession(tenant.env, userId, token, sid);
+	const hash = await app.hashSessionToken(token);
+	if (hold) await app.markStepUpPending(tenant.env, hash, at);
+	return { token, hash };
+}
+
+const oidcSession = (tenant, hash) => tenant.sqlite.prepare("SELECT o.* FROM oidc_sessions o JOIN sessions s ON s.id = o.session_id WHERE s.token_hash = ?").get(hash);
+const logout = async (tenant, claims) => (await app.backchannelLogout(logoutRequest(tenant, await tenant.provider.sign(tenant.provider.logoutClaims(claims))))).status;
+
+test("a logout by sid during a pending step-up keeps the session and holds the logout back", async () => {
+	const tenant = await setup();
+	const sub = await signInAt(tenant, "alice");
+	const { token, hash } = await providerSession(tenant, "alice", "old-sid", { hold: true });
+	assert.ok(oidcSession(tenant, hash).step_up_until, "the step-up window is recorded");
+	assert.equal(await logout(tenant, { sub, sid: "old-sid" }), 200);
+	assert.ok(await app.getUserFromSession(tenant.env, token), "the session doing the step-up survives");
+	assert.ok(oidcSession(tenant, hash).logout_deferred_at, "the logout is held back");
+	assert.equal(tenant.audit("auth.oidc_backchannel_logout_deferred").length, 1);
+	assert.equal(tenant.audit("auth.oidc_backchannel_logout").length, 0, "no logout happened");
+	assert.equal(tenant.identity("alice").logout_at, null, "the access check is not moved for a logout that did not happen");
+	// Without a sub in the token it is held back just the same.
+	assert.equal(await logout(tenant, { sid: "old-sid" }), 200);
+	assert.ok(await app.getUserFromSession(tenant.env, token));
+});
+
+test("a finished step-up re-binds the session to the new sid; a later logout of that sid ends it", async () => {
+	const tenant = await setup();
+	const sub = await signInAt(tenant, "alice");
+	const { token, hash } = await providerSession(tenant, "alice", "old-sid", { hold: true });
+	await logout(tenant, { sub, sid: "old-sid" });
+	await app.finishStepUpSession(tenant.env, hash, "new-sid");
+	const row = oidcSession(tenant, hash);
+	assert.equal(row.sid, "new-sid");
+	assert.equal(row.step_up_until, null);
+	assert.equal(row.logout_deferred_at, null);
+	assert.ok(await app.getUserFromSession(tenant.env, token));
+	// A late logout token for the old sid no longer finds the session.
+	await logout(tenant, { sid: "old-sid" });
+	assert.ok(await app.getUserFromSession(tenant.env, token));
+	await logout(tenant, { sub, sid: "new-sid" });
+	assert.equal(await app.getUserFromSession(tenant.env, token), null, "a real logout of the new provider session ends it");
+});
+
+test("a step-up that fails applies a held-back logout, and without one only ends the hold", async () => {
+	const tenant = await setup();
+	const sub = await signInAt(tenant, "alice");
+	const held = await providerSession(tenant, "alice", "sid-held", { hold: true });
+	await logout(tenant, { sub, sid: "sid-held" });
+	assert.equal(await app.abandonStepUpSession(tenant.env, held.hash), true);
+	assert.equal(await app.getUserFromSession(tenant.env, held.token), null, "the held logout applies");
+	const clean = await providerSession(tenant, "alice", "sid-clean", { hold: true });
+	assert.equal(await app.abandonStepUpSession(tenant.env, clean.hash), false);
+	assert.ok(await app.getUserFromSession(tenant.env, clean.token));
+	assert.equal(oidcSession(tenant, clean.hash).step_up_until, null);
+	// With the hold over, a logout of that sid is immediate again.
+	await logout(tenant, { sub, sid: "sid-clean" });
+	assert.equal(await app.getUserFromSession(tenant.env, clean.token), null);
+});
+
+test("a held-back logout applies at the next scheduled run once the step-up window has passed", async () => {
+	const tenant = await setup();
+	const sub = await signInAt(tenant, "alice");
+	const base = new Date();
+	const { token } = await providerSession(tenant, "alice", "old-sid", { hold: true, at: base });
+	await logout(tenant, { sub, sid: "old-sid" });
+	assert.equal(await app.applyDeferredLogouts(tenant.env, minutes(base, 5)), 0, "inside the window nothing happens");
+	assert.ok(await app.getUserFromSession(tenant.env, token));
+	assert.equal(await app.applyDeferredLogouts(tenant.env, minutes(base, 11)), 1);
+	assert.equal(await app.getUserFromSession(tenant.env, token), null);
+	assert.equal(tenant.audit("auth.oidc_backchannel_logout").length, 1);
+	assert.ok(tenant.identity("alice").logout_at, "the normal logout bookkeeping runs");
+});
+
+test("a pending step-up whose window passed with nothing held back is left alone by the scheduled run", async () => {
+	const tenant = await setup();
+	await signInAt(tenant, "alice");
+	const base = new Date();
+	const idle = await providerSession(tenant, "alice", "idle-sid", { hold: true, at: base });
+	assert.equal(await app.applyDeferredLogouts(tenant.env, minutes(base, 30)), 0);
+	assert.ok(await app.getUserFromSession(tenant.env, idle.token));
+});
+
+test("a window that has passed no longer holds a logout back", async () => {
+	const tenant = await setup();
+	const sub = await signInAt(tenant, "alice");
+	const { token } = await providerSession(tenant, "alice", "old-sid", { hold: true, at: new Date(Date.now() - 11 * 60_000) });
+	await logout(tenant, { sub, sid: "old-sid" });
+	assert.equal(await app.getUserFromSession(tenant.env, token), null);
+});
+
+test("a logout by sub alone during a pending step-up ends the session at once", async () => {
+	const tenant = await setup();
+	const sub = await signInAt(tenant, "alice");
+	const { token } = await providerSession(tenant, "alice", "old-sid", { hold: true });
+	await logout(tenant, { sub });
+	assert.equal(await app.getUserFromSession(tenant.env, token), null, "a sub-wide logout is the user leaving everywhere");
+	assert.equal(tenant.audit("auth.oidc_backchannel_logout_deferred").length, 0);
+});
+
+test("a logout by the sid of another session ends it normally while one session has a step-up pending", async () => {
+	const tenant = await setup();
+	const sub = await signInAt(tenant, "alice");
+	const stepping = await providerSession(tenant, "alice", "sid-1", { hold: true });
+	const other = await providerSession(tenant, "alice", "sid-2");
+	await logout(tenant, { sub, sid: "sid-2" });
+	assert.equal(await app.getUserFromSession(tenant.env, other.token), null);
+	assert.ok(await app.getUserFromSession(tenant.env, stepping.token), "the session in step-up stays");
+	assert.equal(oidcSession(tenant, stepping.hash).logout_deferred_at, null, "nothing was held for it");
+});
+
+test("a logout whose sub is not the account of the session is not held back", async () => {
+	const tenant = await setup();
+	await signInAt(tenant, "alice");
+	const bobSub = await signInAt(tenant, "bob");
+	const { token } = await providerSession(tenant, "alice", "old-sid", { hold: true });
+	await logout(tenant, { sub: bobSub, sid: "old-sid" });
+	assert.ok(await app.getUserFromSession(tenant.env, token), "sid and sub name different accounts: nothing matches");
+	assert.equal(tenant.audit("auth.oidc_backchannel_logout_deferred").length, 0);
 });
 
 // ---- Unknown is not revoked ------------------------------------------------------------------------

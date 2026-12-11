@@ -1,5 +1,6 @@
 import { runAccountRetention } from "@/lib/accounts/deletion";
-import { runOidcAccessChecks } from "@/lib/auth/oidc/offboarding";
+import { applyDeferredLogouts, runOidcAccessChecks } from "@/lib/auth/oidc/offboarding";
+import { readOidcConfig } from "@/lib/auth/oidc/config";
 import { runAgentMaintenance } from "@/lib/agent/maintenance";
 import { purgeExpiredAuthRows } from "@/lib/auth/purge";
 import { runScheduledDatabaseBackup } from "@/lib/backups/runner";
@@ -47,6 +48,8 @@ export function frequentJobs(env: CloudflareEnv, now: Date): ScheduledJob[] {
 		{ name: "DAV contact seeding", run: () => runContactSeeding(env), everyFiveMinutes: true },
 		// Fork (docs/sso-oidc.md, "Offboarding"): a bounded batch of provider access checks; nothing unless OIDC_OFFBOARDING is on.
 		{ name: "OIDC access checks", run: () => runOidcAccessChecks(env, now) },
+		// Fork (docs/sso-oidc.md, "Step-up and back-channel logout"): logouts held back during a step-up that never finished.
+		{ name: "OIDC deferred logouts", run: async () => (readOidcConfig(env)?.backchannelLogout ? applyDeferredLogouts(env, now) : null) },
 		// Fork (docs/outbound-delivery.md): expired send leases, lost retry wake-ups and unclaimed due jobs.
 		{ name: "Outbound delivery sweep", run: () => sweepOutboundDeliveries(env, now) },
 		// Fork: provider quota readings for usage alerts; throttled to one request per provider every half hour.

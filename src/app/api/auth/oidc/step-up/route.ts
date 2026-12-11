@@ -11,6 +11,7 @@ import { stepUpActionSchema } from "@/lib/validators";
 import { isOidcEnabled, readOidcConfig } from "@/lib/auth/oidc/config";
 import { oidcStepUpPolicy } from "@/lib/auth/oidc/accounts";
 import { OidcFlowError, startOidcFlow } from "@/lib/auth/oidc/flow";
+import { markStepUpPending } from "@/lib/auth/oidc/identities";
 import { safeNextPath } from "@/lib/auth/oidc/utils";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -67,6 +68,7 @@ export async function POST(request: Request) {
 	returnUrl.searchParams.delete("oidc_step_up");
 	returnUrl.searchParams.delete("oidc_step_up_error");
 	try {
+		const sessionHash = await hashSessionToken(sessionToken);
 		const { authorizationUrl, cookie } = await startOidcFlow(env, config, {
 			mode: "step_up",
 			next: returnTo,
@@ -75,12 +77,14 @@ export async function POST(request: Request) {
 				userId: auth.user.id,
 				action,
 				targetUserId: targetUserId ?? null,
-				sessionHash: await hashSessionToken(sessionToken),
+				sessionHash,
 				securityVersion: auth.user.securityVersion,
 				codeVerified: policy === "code",
 				returnTo: `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`,
 			},
 		});
+		// Fork: the provider ends its old session when it re-authenticates; hold that session's back-channel logout back.
+		await markStepUpPending(env, sessionHash);
 		const response = NextResponse.json({ url: authorizationUrl }, { headers: NO_STORE });
 		response.headers.append("Set-Cookie", cookie);
 		return response;
