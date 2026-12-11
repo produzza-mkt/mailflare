@@ -1,4 +1,5 @@
 import { runAccountRetention } from "@/lib/accounts/deletion";
+import { runOidcAccessChecks } from "@/lib/auth/oidc/offboarding";
 import { runAgentMaintenance } from "@/lib/agent/maintenance";
 import { purgeExpiredAuthRows } from "@/lib/auth/purge";
 import { runScheduledDatabaseBackup } from "@/lib/backups/runner";
@@ -42,6 +43,8 @@ export function frequentJobs(env: CloudflareEnv, now: Date): ScheduledJob[] {
 		{ name: "DAV change retention", run: () => runDavChangeRetention(env, now) },
 		// Seeds the address book from existing contacts in slices (one step of 24 contacts per run, only while the switch is on); the budget assumes one run per five minutes.
 		{ name: "DAV contact seeding", run: () => runContactSeeding(env), everyFiveMinutes: true },
+		// Fork (docs/sso-oidc.md, "Offboarding"): a bounded batch of provider access checks; nothing unless OIDC_OFFBOARDING is on.
+		{ name: "OIDC access checks", run: () => runOidcAccessChecks(env, now) },
 	];
 }
 
