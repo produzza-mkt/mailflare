@@ -15,6 +15,8 @@ import { countPasskeys } from "@/lib/auth/webauthn/credentials";
 import { countUnusedRecoveryCodes } from "@/lib/auth/recovery-codes";
 import { authError } from "@/lib/http/auth-error";
 import { isForeignBrowserRequest } from "@/lib/auth/origin";
+import { isPrimaryAdmin } from "@/lib/auth/admin";
+import { isPasswordLoginDisabled } from "@/lib/auth/oidc/config";
 
 export async function POST(request: Request) {
 	const env = getEnv();
@@ -43,6 +45,9 @@ export async function POST(request: Request) {
 		return authError("invalid_credentials", 401);
 	}
 	if (user.disabled || user.deletedAt) return authError("account_disabled", 403);
+	// OIDC_DISABLE_PASSWORD_LOGIN: only the primary admin keeps password sign-in (break-glass). Checked after
+	// the password so the answer does not reveal which address is the primary admin.
+	if (isPasswordLoginDisabled(env) && !isPrimaryAdmin(user)) return authError("password_login_disabled", 403);
 
 	// The password is right but this account requires a second factor: hand
 	// back a short-lived challenge instead of a session.

@@ -15,6 +15,8 @@ import { clearSecondFactorAttempt, reserveSecondFactorAttempt } from "@/lib/auth
 import { countUnusedRecoveryCodes } from "@/lib/auth/recovery-codes";
 import { createDeviceKey, revokeDeviceKey } from "@/lib/auth/device-keys";
 import { authenticateApiRequest } from "@/lib/api/key-auth";
+import { isPrimaryAdmin } from "@/lib/auth/admin";
+import { isPasswordLoginDisabled } from "@/lib/auth/oidc/config";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
 	return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
@@ -46,6 +48,8 @@ export async function POST(request: Request) {
 		const [user] = await db.select().from(users).where(eq(users.email, parsed.data.email)).limit(1);
 		if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) return json({ error: "Invalid credentials" }, 401);
 		if (user.disabled || user.deletedAt) return json({ error: "Account disabled" }, 403);
+		// OIDC_DISABLE_PASSWORD_LOGIN covers the app's password sign-in too; app passwords still work.
+		if (isPasswordLoginDisabled(env) && !isPrimaryAdmin(user)) return json({ error: "Password sign-in is turned off. Create an app password in the web app instead.", code: "password_login_disabled" }, 403);
 		if (user.requireSecondFactor) {
 			// The app can only finish with TOTP or a recovery code. Without one of
 			// those, point the user at an app password rather than issuing a key

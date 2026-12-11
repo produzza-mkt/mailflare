@@ -93,6 +93,19 @@ interface CloudflareEnv {
 	APP_URL?: string;
 	/** Node runtime only: set when a reverse proxy terminates TLS, so x-forwarded-proto is trusted. */
 	TRUST_PROXY?: string;
+	/** OpenID Connect sign-in (docs/sso-oidc.md). Unset turns the feature off entirely. */
+	OIDC_ISSUER?: string;
+	OIDC_CLIENT_ID?: string;
+	OIDC_CLIENT_SECRET?: string;
+	/** Space-separated; default "openid email profile". */
+	OIDC_SCOPES?: string;
+	OIDC_BUTTON_LABEL?: string;
+	/** "1" creates an account on first sign-in for a verified address on a managed domain. */
+	OIDC_AUTO_PROVISION?: string;
+	/** "1" refuses password sign-in and reset for everyone but the primary admin. */
+	OIDC_DISABLE_PASSWORD_LOGIN?: string;
+	/** "1" counts the provider's sign-in as the account's second step. */
+	OIDC_TRUST_MFA?: string;
 	/** VAPID public key (uncompressed P-256 point, URL-safe base64) for Web Push. */
 	VAPID_PUBLIC_KEY?: string;
 	/** VAPID private scalar (URL-safe base64). Keep this secret. */

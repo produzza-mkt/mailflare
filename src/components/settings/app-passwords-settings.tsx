@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils";
 import { mobilePrimaryActionAboveNavClass } from "@/components/page-header-utils";
 import { buildAppleProfile, APPLE_PROFILE_FILE_NAME } from "@/lib/dav/apple-profile-utils";
 import { ClientRequestError } from "@/lib/http/client-error";
+import { readOidcStepUpReturn, ssoErrorKey } from "@/lib/auth/oidc/client";
+import { authErrorText } from "@/lib/auth/error-messages";
 import { formatUserDate } from "@/lib/time/utils";
 import type { AppPasswordList, AppPasswordSummary, CreatedAppPassword } from "./app-passwords-types";
 import { Field } from "./app-password-field";
@@ -28,6 +30,21 @@ const MAX_KEY_MAILBOXES = 30;
 const needsMailboxes = (protocols: string[]) => protocols.some((protocol) => protocol !== "dav");
 
 type Created = CreatedAppPassword & { username: string };
+
+/** The create form, kept in this tab while an OIDC confirmation leaves the page (it holds no secret). */
+const OIDC_DRAFT_KEY = "mailflare-app-password-oidc-draft";
+type OidcDraft = { name: string; protocols: string[]; mailboxIds: string[]; username: string; savedAt: number };
+
+function takeOidcDraft(): OidcDraft | null {
+	try {
+		const raw = sessionStorage.getItem(OIDC_DRAFT_KEY);
+		sessionStorage.removeItem(OIDC_DRAFT_KEY);
+		const draft = raw ? (JSON.parse(raw) as OidcDraft) : null;
+		return draft && Date.now() - draft.savedAt < 15 * 60_000 ? draft : null;
+	} catch {
+		return null;
+	}
+}
 
 /**
  * Settings > App passwords: create (after confirming identity), list and revoke
@@ -80,6 +97,47 @@ export function AppPasswordsSettings() {
 			.catch(() => { if (!cancelled) setQr(null); });
 		return () => { cancelled = true; };
 	}, [createdKey, server, createdUsername]);
+
+	// Back from an OIDC confirmation: restore the form, then create with the grant it brought back.
+	useEffect(() => {
+		const returned = readOidcStepUpReturn("app_password.create");
+		if (!returned) return;
+		const draft = takeOidcDraft();
+		setView("create");
+		if (draft) {
+			setName(draft.name);
+			setChosenProtocols(draft.protocols);
+			setChosenMailboxIds(draft.mailboxIds);
+		}
+		if ("error" in returned) {
+			setError(t(ssoErrorKey(returned.error)));
+			return;
+		}
+		if (!draft) {
+			setError(t("sso.error.expired"));
+			return;
+		}
+		void returned.claim()
+			.then((stepUpToken) => createAppPassword({ name: draft.name.trim() || t("emailClients.defaultName"), protocols: draft.protocols, mailboxIds: draft.mailboxIds }, stepUpToken))
+			.then((made) => {
+				setCreated({ ...made, username: draft.username });
+				setName("");
+				setError(null);
+				refresh();
+			})
+			.catch((err) => {
+				const code = err instanceof ClientRequestError ? err.code : undefined;
+				setError(code === "expired" ? t("sso.error.expired") : authErrorText(code, t, "emailClients.createFailed"));
+			});
+	// Runs once, on the load the provider returned to.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	function saveOidcDraft() {
+		const first = mailboxes.find((mailbox) => mailbox.id === (mailboxScoped ? mailboxIds : [])[0]);
+		const draft: OidcDraft = { name, protocols, mailboxIds: mailboxScoped ? mailboxIds : [], username: first ? `${first.localPart}@${first.hostname}` : list?.dav.email ?? "", savedAt: Date.now() };
+		sessionStorage.setItem(OIDC_DRAFT_KEY, JSON.stringify(draft));
+	}
 
 	async function authorized(stepUpToken: string) {
 		try {
@@ -310,6 +368,7 @@ export function AppPasswordsSettings() {
 				description={t("appPasswords.stepUpDescription")}
 				onOpenChange={setConfirming}
 				onAuthorized={authorized}
+				oidc={{ onBeforeRedirect: saveOidcDraft }}
 			/>
 		</div>
 	);

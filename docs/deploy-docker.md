@@ -320,6 +320,20 @@ Migrations run at startup. If one fails, the container exits; see the logs. To r
 | `AI_MODEL` | `gpt-4o-mini` | Model ID |
 | `MCP_ENCRYPTION_KEY` | unset | Encrypts saved MCP tokens (16+ characters; see [token encryption](email-assistant-and-mcp.md#token-encryption)) |
 
+### Single sign-on (OpenID Connect)
+
+Details and an Authentik walkthrough: [single sign-on](sso-oidc.md). Everything is off while `OIDC_ISSUER` is unset.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OIDC_ISSUER` | unset | Issuer URL of your provider, exactly as its discovery document states it (Authentik: `https://auth.example.com/application/o/<slug>/`, with the slash). Turns SSO on. |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | unset | Confidential client registered at the provider. Required with `OIDC_ISSUER`, as is `APP_URL` (the redirect URI is `<APP_URL>/api/auth/oidc/callback`). |
+| `OIDC_SCOPES` | `openid email profile` | Requested scopes; `openid` is always added. |
+| `OIDC_BUTTON_LABEL` | unset | Provider name on the button ("Sign in with ..."). |
+| `OIDC_AUTO_PROVISION` | unset | `1` creates an account at first sign-in for a verified address on one of this installation's domains (needs a free license seat). |
+| `OIDC_DISABLE_PASSWORD_LOGIN` | unset | `1` turns password sign-in and password reset off for everyone except the primary admin. |
+| `OIDC_TRUST_MFA` | unset | `1` counts the provider's sign-in as the second step for accounts that require one. |
+
 ## Run without Docker
 
 Needs Node.js 22.

@@ -104,6 +104,15 @@ export function createNodeRuntime(): NodeRuntime {
 		APNS_TEAM_ID: optional("APNS_TEAM_ID"),
 		APNS_PRIVATE_KEY: optional("APNS_PRIVATE_KEY"),
 		APNS_RELAY_URL: optional("APNS_RELAY_URL"),
+		// OpenID Connect sign-in (docs/sso-oidc.md). OIDC_ISSUER keeps its trailing slash: it is compared with the provider's.
+		OIDC_ISSUER: optional("OIDC_ISSUER"),
+		OIDC_CLIENT_ID: optional("OIDC_CLIENT_ID"),
+		OIDC_CLIENT_SECRET: optional("OIDC_CLIENT_SECRET"),
+		OIDC_SCOPES: optional("OIDC_SCOPES"),
+		OIDC_BUTTON_LABEL: optional("OIDC_BUTTON_LABEL"),
+		OIDC_AUTO_PROVISION: optional("OIDC_AUTO_PROVISION"),
+		OIDC_DISABLE_PASSWORD_LOGIN: optional("OIDC_DISABLE_PASSWORD_LOGIN"),
+		OIDC_TRUST_MFA: optional("OIDC_TRUST_MFA"),
 	} as unknown as CloudflareEnv;
 	const storageEnv = withDatabase(withStorage(env));
 	realtime.bindEnv(storageEnv);

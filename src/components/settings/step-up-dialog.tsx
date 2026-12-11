@@ -11,6 +11,7 @@ import { authErrorText } from "@/lib/auth/error-messages";
 import { isPasskeyCancellation } from "@/lib/auth/webauthn/browser-errors";
 import { ClientRequestError } from "@/lib/http/client-error";
 import { stepUpWithPasskey, stepUpWithPassword } from "./passkey-settings-utils";
+import { OidcStepUpOption } from "./oidc-step-up";
 
 /**
  * One reusable "prove it is still you" dialog. Passkeys are the primary
@@ -30,6 +31,7 @@ export function StepUpDialog({
 	targetUserId,
 	onOpenChange,
 	onAuthorized,
+	oidc,
 }: {
 	open: boolean;
 	hasPassword: boolean;
@@ -45,6 +47,12 @@ export function StepUpDialog({
 	onOpenChange: (open: boolean) => void;
 	/** Return true to keep the dialog open for the next step of the same flow. */
 	onAuthorized: (stepUpToken: string) => void | boolean | Promise<void | boolean>;
+	/**
+	 * Offer "Confirm with <provider>" when OIDC sign-in is configured. It leaves the page, so only
+	 * callers that can resume opt in: save what the action needs in `onBeforeRedirect`, and on load
+	 * call `readOidcStepUpReturn(action)` to claim the grant and finish the action.
+	 */
+	oidc?: { onBeforeRedirect?: () => void };
 }) {
 	const { t } = useLanguage();
 	const [password, setPassword] = useState("");
@@ -57,6 +65,7 @@ export function StepUpDialog({
 	const needsCode = hasPassword && totpEnabled && (requireSecondFactor || action === "mfa.disable");
 	const showPasswordForm = !hasPasskey || showPassword || !passwordPathAllowed;
 	const canUsePasskey = hasPasskey;
+	const [oidcAvailable, setOidcAvailable] = useState(false);
 
 	function close(next: boolean) {
 		onOpenChange(next);
@@ -162,7 +171,18 @@ export function StepUpDialog({
 						</Button>
 					</form>
 				)}
-				{!canUsePasskey && !passwordPathAllowed && (
+				{oidc && open && (
+					<OidcStepUpOption
+						action={action}
+						targetUserId={targetUserId}
+						busy={busy}
+						primary={!canUsePasskey && !passwordPathAllowed}
+						onAvailable={setOidcAvailable}
+						onBeforeRedirect={oidc.onBeforeRedirect}
+						onError={setError}
+					/>
+				)}
+				{!canUsePasskey && !passwordPathAllowed && !oidcAvailable && (
 					<p role="alert" className="text-sm text-red-600">{t("passkey.verifyUnavailable")}</p>
 				)}
 				{canUsePasskey && passwordPathAllowed && !showPassword && (

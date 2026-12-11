@@ -25,6 +25,7 @@ Guides for setting up and running Mailflare. Looking for how to use the app? See
 - [DMARC aggregate reports](dmarc-reports.md)
 - [MTA-STS and TLS reports](mta-sts.md)
 - [Security notes](security.md)
+- [Single sign-on (OpenID Connect)](sso-oidc.md)
 
 ## Features
 
