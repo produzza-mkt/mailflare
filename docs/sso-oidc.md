@@ -71,7 +71,7 @@ Without `OIDC_AUTO_PROVISION`, someone with no account sees "There is no account
 
 With `OIDC_AUTO_PROVISION=1`, the first sign-in creates an ordinary user account, through the same path as **Admin → Accounts → Create**:
 
-- Only for an address on a domain of this installation. The domain's owner is recorded as the creator. Addresses on other domains are refused.
+- Only for an address on a domain of this installation. The domain's owner acts as the creating administrator and must be allowed to manage accounts (the primary admin always is). Addresses on other domains are refused.
 - The local part must be one the admin form accepts (no `+`).
 - A license seat must be free. Without account management in the license, nothing is created.
 - The account gets a mailbox for exactly that address, and the name from the `name` claim.
@@ -85,7 +85,7 @@ With `OIDC_TRUST_MFA=1`, the provider's sign-in also counts as the second step. 
 
 ## Confirming your identity
 
-Some changes ask you to confirm your identity first, for example creating an app password. With SSO configured, **Settings → App passwords** also offers **Confirm with <provider>**. Mailflare sends you to the provider with a forced fresh sign-in (`prompt=login`, `max_age=0`), checks that the ID token's `auth_time` is no older than the moment you clicked, and that the provider account has the same verified email as the signed-in account. It then issues the same single-use, ten-minute confirmation as the password and passkey paths, bound to this session, this change and your current security settings. The page restores the form and creates the app password.
+Some changes ask you to confirm your identity first, for example creating an app password. With SSO configured, **Settings → App passwords** also offers **Confirm with <provider>**. Mailflare sends you to the provider with a forced fresh sign-in (`prompt=login`, `max_age=0`; Authentik honours both and reports `auth_time`), checks that the ID token's `auth_time` is no older than the moment you clicked, and that the provider account has the same verified email as the signed-in account. It then issues the same single-use, ten-minute confirmation as the password and passkey paths, bound to this session, this change and your current security settings. The page restores the form and creates the app password.
 
 The same rules as the password path apply:
 
@@ -106,6 +106,7 @@ With `OIDC_DISABLE_PASSWORD_LOGIN=1`:
 - Reset links sent before the switch stop working.
 - Passkey sign-in keeps working. A passkey is a stronger credential than a password, and people who added one keep it.
 - App passwords keep working.
+- A signed-in person who knows the account password can still use it to confirm their identity or to change it. It no longer signs anyone in.
 
 Turning the switch off brings everything back.
 
