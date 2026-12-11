@@ -27,8 +27,15 @@ export type TenantRuntime = {
 	id: string;
 	runtime: NodeRuntime;
 	scope: TenantScope;
-	/** Stops what `start` started (queue consumers, scheduler) and closes the files. */
+	/** The registry generation it was opened at; a runtime of an older generation is replaced. */
+	generation: number;
+	/** Ends the tenant's open sessions, stops what `start` started (queue consumers, scheduler) and closes the files. */
 	close: () => Promise<void>;
+	/**
+	 * Calls `listener` when this runtime closes, before its database does: IMAP sessions say BYE, submission sessions
+	 * get 421, long-lived HTTP responses (JMAP event streams) end. Returns the way to stop listening.
+	 */
+	onClose: (listener: () => void) => () => void;
 	notifier: Notifier | null;
 	/** Migrations applied when it was opened. */
 	migrated: string[];
@@ -52,7 +59,7 @@ export type ManagerOptions = {
 	start: TenantStarter;
 	/** Poll interval of the per-tenant IMAP notifier, when IMAP is on. */
 	imapNotifier?: { pollMs?: number } | null;
-	/** How often the registry is checked for suspended, deleted and new tenants. */
+	/** How often the registry is checked for suspended, deleted, reactivated and new tenants. */
 	refreshMs?: number;
 };
 
@@ -68,10 +75,17 @@ function bindQueueToTenant(queue: InProcessQueue, scope: TenantScope): void {
 	);
 }
 
+type Opening = { generation: number; pending: Promise<TenantRuntime> };
+
 export class TenantManager {
 	readonly registry: TenantRegistry;
 	private snapshot: RegistrySnapshot;
-	private readonly opened = new Map<string, Promise<TenantRuntime>>();
+	/** Runtimes opened or being opened, by tenant. */
+	private readonly opened = new Map<string, Opening>();
+	/** Runtimes that are open and serving; a runtime leaves this map the moment its close starts. */
+	private readonly live = new Map<string, TenantRuntime>();
+	/** Closes in progress: a new runtime of the same tenant opens only after the old one has let go of the files. */
+	private readonly closing = new Map<string, Promise<void>>();
 	private readonly failed = new Map<string, string>();
 	private timer: NodeJS.Timeout | null = null;
 	private stopping = false;
@@ -100,17 +114,22 @@ export class TenantManager {
 				results.push({ id: tenant.id, ok: false, error: error instanceof Error ? error.message : String(error) });
 			}
 		}
-		this.timer = setInterval(() => void this.reconcile(), this.options.refreshMs ?? 15_000);
+		// Runs outside every tenant: the check is the control store's, and what it opens must not inherit a caller.
+		this.timer = runWithoutTenant(() => setInterval(() => void this.reconcile(), this.options.refreshMs ?? 5_000));
 		this.timer.unref();
 		return results;
 	}
 
-	/** Closes runtimes of tenants that were suspended or deleted, opens new active ones. One tenant failing does not stop the others. */
+	/**
+	 * Closes runtimes of tenants that were suspended, deleted or reactivated since they were opened (a new generation),
+	 * and opens active ones that are not open. One tenant failing does not stop the others.
+	 */
 	async reconcile(): Promise<void> {
 		if (this.stopping) return;
 		const snapshot = this.refresh();
-		for (const id of [...this.opened.keys()]) {
-			if (snapshot.tenants.get(id)?.status !== "active") await this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
+		for (const [id, opening] of [...this.opened]) {
+			const record = snapshot.tenants.get(id);
+			if (record?.status !== "active" || record.generation !== opening.generation) await this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
 		}
 		for (const tenant of snapshot.tenants.values()) {
 			if (tenant.status === "active" && !this.opened.has(tenant.id) && !this.failed.has(tenant.id)) {
@@ -119,26 +138,35 @@ export class TenantManager {
 		}
 	}
 
-	/** The runtime of an active tenant, opened on first use. Throws for an unknown or suspended tenant. */
+	/**
+	 * The runtime of an active tenant, opened on first use. Throws for an unknown or suspended tenant. A runtime opened
+	 * at an older generation (the tenant was suspended and reactivated since) is closed first and replaced.
+	 */
 	open(id: string): Promise<TenantRuntime> {
 		const record = this.refresh().tenants.get(id);
 		if (!record || record.status !== "active") return Promise.reject(new Error(`Tenant ${id} is not active`));
 		if (this.stopping) return Promise.reject(new Error("Shutting down"));
-		let pending = this.opened.get(id);
-		if (!pending) {
-			// Opened outside any request's context: timers and queue pumps created here must not inherit a caller's tenant.
-			pending = runWithoutTenant(() => this.openNow(id));
-			this.opened.set(id, pending);
-			pending.then(
-				() => this.failed.delete(id),
-				(error) => {
-					this.opened.delete(id);
-					const message = error instanceof Error ? error.message : String(error);
-					this.failed.set(id, message);
-					console.error(`Tenant ${id}: could not be opened: ${message}`);
-				},
-			);
-		}
+		const current = this.opened.get(id);
+		if (current && current.generation === record.generation) return current.pending;
+		if (current) void this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
+		const generation = record.generation;
+		const after = this.closing.get(id) ?? Promise.resolve();
+		// Opened outside any request's context: timers and queue pumps created here must not inherit a caller's tenant.
+		const pending = after.then(() => runWithoutTenant(() => this.openNow(id, generation)));
+		const opening: Opening = { generation, pending };
+		this.opened.set(id, opening);
+		pending.then(
+			(opened) => {
+				this.failed.delete(id);
+				if (this.opened.get(id) === opening) this.live.set(id, opened);
+			},
+			(error) => {
+				if (this.opened.get(id) === opening) this.opened.delete(id);
+				const message = error instanceof Error ? error.message : String(error);
+				this.failed.set(id, message);
+				console.error(`Tenant ${id}: could not be opened: ${message}`);
+			},
+		);
 		return pending;
 	}
 
@@ -147,12 +175,13 @@ export class TenantManager {
 		this.failed.delete(id);
 	}
 
-	private async openNow(id: string): Promise<TenantRuntime> {
+	private async openNow(id: string, generation: number): Promise<TenantRuntime> {
 		const dataDir = this.registry.tenantDir(id);
 		if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });
 		const config = this.registry.config(id);
+		const signingSecret = this.registry.signingSecret(id);
 		const runtime = createNodeRuntime({ dataDir, source: tenantEnvSource(this.options.processEnv, config) });
-		const scope: TenantScope = Object.freeze({ id, env: runtime.env });
+		const scope: TenantScope = Object.freeze({ id, env: runtime.env, signingSecret });
 		const closeFiles = () => {
 			try { runtime.queueStore.close(); } catch { /* already closed */ }
 			try { runtime.database?.db.close(); } catch { /* already closed */ }
@@ -167,42 +196,77 @@ export class TenantManager {
 			closeFiles();
 			throw error;
 		}
+		// Socket events of the realtime hub (a client's revision ping) fire outside any request: they run as this tenant.
+		runtime.realtime.bindRunner((fn) => runWithTenant(scope, fn));
 		for (const queue of [runtime.inboundQueue, runtime.outboundQueue, runtime.agentQueue]) bindQueueToTenant(queue, scope);
 		const stop = runWithTenant(scope, () => this.options.start(runtime, scope));
 		const notifier = this.options.imapNotifier ? runWithTenant(scope, () => new Notifier(runtime.env, this.options.imapNotifier?.pollMs, runtime.realtime)) : null;
-		notifier?.start();
+		// Started in the tenant's context, so its poll timer (and everything a check calls) runs as this tenant.
+		if (notifier) runWithTenant(scope, () => notifier.start());
+		const listeners = new Set<() => void>();
+		const onClose = (listener: () => void) => {
+			listeners.add(listener);
+			return () => void listeners.delete(listener);
+		};
 		const close = async () => {
+			// Sessions first, while the database is still open: IMAP BYE, submission 421, event streams, WebSockets.
+			for (const listener of [...listeners]) {
+				try {
+					runWithTenant(scope, listener);
+				} catch (error) {
+					console.error(`Tenant ${id}: a session did not close cleanly`, error);
+				}
+			}
+			listeners.clear();
+			runtime.realtime.closeAll(1012, "Service restart");
 			stop();
 			notifier?.stop();
 			await Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()]);
 			closeFiles();
 		};
-		return { id, runtime, scope, close, notifier, migrated };
+		return { id, runtime, scope, generation, close, onClose, notifier, migrated };
 	}
 
 	/**
 	 * Claims, in the registry, the mail domains the tenant's own database lists (added before tenancy, restored from a
 	 * backup, or added by a path without the claim hook). A domain another tenant holds is reported and left alone: it
-	 * receives no mail and no logins for this tenant.
+	 * receives no mail and no logins for this tenant. Reservations the app made for domains its database no longer has
+	 * (an account deletion that took its domains along, a restored backup) are released.
 	 */
 	private async reconcileDomains(id: string, env: CloudflareEnv): Promise<void> {
 		const rows = await getDb(env).select({ hostname: domainsTable.hostname }).from(domainsTable);
+		const listed = new Set<string>();
 		for (const row of rows) {
+			const hostname = normalizeHostName(row.hostname);
+			if (hostname) listed.add(hostname);
 			try {
-				this.registry.claimDomain(id, row.hostname);
+				this.registry.claimDomain(id, row.hostname, { source: "app" });
 			} catch (error) {
 				console.error(`Tenant ${id}: mail domain ${row.hostname} is not routed to it: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
+		for (const domain of this.registry.appDomains(id)) {
+			if (!listed.has(domain) && this.registry.releaseDomain(id, domain, { onlyApp: true })) console.log(`Tenant ${id}: released mail domain ${domain}, which its database no longer lists`);
+		}
 	}
 
-	async closeTenant(id: string): Promise<void> {
-		const pending = this.opened.get(id);
-		if (!pending) return;
+	/** Closes a tenant's runtime (sessions first, then jobs and files). Concurrent calls share one close. */
+	closeTenant(id: string): Promise<void> {
+		const opening = this.opened.get(id);
+		if (!opening) return this.closing.get(id) ?? Promise.resolve();
 		this.opened.delete(id);
-		const opened = await pending.catch(() => null);
-		await opened?.close();
-		console.log(`Tenant ${id}: closed`);
+		this.live.delete(id);
+		const previous = this.closing.get(id) ?? Promise.resolve();
+		const closed = previous.then(async () => {
+			const opened = await opening.pending.catch(() => null);
+			await opened?.close();
+			if (opened) console.log(`Tenant ${id}: closed`);
+		});
+		this.closing.set(id, closed);
+		void closed.finally(() => {
+			if (this.closing.get(id) === closed) this.closing.delete(id);
+		}).catch(() => undefined);
+		return closed;
 	}
 
 	/** Which tenant an HTTP Host belongs to. Never a default: anything not registered is unknown. */
@@ -238,6 +302,15 @@ export class TenantManager {
 		return this.refresh().tenants.get(id)?.status === "active";
 	}
 
+	/**
+	 * Whether `opened` is still the tenant's serving runtime: the tenant is active at the generation it was opened at,
+	 * and its close has not started. False for a session routed to a runtime that was replaced since.
+	 */
+	isServing(opened: TenantRuntime): boolean {
+		const record = this.refresh().tenants.get(opened.id);
+		return record?.status === "active" && record.generation === opened.generation && this.live.get(opened.id) === opened;
+	}
+
 	/** The scope an IMAP/SMTP session works in once it knows its tenant. */
 	mailScope(opened: TenantRuntime): MailTenantScope {
 		return {
@@ -245,8 +318,9 @@ export class TenantManager {
 			env: opened.runtime.env,
 			mailer: opened.runtime.mailer,
 			notifier: opened.notifier,
-			active: () => this.isActive(opened.id) && this.opened.has(opened.id),
+			active: () => this.isServing(opened),
 			run: (fn) => runWithTenant(opened.scope, fn),
+			onClose: (listener) => opened.onClose(listener),
 		};
 	}
 
@@ -276,5 +350,6 @@ export class TenantManager {
 		if (this.timer) clearInterval(this.timer);
 		this.timer = null;
 		await Promise.allSettled([...this.opened.keys()].map((id) => this.closeTenant(id)));
+		await Promise.allSettled([...this.closing.values()]);
 	}
 }

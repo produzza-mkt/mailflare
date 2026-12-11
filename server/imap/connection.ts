@@ -123,6 +123,8 @@ export class ImapConnection {
 	dirty = false;
 	/** Multi-tenancy: the tenant this session logged in to; its env, notifier and context serve every command after login. */
 	private tenant: MailTenantScope | null = null;
+	/** Stops listening for the tenant's runtime closing. */
+	private offTenantClose: (() => void) | null = null;
 	idling = false;
 	/** CONDSTORE is on for this connection (ENABLE, or the first use of a mod-sequence feature): flag updates carry MODSEQ. */
 	condstore = false;
@@ -147,6 +149,16 @@ export class ImapConnection {
 
 	get env(): CloudflareEnv {
 		return this.tenant ? this.tenant.env : this.context.env;
+	}
+
+	/**
+	 * Runs `fn` as this session's tenant (as it is with tenancy off). The tenant is bound once, at login, and every
+	 * piece of work the session does afterwards enters it here: a command and everything around it (updates flushed
+	 * before its response, IDLE), timers (credential checks) and teardown. Socket events, timers created before login and
+	 * the notifier's callbacks carry no tenant of their own, so nothing may rely on inheriting one.
+	 */
+	private within<T>(fn: () => T): T {
+		return this.tenant ? this.tenant.run(fn) : fn();
 	}
 	get notifier(): Notifier {
 		return this.tenant?.notifier ?? this.context.notifier;
@@ -206,7 +218,13 @@ export class ImapConnection {
 		this.closed = true;
 		for (const timer of [this.idleTimer, this.deadlineTimer, this.revalidateTimer]) if (timer) clearTimeout(timer);
 		if (this.revalidateTimer) clearInterval(this.revalidateTimer);
-		this.deselect();
+		this.offTenantClose?.();
+		this.offTenantClose = null;
+		try {
+			this.within(() => this.deselect());
+		} catch {
+			// Teardown after the process stopped serving tenants (shutdown): nothing left to release in the tenant.
+		}
 		this.framer.dispose();
 		if (this.identity) this.context.releaseUser(this.userKey(this.identity.userId));
 		this.identity = null;
@@ -401,10 +419,17 @@ export class ImapConnection {
 		const tag = command.tag;
 		const name = command.command.toUpperCase();
 		try {
-			const completion = await (this.tenant ? this.tenant.run(() => this.dispatch(name, command, body)) : this.dispatch(name, command, body));
+			// A suspended tenant (or one whose runtime was replaced) is not served another command: a clean goodbye.
+			if (this.tenant && !this.tenant.active()) {
+				await this.bye("Service unavailable", false);
+				throw new ImapError("NO", "Service unavailable", "UNAVAILABLE");
+			}
+			// The whole command runs as the session's tenant, including what follows dispatch (updates flushed before
+			// the tagged response read the folder again). LOGIN starts outside it and binds the tenant on success.
+			const completion = await this.within(() => this.dispatch(name, command, body));
 			if (this.closed || this.ended) return;
 			if (completion?.skipResponse) return;
-			if (!this.endAfterResponse && !this.closing) await this.flushBeforeResponse(name);
+			if (!this.endAfterResponse && !this.closing) await this.within(() => this.flushBeforeResponse(name));
 			const code = completion?.code ? `[${completion.code}] ` : "";
 			this.send(`${tag} OK ${code}${completion?.text ?? `${name} completed`}`);
 			if (this.endAfterResponse) this.closing = true;
@@ -804,9 +829,10 @@ export class ImapConnection {
 		if (this.deadlineTimer) clearTimeout(this.deadlineTimer);
 		this.deadlineTimer = null;
 		this.armIdle();
-		const tenant = this.tenant;
-		this.revalidateTimer = setInterval(() => void (tenant ? tenant.run(() => this.checkCredentials()) : this.checkCredentials()), this.context.timeouts?.revalidateMs ?? REVALIDATE_MS);
+		this.revalidateTimer = setInterval(() => void this.within(() => this.checkCredentials()), this.context.timeouts?.revalidateMs ?? REVALIDATE_MS);
 		this.revalidateTimer.unref();
+		// Suspension or deletion closes the tenant's runtime: the session ends with a clean BYE before the database closes.
+		if (this.tenant) this.offTenantClose = this.tenant.onClose(() => void this.bye("Service unavailable"));
 		return { code: `CAPABILITY ${this.capabilities().join(" ")}`, text: "Logged in" };
 	}
 

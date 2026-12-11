@@ -340,10 +340,27 @@ export class SubmissionServer {
 		callback(smtpError(535, "Authentication failed"));
 	}
 
+	/**
+	 * Ends a session of a tenant that was suspended or deleted (its runtime closes): the client is told 421, which it
+	 * treats as "try again later", and the connection closes before the tenant's database does.
+	 */
+	private endForTenant(guard: Guard): void {
+		if (guard.socket.destroyed) return;
+		try {
+			guard.socket.end("421 4.3.2 Service not available, closing transmission channel\r\n");
+		} catch {
+			// Already gone.
+		}
+		const timer = setTimeout(() => guard.socket.destroy(), 1000);
+		timer.unref();
+	}
+
 	/** An open session whose key is deleted, loses its scope or whose user is disabled is closed within the interval. */
 	private watchKey(guard: Guard, identity: ImapIdentity): void {
+		// Multi-tenancy: the tenant's runtime closing (suspension, deletion) ends the session at once, not at the next check.
+		if (guard.tenant) guard.stops.push(guard.tenant.onClose(() => this.endForTenant(guard)));
 		const timer = setInterval(() => {
-			if (guard.tenant && !guard.tenant.active()) return void guard.socket.destroy();
+			if (guard.tenant && !guard.tenant.active()) return void this.endForTenant(guard);
 			const tenant = guard.tenant;
 			const check = () => revalidateIdentity(tenant ? tenant.env : this.options.env, identity, "submission");
 			void (tenant ? tenant.run(check) : check()).then(
@@ -389,7 +406,7 @@ export class SubmissionServer {
 	private async onMailFrom(address: SMTPServerAddress, session: SMTPServerSession, callback: (error?: Error) => void): Promise<void> {
 		if (!this.allowTransaction(session)) return callback(smtpError(450, "Too many transactions, slow down"));
 		const identity = await this.stillLoggedIn(session);
-		if (!identity) return callback(smtpError(421, "Credentials revoked"));
+		if (!identity) return callback(this.guards.get(session.id)?.tenant?.active() === false ? smtpError(421, "Service not available, closing transmission channel") : smtpError(421, "Credentials revoked"));
 		try {
 			const full = await this.inSession(session, async (env, limiter) => {
 				if (!limiter.hasRoom(identity.userId)) return true;

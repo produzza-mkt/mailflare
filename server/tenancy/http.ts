@@ -94,6 +94,10 @@ export function createTenantHttpHandler(options: TenantHttpOptions) {
 				return plain(response, 200, JSON.stringify({ status: "ok" }), { "Content-Type": "application/json" });
 			}
 			if (resolved.kind === "unknown") return notFound(response);
+			// Next's image optimizer keeps its results on disk keyed by URL and width, not by host: one tenant's output
+			// would be served to every other. The app renders no next/image, and the Node build turns the optimizer off
+			// (next.config.ts); this keeps it off for tenants even if that setting changes.
+			if (path.toLowerCase().startsWith("/_next/image")) return notFound(response);
 			if (resolved.kind === "suspended") return plain(response, 503, "Service unavailable", { "Retry-After": "3600" });
 			let opened: TenantRuntime;
 			try {
@@ -105,6 +109,11 @@ export function createTenantHttpHandler(options: TenantHttpOptions) {
 				if (!passSetupGate(request, response, resolved.id, new URL(target, "http://localhost"))) return;
 			}
 			request.headers["x-forwarded-host"] = request.headers.host;
+			// A long-lived response (a JMAP event stream) ends with the tenant's runtime: suspension closes it.
+			const off = opened.onClose(() => {
+				if (!response.writableEnded) response.destroy();
+			});
+			response.once("close", off);
 			runWithTenant(opened.scope, () => serve(opened));
 		} catch (error) {
 			console.error("Tenant request failed", error);
