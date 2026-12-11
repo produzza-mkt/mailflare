@@ -49,7 +49,9 @@ async function round(kind, { sends = 30, inbound = 60, killAfterMs = 20000 }) {
 	const before = { all: sql("select status, count(*) n from outbound_jobs group by status"), thisRound: inFlight, acceptedAtKill: accepted.length };
 	const t0 = Date.now();
 	let stop;
-	if (kind === "kill") {
+	if (kind === "none") {
+		stop = { none: true };
+	} else if (kind === "kill") {
 		docker(["kill", "-s", "KILL", appContainerId()]);
 		stop = { ms: Date.now() - t0 };
 	} else {
@@ -88,6 +90,11 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 1_800_000 },
 	await startApp({ env: singleEnv({ SMTP_URL: "smtp://10.231.77.20:1025" }), volume: "mfe2e-single", wait: "http" });
 	await mailpitClear();
 
+	// Control: the same scheduled sends under the same latency, no stop. Must deliver everything, or the rounds below prove nothing.
+	const control = await round("none", {});
+	record("A8", control.missing === 0 && control.stuckRows === 0 ? "pass" : "fail", { part: "control (no stop)", ...control });
+	assert.equal(control.missing + control.stuckRows, 0, "control round delivers every scheduled send");
+
 	const kill = await round("kill", {});
 	record("A8", kill.missing === 0 && kill.duplicates.length === 0 && kill.inboundStored >= kill.inboundAccepted ? "pass" : "fail", { part: "SIGKILL mid-flight", ...kill });
 
@@ -106,5 +113,6 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 1_800_000 },
 	assert.equal(term.inboundStored >= term.inboundAccepted, true, "no accepted inbound message lost after SIGTERM");
 	assert.equal(kill.duplicates.length + term.duplicates.length, 0, "nothing sent twice");
 	await xfail("D-STUCK: outbound job stuck in 'sending' after a crash (known issue)", "A8", () => assert.equal(kill.stuckRows + kill.missing, 0, JSON.stringify({ stuck: kill.stuckSample, missing: kill.sampleMissing })));
-	assert.equal(term.missing, 0, "SIGTERM loses no accepted send");
+	// Measured with 4 s added latency per SMTP reply from the sink, so jobs are mid-delivery at the stop.
+	await xfail("D-STUCK-TERM: graceful stop (SIGTERM) also leaves claimed scheduled sends in sending, never retried", "A8", () => assert.equal(term.missing + term.stuckRows, 0, JSON.stringify({ stuck: term.stuckSample })));
 });

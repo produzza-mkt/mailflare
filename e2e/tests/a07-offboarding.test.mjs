@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { appLogs, compose, cx, cxJson, ensureProviderProxy, record, secrets, sleep, spawnLive, toxi, web, PROJECT, COMPOSE_FILE, RUN_DIR } from "../lib/stack.mjs";
+import { appLogs, compose, cx, cxJson, docker, ensureProviderProxy, record, secrets, sleep, spawnLive, toxi, web, PROJECT, COMPOSE_FILE, RUN_DIR } from "../lib/stack.mjs";
 import { ak, deleteUser, ensureUser, events as akEvents, issuerOf, patchProvider, refreshTokens, setUserActive, userSessions } from "../lib/authentik.mjs";
 import { DOMAIN, HOST, adminSession, ensureSingle, eventually, inbox, sql } from "../lib/world.mjs";
 import { oidcListing, probeAll, stateOf } from "../lib/offboarding.mjs";
@@ -52,6 +52,11 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		const bindings = (await ak("GET", `/policies/bindings/?target=${app.pk}`)).results;
 		if (!bindings.some((b) => b.group === group.pk)) await ak("POST", "/policies/bindings/", { target: app.pk, group: group.pk, order: 0, enabled: true, negate: false, timeout: 30 });
 		ctx.group = group;
+		// The binding stays for the whole A7 run, then goes: later scenarios (A6) sign in people outside the group.
+		t.after(async () => {
+			const own = (await ak("GET", `/policies/bindings/?target=${app.pk}`)).results.filter((b) => b.group === group.pk);
+			for (const b of own) await ak("DELETE", `/policies/bindings/${b.pk}/`).catch(() => null);
+		});
 		for (const u of [...VICTIMS, ...BYSTANDERS, ...Q4USERS, "alice", "frank"]) {
 			const user = await ensureUser({ username: u, email: email(u), name: u, password: PW() });
 			ctx.ak[u] = user;
@@ -192,23 +197,39 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		assert.equal(zedBefore, 200);
 	});
 
-	await t.test("refresh-token threshold quirk and lost rotation response (Q5, Q9)", async () => {
-		// Q9: threshold > 0 -> Authentik may answer a refresh grant without a new refresh token.
-		await patchProvider("single", { refresh_token_threshold: "days=29" });
-		// Q5: drop the token endpoint's answers for one check cycle (request reaches Authentik, response never returns).
-		await toxi("POST", "/proxies/authentik/toxics", { name: "blackhole", type: "timeout", stream: "downstream", attributes: { timeout: 0 } });
+	await t.test("lost rotation response: the refresh request reaches Authentik, its answer never returns (Q5)", async () => {
+		// Rotation on every refresh (threshold 0). limit_data closes each provider connection after 2600 bytes towards the
+		// app: the TLS handshake (~2.3 KB) completes and Authentik processes the request, the response is cut. A
+		// timeout/blackhole toxic would also stop the handshake, so no request would land (the first run's mistake).
+		await patchProvider("single", { refresh_token_threshold: "seconds=0" });
+		const since = new Date().toISOString();
+		await toxi("POST", "/proxies/authentik/toxics", { name: "cut", type: "limit_data", stream: "downstream", attributes: { bytes: 2600 } });
 		const t0 = Date.now();
 		const before = await listingStates(BYSTANDERS);
 		await sleep(6 * 60_000);
-		await toxi("DELETE", "/proxies/authentik/toxics/blackhole");
+		await toxi("DELETE", "/proxies/authentik/toxics/cut");
+		const until = new Date().toISOString();
 		const during = await listingStates(BYSTANDERS);
 		await sleep(11 * 60_000);
 		const after = await listingStates(BYSTANDERS);
-		await patchProvider("single", { refresh_token_threshold: "seconds=0" });
+		const akLog = docker(["logs", "--since", since, "--until", until, "mfe2e-authentik-server-1"], { allowFail: true });
+		const landed = `${akLog.stdout}${akLog.stderr}`.split("\n").filter((l) => l.includes("/application/o/token/")).map((l) => (l.match(/"status": (\d+)/) ?? [])[1]);
 		const suspended = Object.entries(after).filter(([, s]) => s?.state === "suspended").map(([u]) => u);
-		const access = await web({ host: HOST, path: "/api/auth/me", headers: { Cookie: `ep_session=${ctx.creds.sam.session}` } });
-		record("A7", suspended.length === 0 ? "pass" : "fail", { part: "Q5 lost rotation + Q9 threshold", minutes: Math.round((Date.now() - t0) / 60000), before, during, after, suspendedActiveUsers: suspended, samWebStillWorks: access.status === 200, authentikRefreshTokens: (await refreshTokens({ page_size: "100" })).length });
-		assert.deepEqual(suspended, [], "no active user suspended after lost responses / threshold");
+		const access = ctx.creds.sam?.session ? (await web({ host: HOST, path: "/api/auth/me", headers: { Cookie: `ep_session=${ctx.creds.sam.session}` } })).status : null;
+		record("A7", suspended.length === 0 && landed.length > 0 ? "pass" : "fail", { part: "Q5 lost rotation response (limit_data)", minutes: Math.round((Date.now() - t0) / 60000), tokenRequestsThatReachedAuthentik: landed.length, statuses: [...new Set(landed)], before, during, after, suspendedActiveUsers: suspended, samWeb: access });
+		assert.ok(landed.length > 0, "refresh requests reached Authentik while answers were cut");
+		assert.deepEqual(suspended, [], "no active user suspended after lost rotation responses");
+	});
+
+	await t.test("refresh-token threshold: Authentik answers a refresh without a new refresh token (Q9)", async () => {
+		await patchProvider("single", { refresh_token_threshold: "days=29" });
+		const t0 = Date.now();
+		await sleep(11 * 60_000);
+		const after = await listingStates(BYSTANDERS);
+		await patchProvider("single", { refresh_token_threshold: "seconds=0" });
+		const notActive = Object.entries(after).filter(([, s]) => s?.state === "suspended" || s?.state === "suspect").map(([u]) => u);
+		record("A7", notActive.length === 0 ? "pass" : "fail", { part: "Q9 threshold days=29", minutes: Math.round((Date.now() - t0) / 60000), after, notActive });
+		assert.deepEqual(notActive, []);
 	});
 
 	await t.test("provider outage longer than the check interval suspends nobody", async () => {
