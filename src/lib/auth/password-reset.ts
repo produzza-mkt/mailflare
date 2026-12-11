@@ -11,6 +11,8 @@ import { createAuditLog } from "@/lib/mailboxes/audit";
 import { getClientIp } from "@/lib/auth/client-ip";
 import { buildPasswordResetEmail } from "@/lib/auth/password-reset-utils";
 import type { Translator } from "@/lib/i18n/utils";
+import { isPrimaryAdmin } from "@/lib/auth/admin";
+import { isPasswordLoginDisabled } from "@/lib/auth/oidc/config";
 
 const TOKEN_MINUTES = 30;
 
@@ -31,6 +33,10 @@ export async function requestPasswordReset(env: CloudflareEnv, email: string, or
 	}
 	if (!user.resetEmail) {
 		console.warn("Password reset skipped: account has no recovery email");
+		return;
+	}
+	if (isPasswordLoginDisabled(env) && !isPrimaryAdmin(user)) {
+		console.warn("Password reset skipped: password sign-in is turned off (OIDC_DISABLE_PASSWORD_LOGIN)");
 		return;
 	}
 
@@ -79,6 +85,11 @@ export async function completePasswordReset(
 		)
 		.limit(1);
 	if (!row) return { ok: false, error: "This reset link is invalid or has expired. Request a new one." };
+	// A link mailed before OIDC_DISABLE_PASSWORD_LOGIN was switched on must not set a password either.
+	if (isPasswordLoginDisabled(env)) {
+		const [owner] = await db.select({ role: users.role, isPrimaryAdmin: users.isPrimaryAdmin }).from(users).where(eq(users.id, row.userId)).limit(1);
+		if (!owner || !isPrimaryAdmin(owner)) return { ok: false, error: "Password sign-in is turned off. Sign in with single sign-on." };
+	}
 
 	// A passkey-only account can set its first password this way, but signing in with
 	// it then also takes a passkey: a recovery mailbox alone must not be enough.
