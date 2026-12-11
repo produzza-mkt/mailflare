@@ -183,6 +183,16 @@ test("IMAP: after login every command runs as the session's tenant, including th
 	const moved = await client.cmd('UID MOVE 1 "Moved"');
 	assert.equal(moved.status, "OK", moved.text);
 	assert.equal((await client.cmd("NOOP")).status, "OK");
+	// IDLE: the notifier (built outside any tenant here) wakes the session, which reads the folder as its tenant.
+	a.scope.notifier.start();
+	t.after(() => a.scope.notifier.stop());
+	assert.equal((await client.cmd("SELECT INBOX")).status, "OK");
+	client.write("id IDLE\r\n");
+	await client.expect("+ ");
+	a.addMessage({ id: "a3" });
+	await client.expect("EXISTS", 3000);
+	client.write("DONE\r\n");
+	assert.equal((await client.finish("id")).status, "OK");
 	assert.deepEqual(errors.filter((line) => /TenantContextError|No tenant in context|SERVERBUG/.test(line)), []);
 });
 
