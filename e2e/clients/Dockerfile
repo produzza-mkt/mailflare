@@ -5,7 +5,7 @@
 #   Web/OIDC:    headless Chromium driven by playwright-core
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-	ca-certificates openssl curl isync offlineimap3 msmtp swaks python3 python3-caldav python3-requests \
+	ca-certificates openssl curl libnet-ssleay-perl libio-socket-ssl-perl libauthen-sasl-perl isync offlineimap3 msmtp swaks python3 python3-caldav python3-requests \
 	vdirsyncer chromium fonts-dejavu-core procps \
 	&& rm -rf /var/lib/apt/lists/*
 WORKDIR /e2e

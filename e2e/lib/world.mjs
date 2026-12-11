@@ -87,6 +87,8 @@ export async function seedSingle() {
 	const domainId = domains.find((d) => d.hostname === DOMAIN)?.id;
 	if (!domainId) throw new Error(`no domain row: ${JSON.stringify(domains)}`);
 	await admin.json("PATCH", `/api/domains/${domainId}`, { dnsSkipped: false });
+	// With SMTP_URL set, the "cloudflare" sending choice sends through the SMTP relay (the sink).
+	await admin.json("PUT", `/api/domains/${domainId}/sending`, { provider: "cloudflare" });
 	await admin.json("PUT", "/api/admin/general", { davEnabled: true, davContactsEnabled: true });
 	const users = {};
 	for (const name of ["alice", "bob", "carol", "dave", "erin"]) {
