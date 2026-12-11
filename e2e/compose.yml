@@ -70,7 +70,7 @@ services:
     networks:
       net:
         ipv4_address: 10.231.77.10
-        aliases: [auth.e2e.test, mail.e2e.test, autoconfig.e2e.test, mail.alpha.test, autoconfig.alpha.test, mail.beta.test, autoconfig.beta.test]
+        aliases: [auth.e2e.test, mail.e2e.test, autoconfig.e2e.test, mail.alpha.test, autoconfig.alpha.test, mail.beta.test, autoconfig.beta.test, gamma.e2e.test]
 
   # The app reaches the provider through this TCP proxy (TLS passes through), so latency and outages can be injected
   # for the app only, while the browser keeps talking to Authentik directly.

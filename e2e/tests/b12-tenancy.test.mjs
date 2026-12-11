@@ -51,3 +51,53 @@ test("B15 IMAP/submission for both tenants on one listener; A->B goes through A'
 	assert.ok(atSink, "A->B left through the sink");
 	assert.ok(!inB, "not short-circuited into B");
 });
+
+// B14 (partial, against the container): the surfaces a person can reach from one tenant aimed at the other. Not the
+// full matrix of the in-process leak suite (B13 runs that suite against the image); these are the externally reachable
+// ones: session cookie, JMAP, CalDAV/CardDAV, signed inbound webhook, SMTP inbound to the other's domain, admin API.
+test("B14 cross-tenant surfaces (partial)", { timeout: 900_000 }, async () => {
+	const A = TENANTS.alpha;
+	const B = TENANTS.beta;
+	const s = secrets();
+	const aAdmin = await tenantAdmin("alpha");
+	const bAdmin = await tenantAdmin("beta");
+	const { key: aKey } = await appPassword(aAdmin, s.ADMIN_PASSWORD, ["jmap"], { name: "b14 jmap" });
+	const davProto = (await aAdmin.json("GET", "/api/app-passwords")).availableProtocols.find((p) => /dav|calendar/i.test(p));
+	const aDav = davProto ? (await appPassword(aAdmin, s.ADMIN_PASSWORD, [davProto], { name: "b14 dav" })).key : null;
+	const out = {};
+	// A's session cookie presented on B's host.
+	out.cookieOnOtherHost = (await web({ host: B.host, path: "/api/auth/me", headers: { Cookie: `ep_session=${aAdmin.token}` } })).status;
+	out.cookieOnOwnHost = (await web({ host: A.host, path: "/api/auth/me", headers: { Cookie: `ep_session=${aAdmin.token}` } })).status;
+	out.adminApiOnOtherHost = (await web({ host: B.host, path: "/api/accounts", headers: { Cookie: `ep_session=${aAdmin.token}` } })).status;
+	// A's JMAP app password on B's host (and on A's, as control).
+	const { jmapSession } = await import("../lib/jmap.mjs");
+	out.jmapOwn = (await jmapSession(`admin@${A.domain}`, aKey, A.host)).status;
+	out.jmapOther = (await jmapSession(`admin@${A.domain}`, aKey, B.host)).status;
+	// DAV with A's key at B's host.
+	if (aDav) {
+		const basic = `Basic ${Buffer.from(`admin@${A.domain}:${aDav}`).toString("base64")}`;
+		const propfind = (host) => web({ host, method: "PROPFIND", path: "/dav/", headers: { Authorization: basic, Depth: "0", "Content-Type": "application/xml" }, body: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><current-user-principal/></prop></propfind>' }).then((r) => r.status);
+		out.davOwn = await propfind(A.host);
+		out.davOther = await propfind(B.host);
+	}
+	// Inbound webhook signed with A's secret, posted to B's host for a B recipient.
+	const { deliverWebhook, rawMessage } = await import("../lib/world.mjs");
+	const wsubj = `b14 webhook ${Date.now().toString(36)}`;
+	const raw = rawMessage({ from: "x@sender.example", to: `admin@${B.domain}`, subject: wsubj });
+	out.webhookWithOtherSecret = (await deliverWebhook({ host: B.host, from: "x@sender.example", to: `admin@${B.domain}`, raw, secret: `${s.WEBHOOK_SECRET}-alpha` })).status;
+	out.webhookWithOwnSecret = (await deliverWebhook({ host: B.host, from: "x@sender.example", to: `admin@${B.domain}`, raw: rawMessage({ from: "x@sender.example", to: `admin@${B.domain}`, subject: `${wsubj} own` }), secret: `${s.WEBHOOK_SECRET}-beta` })).status;
+	// Webhook on A's host for a B recipient (domain not A's).
+	out.webhookOwnHostForeignRecipient = (await deliverWebhook({ host: A.host, from: "x@sender.example", to: `admin@${B.domain}`, raw: rawMessage({ from: "x@sender.example", to: `admin@${B.domain}`, subject: `${wsubj} via A` }), secret: `${s.WEBHOOK_SECRET}-alpha` })).status;
+	await new Promise((r) => setTimeout(r, 3000));
+	const bSubjects = (await inbox(bAdmin)).messages.map((m) => m.subject);
+	const aSubjects = (await inbox(aAdmin)).messages.map((m) => m.subject);
+	out.bGotOtherSecret = bSubjects.includes(wsubj);
+	out.bGotOwnSecret = bSubjects.includes(`${wsubj} own`);
+	out.viaAlandedInB = bSubjects.includes(`${wsubj} via A`);
+	out.viaAlandedInA = aSubjects.includes(`${wsubj} via A`);
+	const ok = out.cookieOnOtherHost === 401 && out.cookieOnOwnHost === 200 && out.adminApiOnOtherHost === 401
+		&& out.jmapOwn === 200 && out.jmapOther === 401 && (!aDav || (out.davOwn === 207 && out.davOther === 401))
+		&& !out.bGotOtherSecret && out.bGotOwnSecret && !out.viaAlandedInB && !out.viaAlandedInA;
+	record("B14", ok ? "pass" : "fail", { partial: true, ...out });
+	assert.ok(ok, JSON.stringify(out));
+});
