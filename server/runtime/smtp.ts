@@ -27,10 +27,16 @@ const UNTRUSTED_HEADERS = ["authentication-results", "received-spf", "arc-authen
  * blocks gets a 550 at RCPT TO, so the sender sees the routing rule's reason.
  *
  * With multi-tenancy on, `tenantFor` routes each recipient by its domain: the recipient's checks, intake and forwards
- * run in that tenant's context with its env and mailer, so one message to several tenants is taken in by each.
+ * run in that tenant's context with its env and mailer. One transaction carries recipients of one tenant only: DATA
+ * has a single reply for all of them, so a second tenant's refusal (550) or failure (451) would be reported for the
+ * first tenant's stored copy too, and the sender's retry would store it twice. Recipients of another tenant get
+ * `452 4.5.3` at RCPT, which every MTA treats as "send these again in another transaction" (RFC 5321 4.5.3.1.10).
  */
 const UNKNOWN_TENANT = Symbol("unknown tenant");
 const UNAVAILABLE_TENANT = Symbol("unavailable tenant");
+/** A recipient of another tenant than the one this transaction already has recipients of. */
+const OTHER_TENANT = Symbol("other tenant");
+type RecipientVerdict = string | null | typeof UNKNOWN_TENANT | typeof UNAVAILABLE_TENANT | typeof OTHER_TENANT;
 
 export function startSmtpListener(
 	env: CloudflareEnv,
@@ -48,6 +54,8 @@ export function startSmtpListener(
 	// STARTTLS is only offered with a real certificate; smtp-server's built-in
 	// one has a public private key, and advertising it would mislead senders.
 	const connectionsByIp = new Map<string, number>();
+	/** Multi-tenancy: the tenant of the first recipient accepted in a transaction (smtp-server starts a new envelope object per transaction). */
+	const transactionTenant = new WeakMap<object, string>();
 	// Only sessions that were admitted are counted, so rejected ones cannot decrement on close.
 	const admittedSessions = new Set<string>();
 	const server = new SMTPServer({
@@ -78,8 +86,22 @@ export function startSmtpListener(
 				return;
 			}
 			const from = session.envelope.mailFrom ? session.envelope.mailFrom.address : "";
-			forRecipient(address.address, (recipientEnv) => recipientRejectReason(recipientEnv, from, address.address)).then(
+			const envelope = session.envelope as object;
+			let tenantKey: string | null = null;
+			const check: Promise<RecipientVerdict> = options.tenantFor
+				? options.tenantFor(address.address).then<RecipientVerdict>((scope) => {
+					if (scope === "unknown") return UNKNOWN_TENANT;
+					if (scope === "unavailable") return UNAVAILABLE_TENANT;
+					const pinned = transactionTenant.get(envelope);
+					if (pinned !== undefined && pinned !== scope.key) return OTHER_TENANT;
+					tenantKey = scope.key;
+					return scope.run(() => recipientRejectReason(scope.env, from, address.address));
+				})
+				: recipientRejectReason(env, from, address.address);
+			check.then(
 				(reason) => {
+					if (reason === OTHER_TENANT) return callback(Object.assign(new Error("4.5.3 Too many recipients for this transaction, send the others separately"), { responseCode: 452 }));
+					if (!reason && tenantKey !== null && !transactionTenant.has(envelope)) transactionTenant.set(envelope, tenantKey);
 					if (reason === UNAVAILABLE_TENANT) return callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
 					// An unknown domain in tenancy mode is refused exactly like one this install does not have.
 					if (reason === UNKNOWN_TENANT) return callback(Object.assign(new Error("Relay access denied"), { responseCode: 550 }));
