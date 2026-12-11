@@ -21,18 +21,23 @@ async function passAuthentik(appHost, user, pass, { deadline = Date.now() + 60_0
 		const uid = page.locator('input[name="uidField"]');
 		const pw = page.locator('input[name="password"]');
 		const consent = page.locator('button:has-text("Continue")');
+		// Each action is short and may hit an element the flow has just replaced (it re-renders, then navigates):
+		// a detached element is not an error, the loop looks again.
+		const act = async (fn) => { try { await fn(); return true; } catch { return false; } };
 		if (await uid.isVisible().catch(() => false)) {
-			await uid.fill(user);
-			if (await pw.isVisible().catch(() => false)) await pw.fill(pass);
-			await uid.press("Enter");
+			await act(async () => {
+				await uid.fill(user, { timeout: 5000 });
+				if (await pw.isVisible().catch(() => false)) await pw.fill(pass, { timeout: 5000 });
+				await uid.press("Enter", { timeout: 5000 });
+			});
 			step("authentik: identification");
 		} else if (await pw.isVisible().catch(() => false)) {
-			await pw.fill(pass);
-			await pw.press("Enter");
+			await act(async () => { await pw.fill(pass, { timeout: 5000 }); await pw.press("Enter", { timeout: 5000 }); });
 			step("authentik: password");
+			await page.waitForTimeout(1500);
 		} else if (await consent.isVisible().catch(() => false)) {
 			out.consentPrompt = true;
-			await consent.click();
+			await act(() => consent.click({ timeout: 5000 }));
 			step("authentik: consent");
 		} else {
 			const text = await page.locator("body").innerText().catch(() => "");
