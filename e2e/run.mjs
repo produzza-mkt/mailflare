@@ -6,10 +6,10 @@
 //   node e2e/run.mjs down                remove the stack, its volumes and the app data volumes it created
 //   node e2e/run.mjs compose <args...>   docker compose with the project's flags
 // Environment: E2E_RUN_DIR (secrets, generated env files, results; default <tmp>/mfe2e-run), E2E_KEEP=1 keeps the stack after `all`.
-import { readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { E2E_DIR, RUN_DIR, compose, docker, caPem, secrets, ensureProviderProxy } from "./lib/stack.mjs";
+import { E2E_DIR, PROJECT, RUN_DIR, compose, docker, caPem, secrets, ensureProviderProxy } from "./lib/stack.mjs";
 import { configureAuthentik, waitForAuthentik } from "./lib/authentik.mjs";
 
 const [command = "help", ...rest] = process.argv.slice(2);
@@ -37,7 +37,21 @@ async function up() {
 	console.log(`stack up; run dir ${RUN_DIR}`);
 }
 
+/** Keeps `docker logs` of every container of the project (app, Authentik, ...) in <RUN_DIR>/logs before they are removed. */
+function saveLogs() {
+	const dir = join(RUN_DIR, "logs");
+	mkdirSync(dir, { recursive: true });
+	const rows = docker(["ps", "-a", "--filter", `label=com.docker.compose.project=${PROJECT}`, "--format", "{{.ID}} {{.Names}}"], { allowFail: true }).stdout.trim().split(/\r?\n/).filter(Boolean);
+	for (const row of rows) {
+		const [id, name] = row.split(" ");
+		const r = docker(["logs", id], { allowFail: true });
+		writeFileSync(join(dir, `${name}.log`), `${r.stdout}${r.stderr}`);
+	}
+	console.log(`saved logs of ${rows.length} container(s) to ${dir}`);
+}
+
 function down() {
+	try { saveLogs(); } catch (e) { console.log(`could not save logs: ${e.message}`); }
 	compose(["--profile", "tools", "down", "-v", "--remove-orphans"], { allowFail: true });
 	const vols = docker(["volume", "ls", "-q", "--filter", "label=mfe2e=1"]).stdout.trim().split(/\s+/).filter(Boolean);
 	for (const v of vols) docker(["volume", "rm", "-f", v], { allowFail: true });
