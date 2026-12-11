@@ -53,9 +53,11 @@ test("A5 CalDAV/CardDAV round trip and per-protocol app passwords", { timeout: 9
 	const disc = cx(["sh", "-c", `yes | vdirsyncer -c ${dir}/config discover contacts && vdirsyncer -c ${dir}/config sync`], { allowFail: true });
 	const vcf = ["BEGIN:VCARD", "VERSION:3.0", `UID:e2e-${tag}`, `FN:E2E Card ${tag}`, `EMAIL:card-${tag}@external.example`, "END:VCARD", ""].join("\r\n");
 	cx(["sh", "-c", `cat > ${dir}/contacts/e2e-${tag}.vcf && vdirsyncer -c ${dir}/config sync`], { input: vcf, allowFail: true });
+	// The web contacts list is per mailbox (GET /api/contacts?mailboxId=&q=).
+	const mailboxId = (await dave.json("GET", "/api/mailboxes")).mailboxes.find((m) => m.address === USER || m.email === USER)?.id ?? (await dave.json("GET", "/api/mailboxes")).mailboxes[0]?.id;
 	const contacts = await eventually(async () => {
-		const res = await dave.req("GET", "/api/contacts?limit=200");
-		return res.text.includes(`card-${tag}@external.example`) ? true : null;
+		const res = await dave.req("GET", `/api/contacts?mailboxId=${encodeURIComponent(mailboxId)}&q=${encodeURIComponent(`card-${tag}`)}&limit=50`);
+		return res.status === 200 && res.text.includes(`card-${tag}@external.example`) ? true : null;
 	}, 20_000);
 	record("A5", contacts ? "pass" : "fail", { part: "carddav (vdirsyncer)", userId, discover: (disc.stdout + disc.stderr).trim().split("\n").slice(-4).join(" | "), contactVisibleOnWeb: !!contacts });
 	assert.ok(contacts, `vdirsyncer contact reached the web app: ${disc.stdout.slice(-500)} ${disc.stderr.slice(-500)}`);

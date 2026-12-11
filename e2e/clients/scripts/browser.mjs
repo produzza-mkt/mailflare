@@ -10,6 +10,8 @@ const context = await browser.newContext({ ignoreHTTPSErrors: true });
 const page = await context.newPage();
 page.setDefaultTimeout(args.timeout ?? 30_000);
 const step = (s) => out.steps.push(`${new Date().toISOString().slice(11, 19)} ${s}`);
+// Every top-level navigation, without query strings (they carry codes and state), so a failed flow shows where it went.
+page.on("framenavigated", (f) => { if (f === page.mainFrame()) { const u = new URL(f.url()); if (u.searchParams.has("sso_error")) out.ssoError = u.searchParams.get("sso_error"); if (u.host !== args.appHost) out.reachedProvider = true; step(`nav ${u.host}${u.pathname}${u.searchParams.has("sso_error") ? ` sso_error=${u.searchParams.get("sso_error")}` : ""}${u.searchParams.has("error") ? ` error=${u.searchParams.get("error")}` : ""}`); } });
 
 /** Walks Authentik's flow pages (identification, password, consent) until the browser is back on `appHost`. */
 async function passAuthentik(appHost, user, pass, { deadline = Date.now() + 60_000 } = {}) {
@@ -63,6 +65,8 @@ async function ssoLogin(appHost, user, pass) {
 	out.passwordFormVisible = await page.locator('input[type="password"]').first().isVisible().catch(() => false);
 	if (out.ssoButton) await button.click();
 	else await page.goto(`https://${appHost}/api/auth/oidc/start`);
+	// The click only starts the navigation: wait until the browser has left the app (or came straight back with an error).
+	await page.waitForURL((u) => u.host !== appHost || u.searchParams.has("sso_error"), { timeout: args.timeout ?? 30_000 }).catch(() => step("did not leave the app"));
 	const back = await passAuthentik(appHost, user, pass);
 	await page.waitForLoadState("networkidle").catch(() => {});
 	await page.waitForTimeout(1500);

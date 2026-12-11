@@ -73,6 +73,8 @@ export async function configureAuthentik({ authorizationFlow = "default-provider
 			authorization_flow: authFlow,
 			invalidation_flow: invalidation,
 			client_type: "confidential",
+			// 2026.x: an empty list allows no grant at all ("Invalid grant_type for provider").
+			grant_types: ["authorization_code", "refresh_token"],
 			client_id: s.OIDC[key].clientId,
 			client_secret: s.OIDC[key].clientSecret,
 			redirect_uris: [{ matching_mode: "strict", url: `https://${app.appHost}/api/auth/oidc/callback` }],
