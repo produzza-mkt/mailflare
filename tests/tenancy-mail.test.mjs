@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import nodemailer from "nodemailer";
 import { connectPlainClient } from "./helpers/imap-client.mjs";
+import { connectSmtpPlain } from "./helpers/smtp-client.mjs";
 import { makeHelpers, seedWorld } from "./helpers/imap-world.mjs";
 
 // Multi-tenancy for the mail listeners: one IMAP, one submission and one inbound SMTP listener for every tenant.
@@ -77,15 +78,25 @@ async function tenantWorld(t, id) {
 	};
 	const state = { active: true };
 	const notifier = new m.Notifier(env, 100);
+	const closers = new Set();
 	const scope = {
 		key: id,
 		env,
 		mailer: { sendRaw: async () => true },
 		notifier,
 		active: () => state.active,
-		run: (fn) => m.runWithTenant({ id, env }, fn),
+		run: (fn) => m.runWithTenant({ id, env, signingSecret: `signing-secret-${id}` }, fn),
+		onClose: (listener) => {
+			closers.add(listener);
+			return () => closers.delete(listener);
+		},
 	};
-	return { id, database, env, scope, state, queued, ...helpers };
+	/** What the manager does when the tenant's runtime closes: sessions are told first. */
+	const closeRuntime = () => {
+		state.active = false;
+		for (const listener of [...closers]) listener();
+	};
+	return { id, database, env, scope, state, queued, closeRuntime, ...helpers };
 }
 
 function setup(t) {
@@ -145,6 +156,70 @@ test("IMAP: one listener, logins routed by the address's domain, each session co
 	assert.equal((await clientA.cmd("NOOP")).status, "OK", "the other tenant is untouched");
 });
 
+test("IMAP: after login every command runs as the session's tenant, including the updates flushed before its response", async (t) => {
+	// APPEND and UID MOVE after SELECT flush the folder's changes before the tagged OK; that flush ran outside the
+	// tenant (TenantContextError) while the message had been stored, so clients retried and duplicated it.
+	setup(t);
+	const a = await tenantWorld(t, "a");
+	const b = await tenantWorld(t, "b");
+	a.addMessage({ id: "a1" });
+	a.addMessage({ id: "a2" });
+	const keyA = await a.addKey({ id: "ka" });
+	const server = new m.ImapServer({ env: m.noTenantEnv(), hostname: "mail.test", tlsPort: null, starttlsPort: 0, host: "127.0.0.1", certificate: null, allowPlaintext: true, failureDelayMs: 0, pollMs: 50, tenantFor: resolverFor([a, b]), timeouts: { revalidateMs: 60_000 } });
+	const ports = await server.start();
+	t.after(() => server.stop());
+	const errors = [];
+	t.mock.method(console, "error", (...args) => errors.push(args.map(String).join(" ")));
+	const client = await connectPlainClient(ports.starttlsPort);
+	t.after(() => client.end());
+	await client.greeting();
+	assert.equal((await client.login("me@example.test", keyA.fullKey)).status, "OK");
+	assert.equal((await client.cmd("SELECT INBOX")).status, "OK");
+	const body = "From: me@example.test\r\nSubject: appended\r\n\r\nhello\r\n";
+	client.write(`ap APPEND INBOX {${Buffer.byteLength(body)}+}\r\n${body}\r\n`);
+	const appended = await client.finish("ap");
+	assert.equal(appended.status, "OK", appended.text);
+	assert.equal((await client.cmd('CREATE "Moved"')).status, "OK");
+	const moved = await client.cmd('UID MOVE 1 "Moved"');
+	assert.equal(moved.status, "OK", moved.text);
+	assert.equal((await client.cmd("NOOP")).status, "OK");
+	assert.deepEqual(errors.filter((line) => /TenantContextError|No tenant in context|SERVERBUG/.test(line)), []);
+});
+
+test("IMAP: when the tenant's runtime closes (suspension), its open sessions get a clean BYE at once; other tenants keep theirs", async (t) => {
+	setup(t);
+	const a = await tenantWorld(t, "a");
+	const b = await tenantWorld(t, "b");
+	const keyA = await a.addKey({ id: "ka" });
+	const keyB = await b.addKey({ id: "kb" });
+	// The periodic credential check is far away: only the close notice can end the session in time.
+	const server = new m.ImapServer({ env: m.noTenantEnv(), hostname: "mail.test", tlsPort: null, starttlsPort: 0, host: "127.0.0.1", certificate: null, allowPlaintext: true, failureDelayMs: 0, pollMs: 100, tenantFor: resolverFor([a, b]), timeouts: { revalidateMs: 600_000 } });
+	const ports = await server.start();
+	t.after(() => server.stop());
+	const open = async (user, key) => {
+		const client = await connectPlainClient(ports.starttlsPort);
+		t.after(() => client.end());
+		await client.greeting();
+		assert.equal((await client.login(user, key)).status, "OK");
+		await client.cmd("SELECT INBOX");
+		return client;
+	};
+	const clientA = await open("me@example.test", keyA.fullKey);
+	const clientB = await open("me@b-example.test", keyB.fullKey);
+	clientA.write("i1 IDLE\r\n");
+	await clientA.expect("+ ");
+	a.closeRuntime();
+	await clientA.expect("* BYE Service unavailable", 2000);
+	await clientA.closedPromise;
+	assert.equal((await clientB.cmd("NOOP")).status, "OK");
+	// A command that races the close is refused cleanly, never with an internal error.
+	b.state.active = false;
+	const refused = await clientB.cmd("NOOP");
+	assert.match(refused.text, /\* BYE Service unavailable/);
+	assert.equal(refused.status, "NO");
+	assert.doesNotMatch(refused.text, /SERVERBUG/);
+});
+
 test("submission: AUTH is routed by the login's domain; unknown domains and other tenants' keys fail alike", async (t) => {
 	setup(t);
 	const a = await tenantWorld(t, "a");
@@ -162,6 +237,18 @@ test("submission: AUTH is routed by the login's domain; unknown domains and othe
 	await assert.rejects(verify("me@unknown.test", keyA.fullKey), /535/);
 	b.state.active = false;
 	await assert.rejects(verify("me@b-example.test", keyB.fullKey), /535/, "a suspended tenant's logins are refused");
+	b.state.active = true;
+	// An open session of a tenant whose runtime closes is told 421 and closed, not left serving a closed database.
+	const client = await connectSmtpPlain(ports.starttlsPort);
+	t.after(() => client.end());
+	await client.reply();
+	await client.cmd("EHLO client.test");
+	assert.equal((await client.authPlain("me@b-example.test", keyB.fullKey)).code, 235);
+	b.closeRuntime();
+	const notice = await client.reply(2000);
+	assert.equal(notice.code, 421);
+	assert.match(notice.text, /4\.3\.2/);
+	await client.closedPromise;
 });
 
 test("inbound SMTP: each recipient goes to its own tenant; unknown domains are refused, suspended tenants deferred", async (t) => {
@@ -179,11 +266,26 @@ test("inbound SMTP: each recipient goes to its own tenant; unknown domains are r
 	t.after(() => server.close());
 	if (!server.server.listening) await once(server.server, "listening");
 	const transport = nodemailer.createTransport({ host: "127.0.0.1", port: server.server.address().port, secure: false, ignoreTLS: true });
-	const info = await transport.sendMail({ from: "x@ext.test", to: ["me@example.test", "me@b-example.test", "me@nowhere.test", "me@c-suspended.test"], subject: "hi", text: "body" });
-	assert.deepEqual(info.accepted.sort(), ["me@b-example.test", "me@example.test"]);
-	assert.deepEqual(info.rejected.sort(), ["me@c-suspended.test", "me@nowhere.test"]);
+	const info = await transport.sendMail({ from: "x@ext.test", to: ["me@nowhere.test", "me@c-suspended.test", "me@example.test", "me@b-example.test", "other@example.test"], subject: "hi", text: "body" });
+	// One transaction, one tenant: the first accepted recipient's. The other tenant's recipient is deferred with
+	// 452 4.5.3, so the sender delivers it in a transaction of its own (DATA has one reply for all recipients).
+	assert.deepEqual(info.accepted.sort(), ["me@example.test", "other@example.test"]);
 	const codes = Object.fromEntries(info.rejectedErrors.map((error) => [error.recipient, error.responseCode]));
-	assert.deepEqual(codes, { "me@nowhere.test": 550, "me@c-suspended.test": 451 });
-	assert.deepEqual(a.queued, ["me@example.test@tenant:a"]);
+	assert.deepEqual(codes, { "me@nowhere.test": 550, "me@c-suspended.test": 451, "me@b-example.test": 452 });
+	assert.match(info.rejectedErrors.find((error) => error.recipient === "me@b-example.test").response, /^452 4\.5\.3 /);
+	const retry = await transport.sendMail({ from: "x@ext.test", to: ["me@b-example.test"], subject: "hi", text: "body" });
+	assert.deepEqual(retry.accepted, ["me@b-example.test"]);
+	assert.deepEqual(a.queued.sort(), ["me@example.test@tenant:a", "other@example.test@tenant:a"]);
 	assert.deepEqual(b.queued, ["me@b-example.test@tenant:b"]);
+	// The pin is per transaction: the next transaction on the same connection may be another tenant's.
+	const client = await connectSmtpPlain(server.server.address().port);
+	t.after(() => client.end());
+	await client.reply();
+	await client.cmd("EHLO sender.test");
+	await client.cmd("MAIL FROM:<x@ext.test>");
+	assert.equal((await client.cmd("RCPT TO:<me@b-example.test>")).code, 250);
+	assert.equal((await client.cmd("RCPT TO:<me@example.test>")).code, 452);
+	await client.cmd("RSET");
+	await client.cmd("MAIL FROM:<x@ext.test>");
+	assert.equal((await client.cmd("RCPT TO:<me@example.test>")).code, 250);
 });

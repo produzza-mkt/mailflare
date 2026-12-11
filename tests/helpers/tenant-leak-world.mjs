@@ -152,7 +152,8 @@ export function cli(dataDir, args) {
 }
 
 /** Boots dist/server.mjs on loopback high ports with tenancy on. Returns `{ ports, dataDir, log(), stop() }`. */
-export async function bootServer({ dataDir, extraEnv = {} }) {
+/** Boots dist/server.mjs; `tenancy: false` boots a single-tenant install, `nodeArgs` go before the script (--env-file). */
+export async function bootServer({ dataDir, extraEnv = {}, tenancy = true, nodeArgs = [] }) {
 	const ports = {
 		http: await freePort(),
 		smtp: await freePort(),
@@ -169,8 +170,7 @@ export async function bootServer({ dataDir, extraEnv = {} }) {
 		TEMP: process.env.TEMP,
 		TMP: process.env.TMP,
 		DATA_DIR: dataDir,
-		MAILFLARE_TENANCY: "1",
-		MAILFLARE_TENANCY_KEY: TENANCY_KEY,
+		...(tenancy ? { MAILFLARE_TENANCY: "1", MAILFLARE_TENANCY_KEY: TENANCY_KEY } : {}),
 		NODE_ENV: "production",
 		MAILFLARE_RUNTIME: "node",
 		HOST: "127.0.0.1",
@@ -191,7 +191,7 @@ export async function bootServer({ dataDir, extraEnv = {} }) {
 		SPAM_DOMAIN_AGE_CHECK: "0",
 		...extraEnv,
 	};
-	const child = spawn(process.execPath, [serverPath], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+	const child = spawn(process.execPath, [...nodeArgs, serverPath], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
 	let output = "";
 	child.stdout.on("data", (chunk) => { output += chunk.toString(); });
 	child.stderr.on("data", (chunk) => { output += chunk.toString(); });

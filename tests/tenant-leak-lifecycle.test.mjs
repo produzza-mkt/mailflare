@@ -7,7 +7,9 @@ import { request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 import { domainToASCII } from "node:url";
-import { bootWorld, contextErrors, eventually, http, imapConnect, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
+import { cpSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PASSWORD, bootServer, bootWorld, contextErrors, eventually, http, imapConnect, login, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
 
 const require = createRequire(`${root}/package.json`);
 
@@ -246,6 +248,34 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			assert.match(log, /Tenant alpha: closed/, "A's old runtime was never closed");
 			// B was never touched.
 			assert.equal((await B.admin.json("GET", "/api/licenses")).license.plan, "pro");
+		});
+
+		test("moving A to its own server: config export plus A's directory boot a single-tenant install with A's data and settings", async () => {
+			const mark = world.server.log().length;
+			world.cli(["suspend", A.id]);
+			assert.ok(await eventually(() => /Tenant alpha: closed/.test(world.server.since(mark)), { ms: 30_000 }), "A's runtime never closed");
+			const file = join(world.base, "alpha.env");
+			const exported = world.cli(["config", "export", A.id, "--out", file]);
+			assert.match(exported, /Wrote \d+ setting/);
+			assert.ok(!exported.includes(A.webhookSecret ?? "webhook-secret-alpha"), "values are never printed");
+			assert.match(readFileSync(file, "utf8"), /^MAILFLARE_LICENSE_PLAN=team$/m);
+			const own = join(world.base, "own-alpha");
+			cpSync(join(world.dataDir, "tenants", A.id), own, { recursive: true });
+			assert.ok(existsSync(join(own, "blobs", "config", "signing-secret")));
+			// The same build with tenancy off: this is also the tenancy-off smoke boot.
+			const single = await bootServer({ dataDir: own, tenancy: false, nodeArgs: [`--env-file=${file}`] });
+			try {
+				assert.doesNotMatch(single.log(), /Tenancy on/);
+				const admin = await login(single.ports.http, A.host, `admin@${A.domain}`, PASSWORD);
+				assert.equal((await admin.json("GET", "/api/licenses")).license.plan, "team");
+				const res = await admin.get(`/api/messages?mailboxId=${A.adminMailbox.id}&folder=inbox`);
+				const subjects = (res.json()?.messages ?? []).map((message) => message.subject);
+				assert.ok(subjects.includes("Collide subject 1"), JSON.stringify(subjects));
+				const other = await http(single.ports.http, { method: "POST", host: A.host, path: "/api/auth/login", body: { email: `admin@${B.domain}`, password: PASSWORD } });
+				assert.notEqual(other.status, 200, "B's admin does not exist there");
+			} finally {
+				await single.stop();
+			}
 		});
 	});
 

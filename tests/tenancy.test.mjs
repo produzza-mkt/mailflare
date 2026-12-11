@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseEnv } from "node:util";
 import { build } from "esbuild";
 
 // Multi-tenancy (docs/multi-tenancy.md): the context store, fail-closed paths, host routing, the env overlay,
@@ -22,15 +23,18 @@ await build({
 	stdin: {
 		contents: `
 			export { installTenancy, uninstallTenancy, runWithTenant, runWithoutTenant, currentScope } from "./server/tenancy/context.ts";
-			export { TenantMap, TenantSet, TenantSlot, currentTenant, claimMailDomain, isTenancyEnabled, TenantContextError } from "./src/lib/tenancy/index.ts";
+			export { TenantMap, TenantSet, TenantSlot, currentTenant, claimMailDomain, releaseMailDomain, isTenancyEnabled, TenantContextError } from "./src/lib/tenancy/index.ts";
 			export { getNodeEnv, isNodeRuntime } from "./src/lib/runtime.ts";
 			export { getEnv } from "./src/lib/cloudflare.ts";
 			export { TenantRegistry, normalizeHostName, RegistryError } from "./server/tenancy/registry.ts";
 			export { ENV_VARS, tenantEnvSource, ignoredProcessVariables, envScope } from "./server/tenancy/env-vars.ts";
 			export { TenantManager } from "./server/tenancy/manager.ts";
 			export { createTenantHttpHandler, isLoopbackAddress } from "./server/tenancy/http.ts";
-			export { tenancyRequested } from "./server/tenancy/index.ts";
-			export { runCli } from "./server/tenancy/cli.ts";
+			export { tenancyRequested, domainHooks } from "./server/tenancy/index.ts";
+			export { runCli, envFileLine } from "./server/tenancy/cli.ts";
+			export { addDomainForUser, removeDomainForUser } from "./src/lib/domains/service.ts";
+			export { getServerSecret } from "./src/lib/security/server-secret.ts";
+			export { forwardedMarker } from "./src/lib/email/account-forwarding.ts";
 			export { createNodeRuntime } from "./server/runtime/env.ts";
 			export { SqliteDatabase } from "./server/runtime/sqlite-database.ts";
 			export { applyMigrations } from "./server/runtime/migrate.ts";
@@ -56,8 +60,8 @@ function tempDir() {
 }
 
 /** Installs tenancy for one test and removes it afterwards. */
-function install(t, claim = () => {}) {
-	m.installTenancy(claim);
+function install(t, claim = () => {}, release = undefined) {
+	m.installTenancy(claim, release);
 	t.after(() => m.uninstallTenancy());
 }
 
@@ -565,4 +569,269 @@ test("adoption: an existing single-tenant DATA_DIR becomes the first tenant with
 	assert.deepEqual(registry.list().map(({ id, status, hosts, domains, setupPending }) => ({ id, status, hosts, domains, setupPending })), [{ id: "poc", status: "active", hosts: ["mail.poc.test"], domains: ["poc.test", "second.test"], setupPending: false }]);
 	assert.deepEqual(registry.config("poc"), { MCP_ENCRYPTION_KEY: "mcp-key", BACKUP_RECOVERY_SECRET: "backup", OIDC_ISSUER: "https://idp.test/" }, "per-tenant values carried over, process ones not");
 	assert.equal(cli(dir, "adopt", "again", "--host", "x.test").code, 1, "nothing left to adopt");
+});
+
+// ---- Claims between tenants ----
+
+test("a mail domain related to another tenant's domain or web host is refused, both ways, unless the operator forces it", (t) => {
+	const registry = new m.TenantRegistry(tempDir(), KEY);
+	t.after(() => registry.close());
+	registry.create("acme");
+	registry.create("globex");
+	registry.claimDomain("acme", "lists.acme.test");
+	registry.addHost("acme", "webmail.acme-corp.test");
+	const refusal = (fn) => { try { fn(); } catch (error) { return error instanceof m.RegistryError ? error.refusal ?? "other" : String(error); } return "accepted"; };
+	assert.equal(refusal(() => registry.claimDomain("globex", "lists.acme.test")), "taken");
+	assert.equal(refusal(() => registry.claimDomain("globex", "sub.lists.acme.test")), "related-domain", "a subdomain of another tenant's domain");
+	assert.equal(refusal(() => registry.claimDomain("globex", "acme.test")), "related-domain", "a parent of another tenant's domain");
+	assert.equal(refusal(() => registry.claimDomain("globex", "webmail.acme-corp.test")), "related-host", "another tenant's web host");
+	assert.equal(refusal(() => registry.claimDomain("globex", "acme-corp.test")), "related-host", "a parent of another tenant's web host");
+	assert.equal(refusal(() => registry.claimDomain("globex", "x.webmail.acme-corp.test")), "related-host");
+	assert.equal(refusal(() => registry.addHost("globex", "mta-sts.lists.acme.test")), "related-domain", "a web host under another tenant's mail domain");
+	assert.equal(refusal(() => registry.addHost("globex", "acme.test")), "related-domain", "a web host above it");
+	// The tenant's own names never conflict with each other, and unrelated names pass.
+	assert.equal(registry.claimDomain("acme", "sub.lists.acme.test"), "sub.lists.acme.test");
+	assert.equal(registry.addHost("acme", "mail.lists.acme.test"), "mail.lists.acme.test");
+	assert.equal(registry.claimDomain("globex", "lists-acme.test"), "lists-acme.test", "a shared suffix that is not a parent is not related");
+	assert.equal(registry.claimDomain("globex", "forced.lists.acme.test", { force: true }), "forced.lists.acme.test");
+	assert.equal(registry.snapshot().domains.get("forced.lists.acme.test"), "globex");
+});
+
+test("the app's claims are released when the app deletes the domain or the add fails; the operator's are kept", (t) => {
+	const registry = new m.TenantRegistry(tempDir(), KEY);
+	t.after(() => registry.close());
+	registry.create("acme");
+	registry.create("globex");
+	install(t, ...m.domainHooks(registry));
+	const inAcme = (fn) => m.runWithTenant({ id: "acme", env: {} }, fn);
+	assert.equal(inAcme(() => m.claimMailDomain("app.test")), true, "a new reservation");
+	assert.equal(inAcme(() => m.claimMailDomain("app.test")), false, "already its own: nothing new to release on failure");
+	assert.deepEqual(registry.appDomains("acme"), ["app.test"]);
+	// Refusals carry the words one install uses between accounts: nothing names the other tenant.
+	assert.throws(() => m.runWithTenant({ id: "globex", env: {} }, () => m.claimMailDomain("app.test")), (error) => error.message === "Domain is already registered");
+	assert.throws(() => m.runWithTenant({ id: "globex", env: {} }, () => m.claimMailDomain("x.app.test")), (error) => error.message === "A parent domain or subdomain is already registered to another account");
+	inAcme(() => m.releaseMailDomain("app.test"));
+	assert.equal(registry.snapshot().domains.has("app.test"), false);
+	// An operator reservation (CLI) is not released by the app, and an app claim is taken over by "domain add".
+	registry.claimDomain("acme", "operator.test", { source: "operator" });
+	inAcme(() => m.releaseMailDomain("operator.test"));
+	assert.equal(registry.snapshot().domains.get("operator.test"), "acme");
+	inAcme(() => m.claimMailDomain("later.test"));
+	registry.claimDomain("acme", "later.test", { source: "operator" });
+	inAcme(() => m.releaseMailDomain("later.test"));
+	assert.equal(registry.snapshot().domains.get("later.test"), "acme");
+});
+
+test("addDomainForUser releases its reservation when the add fails, and removeDomainForUser frees the name", async (t) => {
+	const registry = new m.TenantRegistry(tempDir(), KEY);
+	t.after(() => registry.close());
+	registry.create("acme");
+	install(t, ...m.domainHooks(registry));
+	t.mock.method(globalThis, "fetch", async (url) => { throw new Error(`unexpected fetch ${url}`); });
+	const database = new m.SqliteDatabase(":memory:");
+	t.after(() => database.db.close());
+	await m.applyMigrations(database, join(root, "drizzle", "migrations"));
+	database.db.exec(`
+		INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES ('u1', 'a@one.test', 'x', 'A', 'admin', 0), ('u2', 'b@two.test', 'x', 'B', 'user', 0);
+		INSERT INTO domains (id, user_id, hostname, zone_id, created_at) VALUES ('d0', 'u2', 'taken.test', 'manual', 0);
+	`);
+	const env = { DB: database, MAILFLARE_RUNTIME: "node" };
+	const scope = { id: "acme", env, signingSecret: "s" };
+	// Fails after the claim (another account of the tenant has the parent domain): the reservation goes again.
+	await assert.rejects(m.runWithTenant(scope, () => m.addDomainForUser(env, "u1", "sub.taken.test", { skipDns: true })), /parent domain or subdomain/);
+	assert.equal(registry.snapshot().domains.has("sub.taken.test"), false);
+	const { domain } = await m.runWithTenant(scope, () => m.addDomainForUser(env, "u1", "kept.test", { skipDns: true }));
+	assert.equal(registry.snapshot().domains.get("kept.test"), "acme");
+	await m.runWithTenant(scope, () => m.removeDomainForUser(env, "u1", domain.id));
+	assert.equal(registry.snapshot().domains.has("kept.test"), false, "deleted in the app: free for other tenants");
+});
+
+test("CLI: related names are refused with the other tenant named, --force overrides, release reports", () => {
+	const dir = tempDir();
+	assert.equal(cli(dir, "create", "beta", "--host", "webmail.beta-corp.test", "--domain", "b.test").code, 0);
+	assert.equal(cli(dir, "create", "alpha", "--host", "a-host.test").code, 0);
+	for (const argv of [["domain", "add", "alpha", "sub.b.test"], ["domain", "add", "alpha", "beta-corp.test"], ["host", "add", "alpha", "mail.b.test"]]) {
+		const result = cli(dir, ...argv);
+		assert.equal(result.code, 1, argv.join(" "));
+		assert.match(result.err, /another tenant/);
+	}
+	assert.equal(cli(dir, "create", "gamma", "--host", "g.b.test").code, 1, "create refuses as a whole");
+	assert.doesNotMatch(cli(dir, "list").out, /gamma/);
+	assert.match(cli(dir, "domain", "add", "alpha", "sub.b.test", "--force").out, /now belongs to tenant alpha/);
+	assert.match(cli(dir, "domain", "remove", "alpha", "sub.b.test").out, /released/);
+});
+
+// ---- Setup links ----
+
+test("a setup link expires (72 h unless set), and a new one replaces the old", (t) => {
+	const dir = tempDir();
+	const before = Date.now();
+	const created = cli(dir, "create", "acme", "--host", "acme.test");
+	const expires = Date.parse(created.out.match(/expires (\S+)\)/)[1]);
+	assert.ok(Math.abs(expires - (before + 72 * 3_600_000)) < 5_000, created.out);
+	assert.equal(cli(dir, "create", "bad", "--host", "bad.test", "--setup-valid", "0").code, 1);
+	assert.equal(cli(dir, "create", "bad", "--host", "bad.test", "--setup-valid", "x").code, 1);
+	const first = created.out.match(/__mailflare_setup=([A-Za-z0-9_-]+)/)[1];
+	const registry = new m.TenantRegistry(dir, KEY);
+	t.after(() => registry.close());
+	assert.equal(registry.checkSetupToken("acme", first), true);
+	assert.equal(registry.checkSetupToken("acme", first, expires + 1_000), false, "expired");
+	const again = cli(dir, "setup-link", "acme", "--host", "acme.test", "--valid", "2");
+	const second = again.out.match(/__mailflare_setup=([A-Za-z0-9_-]+)/)[1];
+	assert.equal(registry.checkSetupToken("acme", first), false, "the old link stops working");
+	assert.equal(registry.checkSetupToken("acme", second), true);
+	assert.equal(registry.checkSetupToken("acme", second, Date.now() + 3 * 3_600_000), false);
+	registry.finishSetup("acme");
+	assert.equal(registry.checkSetupToken("acme", second), false);
+});
+
+// ---- Signing secret ----
+
+test("each tenant signs with its own secret even when the operator gave both the same variables; tenancy off is unchanged", async (t) => {
+	const dir = tempDir();
+	const registry = new m.TenantRegistry(dir, KEY);
+	t.after(() => registry.close());
+	registry.create("acme");
+	registry.create("globex");
+	const acme = registry.signingSecret("acme");
+	assert.match(acme, /^[0-9a-f]{64}$/);
+	assert.equal(registry.signingSecret("acme"), acme, "stable");
+	assert.notEqual(registry.signingSecret("globex"), acme);
+	const raw = readdirSync(dir).filter((name) => name.startsWith("control.sqlite")).map((name) => readFileSync(join(dir, name)).toString("latin1")).join("");
+	assert.ok(!raw.includes(acme), "encrypted at rest");
+	const shared = { CF_TOKEN: "same-for-everyone", MAILFLARE_RUNTIME: "node" };
+	const headers = { "message-id": "<m1@x.test>", from: "a@x.test" };
+	// Tenancy off: the install's own derivation.
+	assert.equal(await m.getServerSecret(shared), "same-for-everyone");
+	const offMarker = await m.forwardedMarker(shared, headers);
+	install(t);
+	const inTenant = (id, fn) => m.runWithTenant({ id, env: shared, signingSecret: registry.signingSecret(id) }, fn);
+	assert.equal(await inTenant("acme", () => m.getServerSecret(shared)), acme);
+	const markers = [await inTenant("acme", () => m.forwardedMarker(shared, headers)), await inTenant("globex", () => m.forwardedMarker(shared, headers))];
+	assert.notEqual(markers[0], markers[1]);
+	assert.notEqual(markers[0], offMarker);
+	await assert.rejects(m.runWithTenant({ id: "acme", env: shared }, () => m.getServerSecret(shared)), m.TenantContextError, "a scope without a secret fails closed");
+});
+
+test("adoption keeps the install's signing secret, so links it issued stay valid", (t) => {
+	const dir = tempDir();
+	const database = new Database(join(dir, "mailflare.sqlite"));
+	database.exec("CREATE TABLE domains (id TEXT PRIMARY KEY, hostname TEXT NOT NULL)");
+	database.close();
+	mkdirSync(join(dir, "blobs", "config"), { recursive: true });
+	writeFileSync(join(dir, "blobs", "config", "signing-secret"), "generated-by-the-install");
+	const adopted = cli(dir, "adopt", "poc", "--host", "mail.poc.test");
+	assert.equal(adopted.code, 0, adopted.err);
+	assert.match(adopted.out, /Signing secret: the install's own/);
+	const registry = new m.TenantRegistry(dir, KEY);
+	t.after(() => registry.close());
+	assert.equal(registry.signingSecret("poc"), "generated-by-the-install");
+});
+
+// ---- Store upgrade ----
+
+test("a control store from the first release is upgraded in place: tenants, hosts, domains and settings kept", (t) => {
+	const dir = tempDir();
+	const first = new m.TenantRegistry(dir, KEY);
+	first.create("acme", { setupToken: "tok" });
+	first.addHost("acme", "acme.test");
+	first.claimDomain("acme", "acme.test");
+	first.setConfig("acme", "APP_URL", "https://acme.test");
+	first.close();
+	// Back to the first release's tables: no generation, setup expiry, signing secret or domain source.
+	const raw = new Database(join(dir, "control.sqlite"));
+	for (const [table, column] of [["tenants", "generation"], ["tenants", "setup_expires_at"], ["tenants", "signing_secret"], ["tenant_domains", "source"]]) raw.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+	raw.close();
+	const registry = new m.TenantRegistry(dir, KEY);
+	t.after(() => registry.close());
+	const [record] = registry.list();
+	assert.equal(record.generation, 0);
+	assert.deepEqual([record.id, record.hosts, record.domains], ["acme", ["acme.test"], ["acme.test"]]);
+	assert.equal(registry.checkSetupToken("acme", "tok"), true, "a link from before has no expiry");
+	assert.equal(registry.config("acme").APP_URL, "https://acme.test");
+	assert.match(registry.signingSecret("acme"), /^[0-9a-f]{64}$/, "created on first use");
+	assert.deepEqual(registry.appDomains("acme"), [], "reservations from before count as the operator's");
+});
+
+// ---- Suspend and reactivate ----
+
+test("suspend and activate between two reconciles still replace the runtime, which then has the new settings", async (t) => {
+	install(t);
+	const root = tempDir();
+	const registry = new m.TenantRegistry(root, KEY);
+	registry.create("acme");
+	registry.setConfig("acme", "MAILFLARE_LICENSE_PLAN", "pro");
+	t.mock.method(console, "log", () => {});
+	const stopped = [];
+	const manager = new m.TenantManager({ registry, processEnv: {}, migrationsDir: emptyMigrations(root), refreshMs: 60_000, start: (runtime) => () => stopped.push(runtime.env.MAILFLARE_LICENSE_PLAN) });
+	t.after(async () => { await manager.stop(); registry.close(); });
+	const first = await manager.open("acme");
+	const closes = [];
+	first.onClose(() => closes.push(m.currentScope()?.id));
+	assert.equal(manager.isServing(first), true);
+	registry.setConfig("acme", "MAILFLARE_LICENSE_PLAN", "team");
+	registry.setStatus("acme", "suspended");
+	registry.setStatus("acme", "active");
+	assert.equal(manager.isServing(first), false, "the old runtime stops serving at once");
+	await manager.reconcile();
+	assert.deepEqual(closes, ["acme"], "its sessions were told, in the tenant's context");
+	assert.deepEqual(stopped, ["pro"]);
+	const second = await manager.open("acme");
+	assert.notEqual(second, first);
+	assert.equal(second.runtime.env.MAILFLARE_LICENSE_PLAN, "team");
+	assert.equal(second.scope.signingSecret, registry.signingSecret("acme"));
+	// Without a status change nothing is replaced.
+	registry.setStatus("acme", "active");
+	await manager.reconcile();
+	assert.equal(await manager.open("acme"), second);
+});
+
+// ---- Config export ----
+
+test("envFileLine writes values Node's env-file parser reads back unchanged", () => {
+	const values = ["plain", "a=b=c", "with space", "hash # not a comment", "it's", "say \"hi\"", "both ' and \"", "$HOME and \\n", "", "https://x.test/?a=1&b=2", "tab\there"];
+	const lines = values.map((value, index) => m.envFileLine(`V${index}`, value));
+	assert.ok(lines.every((line) => line !== null));
+	const parsed = parseEnv(lines.join("\n"));
+	values.forEach((value, index) => assert.equal(parsed[`V${index}`], value, JSON.stringify(value)));
+	assert.equal(m.envFileLine("X", "two\nlines"), null);
+	assert.equal(m.envFileLine("X", "all ' \" ` three"), null);
+});
+
+test("CLI: config export writes a new owner-only file, never to the output, and refuses to overwrite", () => {
+	const dir = tempDir();
+	cli(dir, "create", "acme", "--host", "acme.test");
+	cli(dir, "config", "set", "acme", "APP_URL=https://acme.test", "OIDC_CLIENT_SECRET=s3cr#t value");
+	const file = join(tempDir(), "acme.env");
+	assert.equal(cli(dir, "config", "export", "acme").code, 1, "--out is required");
+	const exported = cli(dir, "config", "export", "acme", "--out", file);
+	assert.equal(exported.code, 0, exported.err);
+	assert.ok(!exported.out.includes("s3cr#t") && !exported.err.includes("s3cr#t"), "values are never printed");
+	assert.deepEqual(parseEnv(readFileSync(file, "utf8")), { APP_URL: "https://acme.test", OIDC_CLIENT_SECRET: "s3cr#t value" });
+	if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+	assert.match(cli(dir, "config", "export", "acme", "--out", file).err, /already exists/);
+	// The signing secret moves with the data, where a single-tenant install keeps its generated one.
+	const registry = new m.TenantRegistry(dir, KEY);
+	try {
+		assert.equal(readFileSync(join(dir, "tenants", "acme", "blobs", "config", "signing-secret"), "utf8"), registry.signingSecret("acme"));
+	} finally {
+		registry.close();
+	}
+});
+
+test("an exported tenant runs as a single-tenant install with its own settings and signing secret", async (t) => {
+	const dir = tempDir();
+	cli(dir, "create", "acme", "--host", "acme.test");
+	cli(dir, "config", "set", "acme", "APP_URL=https://acme.test", "MAILFLARE_LICENSE_PLAN=team");
+	const file = join(tempDir(), "acme.env");
+	assert.equal(cli(dir, "config", "export", "acme", "--out", file).code, 0);
+	const own = tempDir();
+	cpSync(join(dir, "tenants", "acme"), own, { recursive: true });
+	const runtime = m.createNodeRuntime({ dataDir: own, source: parseEnv(readFileSync(file, "utf8")) });
+	t.after(() => { runtime.queueStore.close(); runtime.database.db.close(); });
+	assert.equal(runtime.env.APP_URL, "https://acme.test");
+	assert.equal(runtime.env.MAILFLARE_LICENSE_PLAN, "team");
+	const registry = new m.TenantRegistry(dir, KEY);
+	t.after(() => registry.close());
+	assert.equal(await m.getServerSecret(runtime.env), registry.signingSecret("acme"), "links the tenant issued still verify");
 });
