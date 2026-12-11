@@ -34,9 +34,14 @@ async function one(path, query) {
 }
 
 async function flowPk(slug) {
-	const flow = await one("/flows/instances/", { slug });
-	if (!flow) throw new Error(`authentik flow ${slug} missing`);
-	return flow.pk;
+	// On a fresh Authentik the default blueprints are applied by the worker after the API is already up: wait for them.
+	const deadline = Date.now() + 300_000;
+	for (;;) {
+		const flow = await one("/flows/instances/", { slug });
+		if (flow) return flow.pk;
+		if (Date.now() > deadline) throw new Error(`authentik flow ${slug} missing after 5 min`);
+		await new Promise((resolve) => setTimeout(resolve, 5000));
+	}
 }
 
 export async function scopeMapping(managed) {

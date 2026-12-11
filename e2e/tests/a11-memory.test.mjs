@@ -17,13 +17,13 @@ function background(args) {
 	return new Promise((resolve) => child.on("exit", () => { const last = out.trim().split("\n").at(-1); try { resolve(JSON.parse(last)); } catch { resolve({ error: last?.slice(0, 200) }); } }));
 }
 
-test("A11 memory under 512 MB and 384 MB limits", { timeout: 2_400_000 }, async () => {
+test("A11 memory at 1 GB, 512 MB and 384 MB limits (no swap)", { timeout: 2_400_000 }, async () => {
 	await ensureSingle();
 	// The largest mailbox on the volume (an A4 account).
 	const big = sql("select u.email, count(*) n from messages m join mailboxes b on b.id = m.mailbox_id join users u on u.id = b.user_id group by u.email order by n desc limit 1")[0];
 	assert.ok(big && big.n >= 300, `a mailbox with >= 300 messages (run a04 first): ${JSON.stringify(big)}`);
 	const results = {};
-	for (const limit of ["512m", "384m"]) {
+	for (const limit of ["1g", "512m", "384m"]) {
 		await startApp({ env: singleEnv(), volume: "mfe2e-single", wait: "http", extraComposeEnv: { APP_MEM_LIMIT: limit } });
 		const s = await login("mail.e2e.test", big.email, secrets().USER_PASSWORD);
 		const { key } = await appPassword(s, secrets().USER_PASSWORD, ["imap"], { name: `a11 ${limit}` });
@@ -37,11 +37,15 @@ test("A11 memory under 512 MB and 384 MB limits", { timeout: 2_400_000 }, async 
 	}
 	await startApp({ env: singleEnv(), volume: "mfe2e-single", wait: "http" });
 	record("A11", "observed", { part: "8 parallel full fetches under lower limits", mailbox: { messages: big.n }, results });
-	// 384 MB is below any limit we would deploy with: observed only. 512 MB without swap is a plausible small deploy, and
-	// one user with 8 IMAP connections should not be able to kill the process there.
-	const r512 = results["512m"];
-	await xfail("D-OOM: 8 parallel full IMAP fetches by one user OOM-kill the app at 512 MB (no swap)", "A11", () => {
-		assert.ok(!r512.inspect.startsWith("true"), `OOMKilled: ${r512.inspect}`);
-		assert.ok(r512.allSameCount, JSON.stringify(r512.exists.slice(0, 2)));
+	// 1 GB (the default limit): the same load must not kill the app, and every client must get the whole mailbox.
+	const r1g = results["1g"];
+	assert.ok(!r1g.inspect.startsWith("true"), `1 GB: OOMKilled: ${r1g.inspect}`);
+	assert.ok(r1g.allSameCount, `1 GB: every client completes: ${JSON.stringify(r1g.exists)}`);
+	// 512 MB is at the edge (survived with a 1100-message mailbox, OOM-killed with 1334): observed only. The defect is that
+	// memory has no internal bound: the same load kills the app at 384 MB every time instead of slowing it down.
+	const r384 = results["384m"];
+	await xfail("D-OOM: IMAP fetch memory is unbounded; 8 parallel full fetches by one user OOM-kill the app at 384 MB", "A11", () => {
+		assert.ok(!r384.inspect.startsWith("true"), `OOMKilled: ${r384.inspect}`);
+		assert.ok(r384.allSameCount, JSON.stringify(r384.exists.slice(0, 2)));
 	});
 });
