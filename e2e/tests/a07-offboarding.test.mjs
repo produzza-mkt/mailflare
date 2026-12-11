@@ -202,6 +202,13 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		// app: the TLS handshake (~2.3 KB) completes and Authentik processes the request, the response is cut. A
 		// timeout/blackhole toxic would also stop the handshake, so no request would land (the first run's mistake).
 		await patchProvider("single", { refresh_token_threshold: "seconds=0" });
+		// First a completed check cycle with the provider reachable, so discovery and keys are cached: a cut discovery
+		// answer would abort the check before any refresh request is sent (what happened on the first limit_data run).
+		const waitFrom = Date.now();
+		await eventually(async () => {
+			const s = await listingStates(BYSTANDERS);
+			return Object.values(s).some((x) => x?.lastCheckAt && Date.parse(x.lastCheckAt) > waitFrom) || null;
+		}, 12 * 60_000, 15_000);
 		const since = new Date().toISOString();
 		await toxi("POST", "/proxies/authentik/toxics", { name: "cut", type: "limit_data", stream: "downstream", attributes: { bytes: 2600 } });
 		const t0 = Date.now();

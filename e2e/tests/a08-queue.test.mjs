@@ -25,7 +25,8 @@ async function sinkCounts(prefix) {
 
 async function round(kind, { sends = 30, inbound = 60, killAfterMs = 20000 }) {
 	const tag = `${kind}-${Date.now().toString(36)}`;
-	const alice = await userSession("alice");
+	// carol never signs in by SSO, so A7 (which suspends SSO accounts) cannot disable the sender.
+	const alice = await userSession("carol");
 	const mb = (await alice.json("GET", "/api/mailboxes")).mailboxes[0];
 	await toxi("POST", "/proxies/sink/toxics", { name: "slow", type: "latency", stream: "downstream", attributes: { latency: 4000, jitter: 0 } });
 	const inboundRun = bg(["python3", "/e2e/scripts/seed_smtp.py", `bob@${DOMAIN}`, String(inbound), "0", "0", tag]);
@@ -35,7 +36,7 @@ async function round(kind, { sends = 30, inbound = 60, killAfterMs = 20000 }) {
 	const at = new Date(Date.now() + 6000).toISOString();
 	const sendsDone = Promise.all(Array.from({ length: sends }, async (_, i) => {
 		const subject = `a8 ${tag} #${i}`;
-		const r = await alice.req("POST", "/api/send", { body: { from: `alice@${DOMAIN}`, mailboxId: mb.id, to: `rcpt${i}@sink.example`, subject, text: `queue test ${i}`, scheduledAt: at } }).catch((e) => ({ status: `error ${String(e.code ?? e.message).slice(0, 40)}` }));
+		const r = await alice.req("POST", "/api/send", { body: { from: `carol@${DOMAIN}`, mailboxId: mb.id, to: `rcpt${i}@sink.example`, subject, text: `queue test ${i}`, scheduledAt: at } }).catch((e) => ({ status: `error ${String(e.code ?? e.message).slice(0, 40)}` }));
 		if (r.status === 200) accepted.push(subject);
 		return r.status;
 	}));
