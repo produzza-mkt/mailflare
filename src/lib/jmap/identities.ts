@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { agentDraftMetadata, messages } from "@/db/schema";
 import { sendEmail } from "@/lib/email/send";
 import { SuppressedRecipientError, suppressedSubmissionError } from "@/lib/deliverability/suppression-utils";
+import { OutboundCeilingError } from "@/lib/email/outbound-ceiling";
 import { loadMessageAttachmentRefs } from "@/lib/email/attachments";
 import { deleteMessageWithObjects } from "@/lib/email/message-cleanup";
 import { decodeIdentityId, identityId } from "./ids";
@@ -126,6 +127,11 @@ export const emailSubmissionSet: JmapMethodHandler = async (ctx, args) => {
 		} catch (error) {
 			if (error instanceof SuppressedRecipientError) {
 				notCreated[creationId] = suppressedSubmissionError(error, [draft.toAddr, draft.ccAddr, draft.bccAddr]);
+				continue;
+			}
+			// Fork (docs/outbound-delivery.md): over the hourly sending ceiling.
+			if (error instanceof OutboundCeilingError) {
+				notCreated[creationId] = { type: "forbiddenToSend", description: error.message };
 				continue;
 			}
 			notCreated[creationId] = { type: "forbidden", description: error instanceof Error ? error.message : "Send failed" };

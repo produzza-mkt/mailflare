@@ -241,6 +241,8 @@
 	"outbound.alert.threshold": "{provider}: {scope} sending quota at {threshold}%",
 	"outbound.alert.exhausted": "{provider} is refusing mail: its {scope} sending quota is used up",
 	"outbound.alert.dismiss": "Dismiss",
+	"outbound.alert.ceilingAccount": "{account} reached the hourly sending limit; further messages from this account are refused for now.",
+	"outbound.alert.ceilingTenant": "This organisation reached its hourly sending limit; messages are refused for now.",
 	"compose.error.deleteDraft": "مسودہ حذف نہیں ہو سکا",
 	"compose.error.removeAttachment": "منسلکہ ہٹایا نہیں جا سکا",
 	"compose.error.maxAttachments": "ایک پیغام میں زیادہ سے زیادہ 10 منسلکات ہو سکتے ہیں",

@@ -20,7 +20,7 @@ export const DEFAULT_ALERT_THRESHOLDS = [80, 100];
 /** Provider quota readings are refreshed this often by the scheduled reconcile. */
 const RECONCILE_EVERY_MS = 30 * 60_000;
 
-type Scope = "daily" | "monthly";
+type Scope = "daily" | "monthly" | "account" | "tenant";
 
 /** OUTBOUND_QUOTA_ALERTS: percentages, comma separated (default "80,100"); "off" disables alerts. */
 export function alertThresholds(env: CloudflareEnv): number[] {
@@ -123,11 +123,22 @@ export async function checkThresholds(env: CloudflareEnv, provider: string, now 
 	}
 }
 
-type AlertInput = { provider: string; scope: Scope; period: string; threshold: number; used: number | null; limit: number | null; reason: string | null };
+export type AlertInput = { provider: string; scope: Scope; period: string; threshold: number; used: number | null; limit: number | null; reason: string | null };
 
 /** Inserts the alert once; only the insert that created it notifies. */
 async function raiseAlert(env: CloudflareEnv, alert: AlertInput, now: number): Promise<boolean> {
 	if (!alertThresholds(env).length) return false;
+	const text = alert.reason
+		? `${alert.provider} refused mail for its ${alert.scope} quota: ${alert.reason}`
+		: `${alert.provider} ${alert.scope} quota at ${alert.threshold}% (${alert.used} of ${alert.limit})`;
+	return recordOutboundAlert(env, alert, now, `Outbound quota alert: ${text}`);
+}
+
+/**
+ * Records an outbound alert once per id (provider, scope, period, threshold) and, the first time only, logs it and
+ * sends the `outbound.quota` webhook to every admin. Also used by the sending ceiling (provider "ceiling").
+ */
+export async function recordOutboundAlert(env: CloudflareEnv, alert: AlertInput, now: number, logLine: string): Promise<boolean> {
 	const db = getDb(env);
 	const id = `${alert.provider}:${alert.scope}:${alert.period}:${alert.threshold}`;
 	const detail = { used: alert.used, limit: alert.limit, reason: alert.reason };
@@ -136,10 +147,7 @@ async function raiseAlert(env: CloudflareEnv, alert: AlertInput, now: number): P
 		.onConflictDoNothing()
 		.returning({ id: outboundAlerts.id });
 	if (!inserted.length) return false;
-	const text = alert.reason
-		? `${alert.provider} refused mail for its ${alert.scope} quota: ${alert.reason}`
-		: `${alert.provider} ${alert.scope} quota at ${alert.threshold}% (${alert.used} of ${alert.limit})`;
-	console.warn(`Outbound quota alert: ${text}`);
+	console.warn(logLine);
 	const admins = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "admin"), eq(users.disabled, false)));
 	for (const admin of admins) {
 		await dispatchWebhooks(env, admin.id, "outbound.quota", { id, provider: alert.provider, scope: alert.scope, period: alert.period, threshold: alert.threshold, ...detail })

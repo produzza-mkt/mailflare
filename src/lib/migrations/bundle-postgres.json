@@ -783,6 +783,15 @@
         "CREATE TABLE \"outbound_breaker\" (\n\t\"provider\" text PRIMARY KEY NOT NULL,\n\t\"failures\" bigint DEFAULT 0 NOT NULL,\n\t\"opens\" bigint DEFAULT 0 NOT NULL,\n\t\"open_until\" bigint,\n\t\"probe_until\" bigint,\n\t\"last_error\" text,\n\t\"updated_at\" bigint NOT NULL\n);",
         "ALTER TABLE \"domain_sending_fallback\" ADD CONSTRAINT \"domain_sending_fallback_domain_id_domains_id_fk\" FOREIGN KEY (\"domain_id\") REFERENCES \"public\".\"domains\"(\"id\") ON DELETE cascade ON UPDATE no action;"
       ]
+    },
+    {
+      "name": "9013_outbound_ceiling.sql",
+      "statements": [
+        "CREATE TABLE \"outbound_sends\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"recipients\" bigint NOT NULL,\n\t\"created_at\" bigint NOT NULL\n);",
+        "ALTER TABLE \"outbound_sends\" ADD CONSTRAINT \"outbound_sends_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX \"outbound_sends_created_idx\" ON \"outbound_sends\" USING btree (\"created_at\");",
+        "CREATE INDEX \"outbound_sends_user_idx\" ON \"outbound_sends\" USING btree (\"user_id\",\"created_at\");"
+      ]
     }
   ]
 }

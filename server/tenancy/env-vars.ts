@@ -90,6 +90,8 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	AWS_SECRET_ACCESS_KEY: "tenant",
 	AWS_REGION: "tenant",
 	AWS_DEFAULT_REGION: "tenant",
+	SES_TENANT_NAME: "tenant",
+	SES_CONFIGURATION_SET: "tenant",
 	CF_TOKEN: "tenant",
 	CF_API_KEY: "tenant",
 	CF_EMAIL: "tenant",
@@ -130,6 +132,9 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	// Outbound delivery (docs/outbound-delivery.md): an operator default every tenant may override.
 	OUTBOUND_RETRY_HOURS: "inherit",
 	OUTBOUND_QUOTA_ALERTS: "inherit",
+	OUTBOUND_MAX_PER_HOUR: "inherit",
+	OUTBOUND_MAX_RECIPIENTS_PER_HOUR: "inherit",
+	OUTBOUND_TENANT_MAX_PER_HOUR: "inherit",
 };
 
 export function envScope(name: string): EnvScope | undefined {

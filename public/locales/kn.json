@@ -241,6 +241,8 @@
 	"outbound.alert.threshold": "{provider}: {scope} sending quota at {threshold}%",
 	"outbound.alert.exhausted": "{provider} is refusing mail: its {scope} sending quota is used up",
 	"outbound.alert.dismiss": "Dismiss",
+	"outbound.alert.ceilingAccount": "{account} reached the hourly sending limit; further messages from this account are refused for now.",
+	"outbound.alert.ceilingTenant": "This organisation reached its hourly sending limit; messages are refused for now.",
 	"compose.error.deleteDraft": "ಕರಡನ್ನು ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",
 	"compose.error.removeAttachment": "ಲಗತ್ತನ್ನು ತೆಗೆಯಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",
 	"compose.error.maxAttachments": "ಒಂದು ಸಂದೇಶದಲ್ಲಿ ಗರಿಷ್ಠ 10 ಲಗತ್ತುಗಳಿರಬಹುದು",

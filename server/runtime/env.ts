@@ -99,6 +99,8 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime
 		AWS_SECRET_ACCESS_KEY: optional("AWS_SECRET_ACCESS_KEY"),
 		AWS_REGION: optional("AWS_REGION"),
 		AWS_DEFAULT_REGION: optional("AWS_DEFAULT_REGION"),
+		SES_TENANT_NAME: optional("SES_TENANT_NAME"),
+		SES_CONFIGURATION_SET: optional("SES_CONFIGURATION_SET"),
 		CF_ACCOUNT_ID: optional("CF_ACCOUNT_ID"),
 		SPAMHAUS_DQS_KEY: optional("SPAMHAUS_DQS_KEY"),
 		ABUSECH_AUTH_KEY: optional("ABUSECH_AUTH_KEY"),
@@ -126,6 +128,9 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime
 		// Outbound delivery (docs/outbound-delivery.md).
 		OUTBOUND_RETRY_HOURS: optional("OUTBOUND_RETRY_HOURS"),
 		OUTBOUND_QUOTA_ALERTS: optional("OUTBOUND_QUOTA_ALERTS"),
+		OUTBOUND_MAX_PER_HOUR: optional("OUTBOUND_MAX_PER_HOUR"),
+		OUTBOUND_MAX_RECIPIENTS_PER_HOUR: optional("OUTBOUND_MAX_RECIPIENTS_PER_HOUR"),
+		OUTBOUND_TENANT_MAX_PER_HOUR: optional("OUTBOUND_TENANT_MAX_PER_HOUR"),
 	} as unknown as CloudflareEnv;
 	const storageEnv = withDatabase(withStorage(env));
 	realtime.bindEnv(storageEnv);

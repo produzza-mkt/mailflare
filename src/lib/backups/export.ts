@@ -128,6 +128,8 @@ export const INTERNAL_TABLES = [
 	"outbound_quota",
 	"outbound_alerts",
 	"outbound_breaker",
+	// Fork: the last hour of sends, for the sending ceiling.
+	"outbound_sends",
 ];
 
 /**

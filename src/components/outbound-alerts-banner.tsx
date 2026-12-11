@@ -32,7 +32,9 @@ export function OutboundAlertsBanner() {
 		<div role="status" className="mb-4 space-y-2">
 			{alerts.map((alert) => (
 				<div key={alert.id} className="flex items-start justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-					<p>{alert.detail?.reason
+					<p>{alert.provider === "ceiling"
+						? t(alert.scope === "tenant" ? "outbound.alert.ceilingTenant" : "outbound.alert.ceilingAccount", { account: alert.detail?.reason ?? "" })
+						: alert.detail?.reason
 						? t("outbound.alert.exhausted", { provider: alert.provider, scope: alert.scope })
 						: t("outbound.alert.threshold", { provider: alert.provider, scope: alert.scope, threshold: alert.threshold })}</p>
 					<button type="button" className="shrink-0 underline" onClick={() => dismiss(alert.id)}>{t("outbound.alert.dismiss")}</button>

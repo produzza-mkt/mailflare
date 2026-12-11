@@ -670,6 +670,18 @@ export const primaryDomain = sqliteTable("primary_domain", {
 	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
 });
 
+/** Fork (9013, docs/outbound-delivery.md): one row per send of the last hour, counted by the sending ceiling. */
+export const outboundSends = sqliteTable("outbound_sends", {
+	/** The outbound job id. */
+	id: text("id").primaryKey(),
+	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	recipients: integer("recipients").notNull(),
+	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+}, (t) => [
+	index("outbound_sends_created_idx").on(t.createdAt),
+	index("outbound_sends_user_idx").on(t.userId, t.createdAt),
+]);
+
 /**
  * Domains waiting to be removed, with what happens to each mailbox on them. Not backed up: restoring a
  * schedule could delete a domain nobody is expecting to lose.
@@ -2244,4 +2256,5 @@ export const schema = {
 	outboundAlerts,
 	domainSendingFallback,
 	outboundBreaker,
+	outboundSends,
 };

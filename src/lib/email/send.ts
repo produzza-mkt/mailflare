@@ -22,6 +22,8 @@ import { getComposePreferences } from "@/lib/compose/preferences";
 import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { assertNoSuppressedRecipients, dropSuppressedRecipients } from "@/lib/deliverability/suppression";
 import { classifyProviderError, type ProviderOutcome } from "@/lib/email/outbound-outcome";
+import { getSesTenantSettings } from "@/lib/aws/ses-tenant";
+import { takeSendingSlot } from "@/lib/email/outbound-ceiling";
 import { chooseProviders, getFallbackConfig, noteBreakerFailure, noteBreakerSuccess } from "@/lib/email/outbound-failover";
 import { noteAttemptOutcome, noteResendQuotaHeaders, recordUsage } from "@/lib/email/outbound-usage";
 import { claimDeliveryJob, finalizeDelivery, getDeliveryRow, noteProviderCall, recordAccepted, recordFailedAttempt, type Lease } from "@/lib/email/outbound-delivery";
@@ -110,6 +112,9 @@ export async function sendEmail(
 	}
 	// Before anything is stored: a refused send leaves no draft, contact or job behind.
 	await assertNoSuppressedRecipients(env, sender.fromAddr, [...to, ...cc, ...bcc]);
+	// Fork (docs/outbound-delivery.md): the hourly sending ceiling, per account and per tenant.
+	const jobId = newId("job");
+	await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length);
 	if (!input.automatic) await upsertContactsFromAddresses(env, input.userId, [...to, ...cc, ...bcc], "outbound");
 
 	const inReplyTo = normalizeMessageId(input.inReplyTo);
@@ -165,7 +170,6 @@ export async function sendEmail(
 		throw error;
 	}
 
-	const jobId = newId("job");
 	await db.insert(outboundJobs).values({
 		id: jobId,
 		userId: input.userId,
@@ -242,21 +246,6 @@ function sendsOwnMessageId(env: CloudflareEnv, provider: string): boolean {
 	return provider === "cloudflare" && (env.EMAIL as unknown as { kind?: string } | undefined)?.kind === "smtp";
 }
 
-/** SES tenant names: up to 64 letters, digits, hyphens and underscores (CreateTenant). */
-const SES_TENANT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
-
-/**
- * Fork (docs/outbound-delivery.md): the SES tenant and configuration set this Mailflare tenant sends through
- * (SES_TENANT_NAME, SES_CONFIGURATION_SET), so its reputation, pauses and suppression list are its own.
- */
-function sesSendOptions(env: CloudflareEnv, _from: string): { configurationSetName?: string; tenantName?: string } {
-	const vars = env as unknown as Record<string, string | undefined>;
-	const tenantName = vars.SES_TENANT_NAME?.trim() || undefined;
-	const configurationSetName = vars.SES_CONFIGURATION_SET?.trim() || undefined;
-	if (tenantName && !SES_TENANT_NAME.test(tenantName)) throw new Error("SES_TENANT_NAME is not a valid SES tenant name (up to 64 letters, digits, - and _)");
-	return { ...(tenantName ? { tenantName } : {}), ...(configurationSetName ? { configurationSetName } : {}) };
-}
-
 /** How far a failed send got: the provider took the message and something after it failed, or the provider refused it. */
 export type DeliveryFailure = { providerAccepted: true; messageId: string } | { providerAccepted: false; final: boolean };
 const deliveryFailures = new WeakMap<object, DeliveryFailure>();
@@ -319,7 +308,7 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, leas
 		// that had an ambiguous attempt stays on that provider.
 		const pinned = (await getDeliveryRow(db, jobId))?.ambiguousProvider ?? null;
 		// Checked before any provider call: a bad setting fails the message plainly rather than as a provider error.
-		const sesOptions = sesSendOptions(env, from);
+		const sesOptions = getSesTenantSettings(env);
 		const candidates = await chooseProviders(env, primary, await getFallbackConfig(env, from, primary.provider), pinned);
 		// Files past the provider and Gmail-safe encoded budget go out as download cards; the admin's
 		// outgoing limit still applies. Only files that can still be attached are read into memory.

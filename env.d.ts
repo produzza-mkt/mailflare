@@ -124,6 +124,16 @@ interface CloudflareEnv {
 	OUTBOUND_RETRY_HOURS?: string;
 	/** Fork: quota alert thresholds in percent, comma separated, or "off" (docs/outbound-delivery.md). */
 	OUTBOUND_QUOTA_ALERTS?: string;
+	/** Fork: hourly sending ceiling per account, in messages; "0" disables it (docs/outbound-delivery.md). */
+	OUTBOUND_MAX_PER_HOUR?: string;
+	/** Fork: hourly sending ceiling per account, in recipients; "0" disables it (docs/outbound-delivery.md). */
+	OUTBOUND_MAX_RECIPIENTS_PER_HOUR?: string;
+	/** Fork: hourly sending ceiling for the whole tenant, in messages; "0" disables it (docs/outbound-delivery.md). */
+	OUTBOUND_TENANT_MAX_PER_HOUR?: string;
+	/** Fork: the SES tenant this install sends as (docs/outbound-delivery.md). */
+	SES_TENANT_NAME?: string;
+	/** Fork: the SES configuration set named on every send (docs/outbound-delivery.md). */
+	SES_CONFIGURATION_SET?: string;
 	/** VAPID public key (uncompressed P-256 point, URL-safe base64) for Web Push. */
 	VAPID_PUBLIC_KEY?: string;
 	/** VAPID private scalar (URL-safe base64). Keep this secret. */

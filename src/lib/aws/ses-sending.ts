@@ -2,6 +2,7 @@ import { createDnsRecord, deleteDnsRecord, listDnsRecords } from "@/lib/cloudfla
 import { isManualZone } from "@/lib/domains/provision";
 import { requireAwsConfig } from "@/lib/aws/config";
 import { attachSesFeedToIdentity } from "@/lib/deliverability/ses-feed";
+import { ensureSesTenant } from "@/lib/aws/ses-tenant";
 import { createSesIdentity, deleteSesIdentity, getSesAccount, getSesIdentity } from "@/lib/aws/ses";
 import type { DomainRow } from "@/lib/domains/types";
 import type { SesSendingView } from "@/lib/aws/ses-sending-types";
@@ -43,6 +44,8 @@ export const getSesSendingView = view;
 export async function setupSesSending(env: CloudflareEnv, domain: DomainRow): Promise<SesSendingView> {
 	const config = await requireAwsConfig(env);
 	const identity = await createSesIdentity(config, domain.hostname);
+	// Fork (docs/outbound-delivery.md): with SES_TENANT_NAME, SES only sends for identities associated with the tenant.
+	await ensureSesTenant(env, config, domain.hostname);
 	if (!isManualZone(domain.zoneId)) {
 		for (const record of identity.records) {
 			const existing = await listDnsRecords(env, domain.zoneId, { type: "CNAME", name: record.name });

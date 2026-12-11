@@ -1200,6 +1200,14 @@
         "CREATE TABLE `domain_sending_fallback` (\n\t`domain_id` text PRIMARY KEY NOT NULL,\n\t`provider` text NOT NULL,\n\t`verified_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
         "CREATE TABLE `outbound_breaker` (\n\t`provider` text PRIMARY KEY NOT NULL,\n\t`failures` integer DEFAULT 0 NOT NULL,\n\t`opens` integer DEFAULT 0 NOT NULL,\n\t`open_until` integer,\n\t`probe_until` integer,\n\t`last_error` text,\n\t`updated_at` integer NOT NULL\n);"
       ]
+    },
+    {
+      "name": "9013_outbound_ceiling.sql",
+      "statements": [
+        "CREATE TABLE `outbound_sends` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`recipients` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE INDEX `outbound_sends_created_idx` ON `outbound_sends` (`created_at`);",
+        "CREATE INDEX `outbound_sends_user_idx` ON `outbound_sends` (`user_id`,`created_at`);"
+      ]
     }
   ]
 }

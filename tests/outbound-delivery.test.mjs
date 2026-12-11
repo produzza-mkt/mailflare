@@ -24,6 +24,9 @@ await build({
 		outcome: join(root, "src/lib/email/outbound-outcome.ts"),
 		usage: join(root, "src/lib/email/outbound-usage.ts"),
 		failover: join(root, "src/lib/email/outbound-failover.ts"),
+		sesTenant: join(root, "src/lib/aws/ses-tenant.ts"),
+		ceiling: join(root, "src/lib/email/outbound-ceiling.ts"),
+		errorStatus: join(root, "src/app/api/send/error-utils.ts"),
 		database: join(root, "server/runtime/sqlite-database.ts"),
 		migrate: join(root, "server/runtime/migrate.ts"),
 		queue: join(root, "server/runtime/queue.ts"),
@@ -47,6 +50,9 @@ const delivery = await load("delivery");
 const outcome = await load("outcome");
 const usage = await load("usage");
 const failover = await load("failover");
+const sesTenant = await load("sesTenant");
+const ceiling = await load("ceiling");
+const { getSendErrorStatus } = await load("errorStatus");
 const { SqliteDatabase } = await load("database");
 const { applyMigrations } = await load("migrate");
 const { openQueueStore, openQueue } = await load("queue");
@@ -729,4 +735,102 @@ test("a verified secondary is accepted and shown with its records", async (t) =>
 	assert.equal(view.candidates[0].verified, true);
 	await failover.setFallbackProvider(f.env, row, null);
 	assert.equal(f.raw.prepare("SELECT COUNT(*) AS n FROM domain_sending_fallback").get().n, 0);
+});
+
+// ---- SES tenant isolation ----
+
+test("SES sends name the install's SES tenant and configuration set; a malformed tenant name sends nothing", async (t) => {
+	const aws = fakeAws(t);
+	const f = await createFixture(t, { provider: "ses" });
+	Object.assign(f.env, { SES_TENANT_NAME: "acme_corp", SES_CONFIGURATION_SET: "acme-events" });
+	const first = await send.sendEmail(f.env, f.input());
+	assert.equal(f.message(first.messageId).status, "sent");
+	assert.equal(aws.sends[0].TenantName, "acme_corp");
+	assert.equal(aws.sends[0].ConfigurationSetName, "acme-events");
+
+	const g = await createFixture(t, { provider: "ses" });
+	await send.sendEmail(g.env, g.input());
+	assert.equal(aws.sends.length, 2);
+	assert.ok(!("TenantName" in aws.sends[1]) && !("ConfigurationSetName" in aws.sends[1]), "nothing is named without the settings");
+
+	const h = await createFixture(t, { provider: "ses" });
+	h.env.SES_TENANT_NAME = "acme corp!";
+	await assert.rejects(send.sendEmail(h.env, h.input()), /SES_TENANT_NAME/);
+	assert.equal(aws.sends.length, 2, "no provider call");
+});
+
+test("domain setup creates the SES tenant once and associates the identity and configuration set with it", async (t) => {
+	const realFetch = globalThis.fetch;
+	const calls = [];
+	globalThis.fetch = async (url, init = {}) => {
+		const target = String(url);
+		if (target.includes("sts.")) return new Response("<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account><Arn>arn:aws:iam::123456789012:user/x</Arn></GetCallerIdentityResult></GetCallerIdentityResponse>", { status: 200 });
+		calls.push({ path: new URL(target).pathname, body: JSON.parse(init.body) });
+		if (target.endsWith("/v2/email/tenants")) return new Response(JSON.stringify({ __type: "AlreadyExistsException", message: "exists" }), { status: 400 });
+		return new Response("{}", { status: 200 });
+	};
+	t.after(() => { globalThis.fetch = realFetch; });
+	const config = { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret", region: "eu-west-1" };
+	assert.equal(await sesTenant.ensureSesTenant({}, config, "example.com"), false);
+	assert.equal(calls.length, 0);
+	assert.equal(await sesTenant.ensureSesTenant({ SES_TENANT_NAME: "acme", SES_CONFIGURATION_SET: "acme-events" }, config, "example.com"), true);
+	assert.deepEqual(calls, [
+		{ path: "/v2/email/tenants", body: { TenantName: "acme", SuppressionAttributes: { SuppressionScope: "TENANT" } } },
+		{ path: "/v2/email/tenants/resources", body: { TenantName: "acme", ResourceArn: "arn:aws:ses:eu-west-1:123456789012:identity/example.com" } },
+		{ path: "/v2/email/tenants/resources", body: { TenantName: "acme", ResourceArn: "arn:aws:ses:eu-west-1:123456789012:configuration-set/acme-events" } },
+	]);
+});
+
+// ---- sending ceiling ----
+
+test("the hourly ceiling refuses an account's next message before storing anything, and tells the admins once", async (t) => {
+	const resend = await fakeResend(t);
+	const f = await createFixture(t, { resendUrl: resend.url });
+	Object.assign(f.env, { OUTBOUND_MAX_PER_HOUR: "2" });
+	await send.sendEmail(f.env, f.input());
+	await send.sendEmail(f.env, f.input({ subject: "Two" }));
+	const stored = () => f.raw.prepare("SELECT COUNT(*) AS n FROM messages").get().n;
+	const before = stored();
+	for (let i = 0; i < 2; i += 1) {
+		await assert.rejects(send.sendEmail(f.env, f.input({ subject: "Three" })), (error) => {
+			assert.ok(error instanceof ceiling.OutboundCeilingError);
+			assert.equal(error.scope, "account");
+			assert.equal(getSendErrorStatus(error.message), 429, "the web and API routes answer 429");
+			assert.ok(error.retryAfterMs > 55 * 60_000);
+			return true;
+		});
+	}
+	assert.equal(stored(), before, "nothing stored");
+	assert.equal(resend.delivered.length, 2);
+	const alerts = f.raw.prepare("SELECT * FROM outbound_alerts WHERE provider = 'ceiling'").all();
+	assert.equal(alerts.length, 1);
+	assert.equal(alerts[0].scope, "account");
+	assert.equal(JSON.parse(alerts[0].detail).reason, "kevin@example.com");
+	assert.equal(f.quotaHooks().filter((hook) => hook.provider === "ceiling").length, 1);
+
+	// An hour later the account may send again.
+	f.raw.prepare("UPDATE outbound_sends SET created_at = created_at - 3601").run();
+	await send.sendEmail(f.env, f.input({ subject: "Later" }));
+	assert.equal(resend.delivered.length, 3);
+});
+
+test("the ceiling counts recipients per account, and messages across the tenant", async (t) => {
+	const resend = await fakeResend(t);
+	const f = await createFixture(t, { resendUrl: resend.url });
+	Object.assign(f.env, { OUTBOUND_MAX_RECIPIENTS_PER_HOUR: "3" });
+	await send.sendEmail(f.env, f.input({ to: "a@example.org, b@example.org" }));
+	await assert.rejects(send.sendEmail(f.env, f.input({ to: "c@example.org", cc: "d@example.org" })), /3 recipients per hour/);
+	await send.sendEmail(f.env, f.input({ to: "c@example.org" }));
+
+	const g = await createFixture(t, { resendUrl: resend.url });
+	Object.assign(g.env, { OUTBOUND_TENANT_MAX_PER_HOUR: "2", OUTBOUND_MAX_PER_HOUR: "0" });
+	g.raw.prepare("INSERT INTO users (id, email, name, password_hash, created_at) VALUES ('u2', 'lena@example.com', 'Lena', 'x', ?)").run(seconds());
+	g.raw.prepare("INSERT INTO outbound_sends (id, user_id, recipients, created_at) VALUES ('other', 'u2', 1, ?)").run(seconds());
+	await send.sendEmail(g.env, g.input());
+	await assert.rejects(send.sendEmail(g.env, g.input()), (error) => error instanceof ceiling.OutboundCeilingError && error.scope === "tenant");
+	assert.equal(g.raw.prepare("SELECT COUNT(*) AS n FROM outbound_alerts WHERE provider = 'ceiling' AND scope = 'tenant'").get().n, 1);
+
+	// "0" everywhere: no ceiling.
+	assert.deepEqual(ceiling.ceilingLimits({ OUTBOUND_MAX_PER_HOUR: "0", OUTBOUND_MAX_RECIPIENTS_PER_HOUR: "0", OUTBOUND_TENANT_MAX_PER_HOUR: "0" }), { messages: 0, recipients: 0, tenantMessages: 0 });
+	assert.deepEqual(ceiling.ceilingLimits({}), { messages: 200, recipients: 1000, tenantMessages: 2000 });
 });
