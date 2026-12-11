@@ -119,6 +119,7 @@ function resetProvider() {
 		// Called with the token request and the authorization request's nonce; returns the ID token.
 		idToken: (nonce) => signJwt(baseClaims(nonce)),
 		lastNonce: null,
+		refreshToken: null,
 	};
 }
 
@@ -143,7 +144,7 @@ globalThis.fetch = async (input, init = {}) => {
 		const form = new URLSearchParams(String(init.body));
 		provider.tokenRequests.push({ form, authorization: new Headers(init.headers).get("Authorization") });
 		if (form.get("code") !== "good-code") return Response.json({ error: "invalid_grant" }, { status: 400 });
-		return Response.json({ access_token: "at", token_type: "Bearer", id_token: await provider.idToken(provider.lastNonce) });
+		return Response.json({ access_token: "at", token_type: "Bearer", id_token: await provider.idToken(provider.lastNonce), ...(provider.refreshToken ? { refresh_token: provider.refreshToken } : {}) });
 	}
 	throw new Error(`unexpected fetch ${url}`);
 };
@@ -617,4 +618,51 @@ test("with the real completeLogin, the callback creates a session row and carrie
 	assert.equal(rows[0].user_id, "alice");
 	assert.notEqual(rows[0].token_hash, token, "only the hash is stored");
 	assert.ok(cookieValue(response, "ep_oidc_result"));
+});
+
+// ---- Fork: provider identity binding and offboarding inputs (docs/sso-oidc.md, "Offboarding") -------
+
+const identityOf = (id) => sqlite.prepare("SELECT * FROM oidc_identities WHERE user_id = ?").get(id);
+
+test("the first sign-in binds the account to iss + sub; another sub asserting the same email is refused", async () => {
+	setup();
+	assert.equal((await signIn()).location, "/login/sso");
+	assert.deepEqual({ issuer: identityOf("alice").issuer, subject: identityOf("alice").subject }, { issuer: ISSUER, subject: "idp-user-1" });
+	const other = await signIn({ idToken: (nonce) => signJwt(baseClaims(nonce, { sub: "idp-user-2" })) });
+	assert.equal(errorOf(other.location), "wrong_account");
+	const renamed = await signIn({ idToken: (nonce) => signJwt(baseClaims(nonce, { email: "alice.renamed@example.com" })) });
+	assert.equal(renamed.location, "/login/sso", "the bound sub still signs in after a rename at the provider");
+	assert.deepEqual(globalThis.oidc.logins, ["alice", "alice"]);
+});
+
+test("a step-up of a bound account must come from its own sub, not just its email", async () => {
+	setup();
+	await signIn();
+	app.clearOidcProviderCache();
+	let started = await startStepUp();
+	provider.idToken = (nonce) => signJwt(baseClaims(nonce, { auth_time: now(), sub: "idp-user-2" }));
+	let response = await callback({ flow: started.flow, state: started.url.searchParams.get("state"), cookies: { ep_session: "sess-alice" } });
+	assert.match(response.headers.get("Location"), /oidc_step_up_error=wrong_account/);
+	started = await startStepUp();
+	provider.idToken = (nonce) => signJwt(baseClaims(nonce, { auth_time: now(), email: "alice.renamed@example.com" }));
+	response = await callback({ flow: started.flow, state: started.url.searchParams.get("state"), cookies: { ep_session: "sess-alice" } });
+	assert.match(response.headers.get("Location"), /oidc_step_up=app_password.create$/, "its own sub passes even with another email");
+});
+
+test("with OIDC_OFFBOARDING, sign-in asks for offline_access and keeps the refresh token encrypted and the provider sid", async () => {
+	setup({ env: { OIDC_OFFBOARDING: "1" } });
+	provider.refreshToken = "provider-refresh-token-1";
+	provider.idToken = (nonce) => signJwt(baseClaims(nonce, { sid: "authentik-session-1" }));
+	const started = await realLogin.start(new Request("https://mail.test/api/auth/oidc/start"));
+	const location = new URL(started.headers.get("Location"));
+	assert.equal(location.searchParams.get("scope"), "openid email profile offline_access");
+	provider.lastNonce = location.searchParams.get("nonce");
+	const response = await realLogin.callback(new Request(`https://mail.test/api/auth/oidc/callback?code=good-code&state=${location.searchParams.get("state")}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow") }) } }));
+	assert.equal(response.headers.get("Location"), "/login/sso");
+	const stored = sqlite.prepare("SELECT token FROM oidc_refresh_tokens WHERE user_id = 'alice'").get();
+	assert.match(stored.token, /^v1\./);
+	assert.equal(stored.token.includes("provider-refresh-token-1"), false, "never stored in the clear");
+	const [session] = sqlite.prepare("SELECT s.user_id, o.sid FROM sessions s JOIN oidc_sessions o ON o.session_id = s.id").all();
+	assert.deepEqual({ ...session }, { user_id: "alice", sid: "authentik-session-1" });
+	assert.equal(identityOf("alice").state, "active");
 });

@@ -39,7 +39,7 @@ const flagDefaultOn = (value: string | undefined) => !["0", "false", "no", "off"
 /** Whole minutes within [min, max]; anything else (unset, not a number) is the default. */
 function minutes(value: string | undefined, fallback: number, min: number, max: number): number {
 	const text = (value ?? "").trim();
-	if (!/^d{1,6}$/.test(text)) return fallback;
+	if (!/^\d{1,6}$/.test(text)) return fallback;
 	return Math.min(max, Math.max(min, Number(text)));
 }
 
