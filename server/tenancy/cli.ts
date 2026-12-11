@@ -30,6 +30,7 @@ const USAGE = `Usage: tenancy-cli <command>
   config export <id> --out <file>        the tenant's settings, decrypted, as an env file (created new, owner-only)
   adopt <id> --host <host> [--host ...] [--import-env] [--force]
                                          turn this DATA_DIR's single-tenant install into tenant <id> (server stopped)
+  outbound <id>                          outbound usage (today, this month), quota readings, open alerts and the retry queue (JSON)
   delete <id> --confirm <id> [--purge]   remove a suspended tenant; its data moves to DATA_DIR/deleted/ unless --purge
 
 Environment: DATA_DIR (default ./data), MAILFLARE_TENANCY_KEY (required, same as the server's).`;
@@ -199,6 +200,9 @@ function dispatch(registry: TenantRegistry, root: string, command: string, args:
 		}
 		case "adopt":
 			return adopt(registry, root, id, args, io);
+		case "outbound":
+			if (!id) return usage(io, "outbound <id>");
+			return outboundReport(registry, id, io);
 		case "delete": {
 			if (!id || flagValues(args, "--confirm")[0] !== id) return usage(io, "delete <id> --confirm <id> (the id twice, on purpose)");
 			const record = registry.get(id);
@@ -356,4 +360,29 @@ const isMain = typeof process !== "undefined" && process.argv[1] && /tenancy-cli
 if (isMain) {
 	const code = runCli(process.argv.slice(2), { out: (line) => console.log(line), err: (line) => console.error(line), env: process.env });
 	process.exitCode = code;
+}
+
+/**
+ * Fork (docs/outbound-delivery.md): the tenant's outbound usage, read-only from its database while the server runs
+ * (SQLite WAL readers do not block the writer). Counts and provider names only, never message content.
+ */
+function outboundReport(registry: TenantRegistry, id: string, io: CliIo): number {
+	if (!registry.get(id)) throw new RegistryError(`No tenant "${id}"`);
+	const file = join(registry.tenantDir(id), "mailflare.sqlite");
+	if (!existsSync(file)) throw new RegistryError(`${file} not found`);
+	const db = new Database(file, { readonly: true, fileMustExist: true });
+	try {
+		const has = (table: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+		if (!has("outbound_usage")) throw new RegistryError(`Tenant ${id} has not run the outbound migrations yet (start it once)`);
+		const now = new Date().toISOString();
+		const periods = [`d:${now.slice(0, 10)}`, `m:${now.slice(0, 7)}`];
+		const usage = db.prepare("SELECT period, provider, messages, recipients FROM outbound_usage WHERE period IN (?, ?) ORDER BY provider, period").all(...periods);
+		const quota = db.prepare("SELECT provider, daily_limit, daily_used, monthly_limit, monthly_used, exhausted_until, source, observed_at FROM outbound_quota ORDER BY provider").all();
+		const alerts = db.prepare("SELECT id, threshold, created_at FROM outbound_alerts WHERE acknowledged_at IS NULL ORDER BY created_at DESC LIMIT 50").all();
+		const queue = db.prepare("SELECT state, count(*) AS n FROM outbound_delivery WHERE state IN ('retrying', 'sending', 'unconfirmed') GROUP BY state").all();
+		io.out(JSON.stringify({ tenant: id, usage, quota, alerts, queue }, null, 2));
+		return 0;
+	} finally {
+		db.close();
+	}
 }

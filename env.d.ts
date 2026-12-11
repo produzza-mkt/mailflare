@@ -122,6 +122,8 @@ interface CloudflareEnv {
 	OIDC_BACKCHANNEL_LOGOUT?: string;
 	/** Fork: outbound retry window in hours (docs/outbound-delivery.md). */
 	OUTBOUND_RETRY_HOURS?: string;
+	/** Fork: quota alert thresholds in percent, comma separated, or "off" (docs/outbound-delivery.md). */
+	OUTBOUND_QUOTA_ALERTS?: string;
 	/** VAPID public key (uncompressed P-256 point, URL-safe base64) for Web Push. */
 	VAPID_PUBLIC_KEY?: string;
 	/** VAPID private scalar (URL-safe base64). Keep this secret. */

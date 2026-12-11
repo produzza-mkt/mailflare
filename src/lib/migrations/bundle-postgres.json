@@ -766,6 +766,23 @@
         "CREATE INDEX \"outbound_delivery_due_idx\" ON \"outbound_delivery\" USING btree (\"state\",\"next_attempt_at\");",
         "CREATE INDEX \"outbound_delivery_lease_idx\" ON \"outbound_delivery\" USING btree (\"state\",\"lease_expires_at\");"
       ]
+    },
+    {
+      "name": "9011_outbound_usage.sql",
+      "statements": [
+        "CREATE TABLE \"outbound_usage\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"period\" text NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"messages\" bigint DEFAULT 0 NOT NULL,\n\t\"recipients\" bigint DEFAULT 0 NOT NULL,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_quota\" (\n\t\"provider\" text PRIMARY KEY NOT NULL,\n\t\"daily_limit\" bigint,\n\t\"daily_used\" bigint,\n\t\"monthly_limit\" bigint,\n\t\"monthly_used\" bigint,\n\t\"exhausted_until\" bigint,\n\t\"source\" text,\n\t\"observed_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_alerts\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"scope\" text NOT NULL,\n\t\"period\" text NOT NULL,\n\t\"threshold\" bigint NOT NULL,\n\t\"detail\" text NOT NULL,\n\t\"created_at\" bigint NOT NULL,\n\t\"acknowledged_at\" bigint\n);",
+        "CREATE INDEX \"outbound_alerts_open_idx\" ON \"outbound_alerts\" USING btree (\"acknowledged_at\",\"created_at\");"
+      ]
+    },
+    {
+      "name": "9012_outbound_failover.sql",
+      "statements": [
+        "CREATE TABLE \"domain_sending_fallback\" (\n\t\"domain_id\" text PRIMARY KEY NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"verified_at\" bigint NOT NULL,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_breaker\" (\n\t\"provider\" text PRIMARY KEY NOT NULL,\n\t\"failures\" bigint DEFAULT 0 NOT NULL,\n\t\"opens\" bigint DEFAULT 0 NOT NULL,\n\t\"open_until\" bigint,\n\t\"probe_until\" bigint,\n\t\"last_error\" text,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "ALTER TABLE \"domain_sending_fallback\" ADD CONSTRAINT \"domain_sending_fallback_domain_id_domains_id_fk\" FOREIGN KEY (\"domain_id\") REFERENCES \"public\".\"domains\"(\"id\") ON DELETE cascade ON UPDATE no action;"
+      ]
     }
   ]
 }

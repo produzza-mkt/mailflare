@@ -22,6 +22,8 @@ await build({
 		sweep: join(root, "src/lib/email/outbound-sweep.ts"),
 		delivery: join(root, "src/lib/email/outbound-delivery.ts"),
 		outcome: join(root, "src/lib/email/outbound-outcome.ts"),
+		usage: join(root, "src/lib/email/outbound-usage.ts"),
+		failover: join(root, "src/lib/email/outbound-failover.ts"),
 		database: join(root, "server/runtime/sqlite-database.ts"),
 		migrate: join(root, "server/runtime/migrate.ts"),
 		queue: join(root, "server/runtime/queue.ts"),
@@ -43,10 +45,17 @@ const send = await load("send");
 const { sweepOutboundDeliveries } = await load("sweep");
 const delivery = await load("delivery");
 const outcome = await load("outcome");
+const usage = await load("usage");
+const failover = await load("failover");
 const { SqliteDatabase } = await load("database");
 const { applyMigrations } = await load("migrate");
 const { openQueueStore, openQueue } = await load("queue");
 const seconds = (ms = Date.now()) => Math.floor(ms / 1000);
+
+// Nothing leaves the process: only the loopback fakes answer (the send path also looks up recipient avatars).
+const processFetch = globalThis.fetch;
+globalThis.fetch = (url, init) => String(url).startsWith("http://127.0.0.1") ? processFetch(url, init) : Promise.resolve(new Response("{}", { status: 404 }));
+after(() => { globalThis.fetch = processFetch; });
 
 // Quiet the expected warnings of failing attempts; errors still show.
 const warn = console.warn;
@@ -60,6 +69,7 @@ async function fakeResend(t, script = []) {
 		let raw = "";
 		req.on("data", (chunk) => { raw += chunk; });
 		req.on("end", () => {
+			if (req.url === "/usage") { res.writeHead(state.usage ? 200 : 401, { "content-type": "application/json" }); res.end(JSON.stringify(state.usage ?? { name: "restricted_api_key" })); return; }
 			const key = req.headers["idempotency-key"];
 			state.requests.push({ key, body: raw });
 			const action = typeof script === "function" ? script(state.requests.length) : (script.shift() ?? "accept");
@@ -77,6 +87,11 @@ async function fakeResend(t, script = []) {
 				const taken = take();
 				if (taken.conflict) return answer(409, { name: "invalid_idempotent_request", message: "body changed" });
 				return answer(200, { id: taken.id });
+			}
+			if (action.accept) {
+				const taken = take();
+				res.writeHead(200, { "content-type": "application/json", ...action.headers });
+				return res.end(JSON.stringify({ id: taken.id }));
 			}
 			if (action === "accept-then-reset") { take(); req.socket.destroy(); return; }
 			if (action === "accept-reset-mid-body") { take(); res.writeHead(200, { "content-type": "application/json" }); res.write("{\"id\":\"re_"); setTimeout(() => res.socket.destroy(), 10); return; }
@@ -104,7 +119,8 @@ async function createFixture(t, { provider = "resend", resendUrl = "http://127.0
 		raw.prepare("INSERT INTO domains (id, user_id, hostname, zone_id, sending_provider, created_at) VALUES ('d1', 'u1', 'example.com', 'zone', ?, ?)").run(provider, now);
 		raw.prepare("INSERT INTO mailboxes (id, user_id, domain_id, local_part, type, created_at) VALUES ('mb1', 'u1', 'd1', 'kevin', 'primary', ?)").run(now);
 		raw.prepare("INSERT INTO webhooks (id, user_id, url, secret, events, enabled, max_attempts, created_at) VALUES ('wh1', 'u1', 'http://hooks.test/x', 's', ?, 1, 1, ?)")
-			.run(JSON.stringify(["message.outbound", "message.failed"]), now);
+			.run(JSON.stringify(["message.outbound", "message.failed", "outbound.quota"]), now);
+		raw.prepare("UPDATE users SET role = 'admin' WHERE id = 'u1'").run();
 	}
 	const queued = [];
 	const sent = [];
@@ -123,6 +139,7 @@ async function createFixture(t, { provider = "resend", resendUrl = "http://127.0
 	const job = () => raw.prepare("SELECT * FROM outbound_jobs ORDER BY created_at DESC LIMIT 1").get();
 	const row = (jobId) => raw.prepare("SELECT * FROM outbound_delivery WHERE job_id = ?").get(jobId ?? job().id);
 	const message = (id) => raw.prepare("SELECT status, provider_message_id FROM messages WHERE id = ?").get(id);
+	const quotaHooks = () => raw.prepare("SELECT payload FROM webhook_deliveries WHERE event_type = 'outbound.quota'").all().map((r) => JSON.parse(r.payload).data);
 	const failedHooks = () => raw.prepare("SELECT payload FROM webhook_deliveries WHERE event_type = 'message.failed'").all().map((r) => JSON.parse(r.payload).data);
 	/** Pretends the retry time has come. */
 	const makeDue = (jobId) => raw.prepare("UPDATE outbound_delivery SET next_attempt_at = ? WHERE job_id = ?").run(seconds() - 1, jobId ?? job().id);
@@ -130,7 +147,7 @@ async function createFixture(t, { provider = "resend", resendUrl = "http://127.0
 		const r = row(jobId);
 		return { kind: "email.scheduled", jobId: r.job_id, messageId: r.message_id, scheduledAt: new Date(r.next_attempt_at * 1000).toISOString() };
 	};
-	return { env, raw, queued, sent, input, job, row, message, failedHooks, makeDue, wakeFor, database };
+	return { env, raw, queued, sent, input, job, row, message, failedHooks, quotaHooks, makeDue, wakeFor, database };
 }
 
 // ---- classification and schedule ----
@@ -519,4 +536,197 @@ test("one tenant's provider outage does not touch another tenant's mail (each ru
 	assert.equal(result.retrying, undefined);
 	assert.equal(b.job().status, "sent");
 	assert.equal(b.raw.prepare("SELECT count(*) AS n FROM outbound_delivery WHERE state != 'sent'").get().n, 0);
+});
+
+// ---- D: usage counters and quota alerts ----
+
+test("accepted sends are counted per provider, day and month, in messages and recipients", async (t) => {
+	const resend = await fakeResend(t, () => "accept");
+	const f = await createFixture(t, { resendUrl: resend.url });
+	await send.sendEmail(f.env, f.input());
+	await send.sendEmail(f.env, f.input({ cc: "bob@example.org, carl@example.org" }));
+	const rows = f.raw.prepare("SELECT period, provider, messages, recipients FROM outbound_usage ORDER BY period").all();
+	const today = new Date().toISOString();
+	assert.deepEqual(rows.map((row) => ({ ...row })), [
+		{ period: `d:${today.slice(0, 10)}`, provider: "resend", messages: 2, recipients: 4 },
+		{ period: `m:${today.slice(0, 7)}`, provider: "resend", messages: 2, recipients: 4 },
+	]);
+	const view = await usage.readOutboundUsage(f.env);
+	assert.equal(view.providers[0].day.messages, 2);
+});
+
+test("thresholds alert once per provider, scope and period; webhooks go to admins", async (t) => {
+	const resend = await fakeResend(t, () => "accept");
+	const f = await createFixture(t, { resendUrl: resend.url });
+	f.raw.prepare("INSERT INTO outbound_quota (provider, daily_limit, monthly_limit, source, observed_at) VALUES ('resend', 5, 1000, 'api', ?)").run(seconds());
+	for (let index = 0; index < 3; index += 1) await send.sendEmail(f.env, f.input());
+	assert.equal(f.quotaHooks().length, 0);
+	await send.sendEmail(f.env, f.input());
+	assert.deepEqual(f.quotaHooks().map((hook) => hook.threshold), [80]);
+	await send.sendEmail(f.env, f.input());
+	await send.sendEmail(f.env, f.input());
+	assert.deepEqual(f.quotaHooks().map((hook) => [hook.scope, hook.threshold]), [["daily", 80], ["daily", 100]]);
+	const view = await usage.readOutboundUsage(f.env);
+	assert.equal(view.alerts.length, 2);
+	assert.equal(await usage.acknowledgeOutboundAlert(f.env, view.alerts[0].id), true);
+	assert.equal((await usage.readOutboundUsage(f.env)).alerts.length, 1);
+	await send.sendEmail(f.env, f.input());
+	assert.equal(f.quotaHooks().length, 2, "no storm: an acknowledged threshold is not raised again this period");
+	assert.deepEqual(usage.alertThresholds({ OUTBOUND_QUOTA_ALERTS: "50, 90,90" }), [50, 90]);
+	assert.deepEqual(usage.alertThresholds({ OUTBOUND_QUOTA_ALERTS: "off" }), []);
+});
+
+test("Resend's quota headers and usage endpoint, and SES's account quota, are reconciled into the readings", async (t) => {
+	const resend = await fakeResend(t, () => ({ accept: true, headers: { "x-resend-daily-quota": "95", "x-resend-monthly-quota": "2900" } }));
+	resend.state.usage = { emails: { daily: { used: 95, limit: 100 }, monthly: { used: 2900, limit: 3000 } } };
+	const f = await createFixture(t, { resendUrl: resend.url });
+	await usage.reconcileQuotas(f.env, ["resend"]);
+	const quota = f.raw.prepare("SELECT * FROM outbound_quota WHERE provider = 'resend'").get();
+	assert.deepEqual([quota.daily_limit, quota.monthly_limit, quota.source], [100, 3000, "api"]);
+	await send.sendEmail(f.env, f.input());
+	assert.equal(f.raw.prepare("SELECT daily_used FROM outbound_quota WHERE provider = 'resend'").get().daily_used, 95);
+	assert.deepEqual(f.quotaHooks().map((hook) => [hook.scope, hook.threshold]).sort(), [["daily", 80], ["monthly", 80]]);
+
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = async (url, init) => String(url).endsWith("/v2/email/account")
+		? new Response(JSON.stringify({ SendQuota: { Max24HourSend: 200, SentLast24Hours: 199.0, MaxSendRate: 1 } }), { status: 200 })
+		: realFetch(url, init);
+	t.after(() => { globalThis.fetch = realFetch; });
+	const g = await createFixture(t, { provider: "ses" });
+	await usage.runQuotaReconcile(g.env);
+	const ses = g.raw.prepare("SELECT * FROM outbound_quota WHERE provider = 'ses'").get();
+	assert.deepEqual([ses.daily_limit, ses.daily_used], [200, 199]);
+	assert.deepEqual(g.quotaHooks().map((hook) => hook.threshold), [80]);
+});
+
+test("a quota refusal raises the 100 % alert at once, once, and tenant B sees none of it", async (t) => {
+	const resend = await fakeResend(t, () => ({ status: 429, name: "daily_quota_exceeded", message: "You have exceeded your daily email sending quota." }));
+	const a = await createFixture(t, { resendUrl: resend.url });
+	const b = await createFixture(t, { resendUrl: resend.url });
+	await send.sendEmail(a.env, a.input());
+	await send.sendEmail(a.env, a.input());
+	assert.equal(a.quotaHooks().length, 1);
+	assert.equal(a.quotaHooks()[0].threshold, 100);
+	assert.match(a.quotaHooks()[0].reason, /daily email sending quota/);
+	assert.ok(a.raw.prepare("SELECT exhausted_until FROM outbound_quota").get().exhausted_until > seconds());
+	assert.equal(b.raw.prepare("SELECT count(*) AS n FROM outbound_alerts").get().n, 0);
+});
+
+// ---- secondary provider and circuit breaker ----
+
+/**
+ * Answers every request that is not to the loopback fake Resend: SES (scripted per send), and nothing else leaves the
+ * process (Cloudflare DNS lookups get a 404).
+ */
+function fakeAws(t, { sends = [], identity = null } = {}) {
+	const realFetch = globalThis.fetch;
+	const state = { sends: [], other: [] };
+	const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+	globalThis.fetch = async (url, init = {}) => {
+		const target = String(url);
+		if (target.startsWith("http://127.0.0.1")) return realFetch(url, init);
+		if (target.endsWith("/v2/email/outbound-emails")) {
+			state.sends.push(JSON.parse(init.body));
+			const action = sends.shift() ?? "accept";
+			if (action === "accept") return json(200, { MessageId: `ses-${state.sends.length}` });
+			return json(action.status, { __type: action.code, message: action.message ?? action.code });
+		}
+		if (target.includes("/v2/email/identities/")) return identity ? json(200, identity) : json(404, { __type: "NotFoundException", message: "none" });
+		state.other.push(target);
+		return json(404, { message: "not here" });
+	};
+	t.after(() => { globalThis.fetch = realFetch; });
+	return state;
+}
+
+const withFallback = (f, provider = "ses") => f.raw.prepare("INSERT INTO domain_sending_fallback (domain_id, provider, verified_at, updated_at) VALUES ('d1', ?, ?, ?)").run(provider, seconds(), seconds());
+
+test("a quota refusal fails over to the verified secondary, keeps the primary out, then one probe brings it back", async (t) => {
+	const resend = await fakeResend(t, [{ status: 429, name: "daily_quota_exceeded" }, "accept", "accept"]);
+	const aws = fakeAws(t);
+	const f = await createFixture(t, { resendUrl: resend.url });
+	withFallback(f);
+
+	const first = await send.sendEmail(f.env, f.input());
+	assert.ok(!first.retrying && !first.unconfirmed);
+	assert.equal(f.message(first.messageId).status, "sent");
+	assert.equal(f.row().provider, "ses", "the carrier is recorded");
+	assert.equal(aws.sends.length, 1);
+	const breaker = f.raw.prepare("SELECT * FROM outbound_breaker WHERE provider = 'resend'").get();
+	assert.ok(breaker.open_until * 1000 > Date.now(), "the primary is kept out");
+
+	// While it is out, mail goes straight to the secondary.
+	await send.sendEmail(f.env, f.input({ subject: "Second" }));
+	assert.equal(resend.requests.length, 1);
+	assert.equal(aws.sends.length, 2);
+
+	// Cooling over: one message probes the primary and closes the breaker.
+	f.raw.prepare("UPDATE outbound_breaker SET open_until = ? WHERE provider = 'resend'").run(seconds() - 1);
+	const third = await send.sendEmail(f.env, f.input({ subject: "Third" }));
+	assert.equal(resend.delivered.length, 1);
+	assert.equal(f.raw.prepare("SELECT provider FROM outbound_delivery WHERE message_id = ?").get(third.messageId).provider, "resend");
+	assert.equal(f.raw.prepare("SELECT open_until FROM outbound_breaker WHERE provider = 'resend'").get().open_until, null);
+	await send.sendEmail(f.env, f.input({ subject: "Fourth" }));
+	assert.equal(resend.delivered.length, 2);
+	assert.equal(aws.sends.length, 2);
+	assert.deepEqual(aws.other.filter((url) => !url.includes("gravatar.com")), []);
+});
+
+test("no failover after an ambiguous attempt: the job stays on the provider that may hold it", async (t) => {
+	const resend = await fakeResend(t, ["accept-then-reset", "accept"]);
+	const aws = fakeAws(t);
+	const f = await createFixture(t, { resendUrl: resend.url });
+	withFallback(f);
+	const first = await send.sendEmail(f.env, f.input());
+	assert.equal(first.retrying, true);
+	assert.equal(aws.sends.length, 0, "an ambiguous outcome never moves to the secondary");
+	// Even with the primary kept out meanwhile, the retry goes back to Resend under the same key.
+	f.raw.prepare("INSERT INTO outbound_breaker (provider, failures, opens, open_until, updated_at) VALUES ('resend', 3, 1, ?, ?)").run(seconds() + 3600, seconds());
+	f.makeDue();
+	await send.processOutboundQueue(f.env, f.wakeFor());
+	assert.equal(f.message(first.messageId).status, "sent");
+	assert.equal(aws.sends.length, 0);
+	assert.equal(resend.delivered.length, 1, "Resend's idempotency kept it to one message");
+	assert.equal(f.row().provider, "resend");
+});
+
+test("a secondary's permanent refusal does not fail a message the primary only deferred", async (t) => {
+	const resend = await fakeResend(t, [{ status: 503, name: "internal_server_error" }, "accept"]);
+	const aws = fakeAws(t, { sends: [{ status: 400, code: "MailFromDomainNotVerifiedException" }] });
+	const f = await createFixture(t, { resendUrl: resend.url });
+	withFallback(f);
+	const first = await send.sendEmail(f.env, f.input());
+	assert.equal(first.retrying, true);
+	assert.equal(aws.sends.length, 1);
+	assert.equal(f.job().status, "retrying");
+	assert.deepEqual(f.failedHooks(), []);
+	f.makeDue();
+	await send.processOutboundQueue(f.env, f.wakeFor());
+	assert.equal(f.message(first.messageId).status, "sent");
+	assert.equal(f.row().provider, "resend");
+});
+
+test("a secondary provider is refused until it verifies the domain, and must differ from the primary", async (t) => {
+	const f = await createFixture(t, { resendUrl: "http://127.0.0.1:1" });
+	const domain = f.raw.prepare("SELECT * FROM domains WHERE id = 'd1'").get();
+	const row = { id: domain.id, hostname: domain.hostname, zoneId: domain.zone_id, sendingProvider: domain.sending_provider, userId: domain.user_id };
+	const pending = fakeAws(t, { identity: { VerifiedForSendingStatus: false, DkimAttributes: { Status: "PENDING", Tokens: ["abc"] } } });
+	await assert.rejects(failover.setFallbackProvider(f.env, row, "ses"), (error) => error instanceof failover.FallbackError && /not verified/.test(error.message));
+	await assert.rejects(failover.setFallbackProvider(f.env, row, "resend"), /differ from the primary/);
+	const view = await failover.getFallbackView(f.env, row);
+	assert.deepEqual(view.candidates.map((candidate) => [candidate.provider, candidate.verified, candidate.records[0]?.name]), [["ses", false, "abc._domainkey.example.com"]]);
+	assert.equal(f.raw.prepare("SELECT COUNT(*) AS n FROM domain_sending_fallback").get().n, 0);
+	assert.ok(pending.other.every((url) => url.includes("api.cloudflare.com") || url.includes("/v2/email/account")), "only DNS and account lookups besides SES identities");
+});
+
+test("a verified secondary is accepted and shown with its records", async (t) => {
+	fakeAws(t, { identity: { VerifiedForSendingStatus: true, DkimAttributes: { Status: "SUCCESS", Tokens: ["abc"] } } });
+	const f = await createFixture(t, { resendUrl: "http://127.0.0.1:1" });
+	const domain = f.raw.prepare("SELECT * FROM domains WHERE id = 'd1'").get();
+	const row = { id: domain.id, hostname: domain.hostname, zoneId: domain.zone_id, sendingProvider: domain.sending_provider, userId: domain.user_id };
+	const view = await failover.setFallbackProvider(f.env, row, "ses");
+	assert.equal(view.fallback.provider, "ses");
+	assert.equal(view.candidates[0].verified, true);
+	await failover.setFallbackProvider(f.env, row, null);
+	assert.equal(f.raw.prepare("SELECT COUNT(*) AS n FROM domain_sending_fallback").get().n, 0);
 });

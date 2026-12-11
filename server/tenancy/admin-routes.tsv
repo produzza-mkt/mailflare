@@ -55,6 +55,7 @@
 /api/domains/[id]/receiving/[provider]	tenant	mail domains of the tenant (claims checked in the control store)
 /api/domains/[id]/resend	tenant	mail domains of the tenant (claims checked in the control store)
 /api/domains/[id]/sending	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/sending/fallback	tenant	secondary sending provider of a tenant domain
 /api/domains/[id]/ses	tenant	mail domains of the tenant (claims checked in the control store)
 /api/domains/[id]/tracking	tenant	mail domains of the tenant (claims checked in the control store)
 /api/domains/check	tenant	mail domains of the tenant (claims checked in the control store)
@@ -82,3 +83,4 @@
 /api/webhooks	tenant	webhooks of the tenant
 /api/webhooks/[id]	tenant	webhooks of the tenant
 /api/admin/oidc/accounts	tenant	provider identities and offboarding state of the tenant's accounts
+/api/admin/outbound	tenant	outbound usage, quota alerts and delivery queue of the tenant database

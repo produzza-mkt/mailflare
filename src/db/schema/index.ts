@@ -2116,6 +2116,69 @@ export const outboundDelivery = sqliteTable("outbound_delivery", {
 	index("outbound_delivery_lease_idx").on(t.state, t.leaseExpiresAt),
 ]);
 
+/** Fork (docs/outbound-delivery.md): messages and recipients accepted per provider, per UTC day (`d:YYYY-MM-DD`) and month (`m:YYYY-MM`). */
+export const outboundUsage = sqliteTable("outbound_usage", {
+	/** `${period}|${provider}` */
+	id: text("id").primaryKey(),
+	period: text("period").notNull(),
+	provider: text("provider").notNull(),
+	messages: integer("messages").notNull().default(0),
+	recipients: integer("recipients").notNull().default(0),
+	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+});
+
+/** Fork: what a provider last said about its quota (Resend usage and quota headers, SES GetAccount), and a known exhaustion. */
+export const outboundQuota = sqliteTable("outbound_quota", {
+	provider: text("provider").primaryKey(),
+	dailyLimit: integer("daily_limit"),
+	dailyUsed: integer("daily_used"),
+	monthlyLimit: integer("monthly_limit"),
+	monthlyUsed: integer("monthly_used"),
+	/** The provider refused for quota until this time (a 429 daily or monthly quota). */
+	exhaustedUntil: timestamp("exhausted_until"),
+	source: text("source"),
+	observedAt: timestamp("observed_at").notNull().$defaultFn(() => new Date()),
+});
+
+/** Fork: one row per provider, quota scope, period and threshold crossed, so each alert is raised once. */
+export const outboundAlerts = sqliteTable("outbound_alerts", {
+	/** `${provider}:${scope}:${period}:${threshold}` */
+	id: text("id").primaryKey(),
+	provider: text("provider").notNull(),
+	/** daily | monthly */
+	scope: text("scope").notNull(),
+	period: text("period").notNull(),
+	threshold: integer("threshold").notNull(),
+	detail: text("detail").notNull(),
+	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+	acknowledgedAt: timestamp("acknowledged_at"),
+}, (t) => [index("outbound_alerts_open_idx").on(t.acknowledgedAt, t.createdAt)]);
+
+/**
+ * Fork (docs/outbound-delivery.md): a domain's secondary sending provider. Enabled only after that provider confirmed
+ * the domain's DNS (its own DKIM and return-path records); backed up with the domain.
+ */
+export const domainSendingFallback = sqliteTable("domain_sending_fallback", {
+	domainId: text("domain_id").primaryKey().references(() => domains.id, { onDelete: "cascade" }),
+	provider: text("provider").notNull(),
+	verifiedAt: timestamp("verified_at").notNull(),
+	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+});
+
+/** Fork: the circuit breaker of one provider: open (kept out) until `openUntil`, then one probe at a time. */
+export const outboundBreaker = sqliteTable("outbound_breaker", {
+	provider: text("provider").primaryKey(),
+	/** Consecutive temporary failures. */
+	failures: integer("failures").notNull().default(0),
+	/** Times opened since it last closed: the cooling period doubles with each. */
+	opens: integer("opens").notNull().default(0),
+	openUntil: timestamp("open_until"),
+	/** A probe of the primary is under way until then; other messages keep using the secondary. */
+	probeUntil: timestamp("probe_until"),
+	lastError: text("last_error"),
+	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+});
+
 export const schema = {
 	users,
 	domains,
@@ -2176,4 +2239,9 @@ export const schema = {
 	oidcSessions,
 	oidcLogoutJtis,
 	outboundDelivery,
+	outboundUsage,
+	outboundQuota,
+	outboundAlerts,
+	domainSendingFallback,
+	outboundBreaker,
 };

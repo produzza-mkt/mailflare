@@ -125,6 +125,7 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime
 		OIDC_BACKCHANNEL_LOGOUT: optional("OIDC_BACKCHANNEL_LOGOUT"),
 		// Outbound delivery (docs/outbound-delivery.md).
 		OUTBOUND_RETRY_HOURS: optional("OUTBOUND_RETRY_HOURS"),
+		OUTBOUND_QUOTA_ALERTS: optional("OUTBOUND_QUOTA_ALERTS"),
 	} as unknown as CloudflareEnv;
 	const storageEnv = withDatabase(withStorage(env));
 	realtime.bindEnv(storageEnv);

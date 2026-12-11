@@ -6,12 +6,14 @@ import { newId } from "@/lib/ids";
 import { assertResolvesPublic, isPublicHttpsUrl, PUBLIC_HTTPS_URL_MESSAGE } from "@/lib/security/public-url";
 import { publicFetch } from "@/lib/security/public-fetch";
 
-export type WebhookEventType = "message.inbound" | "message.outbound" | "message.failed";
+// "outbound.quota" (fork, docs/outbound-delivery.md): a sending provider's quota crossed an alert threshold.
+export type WebhookEventType = "message.inbound" | "message.outbound" | "message.failed" | "outbound.quota";
 
 export const WEBHOOK_EVENT_TYPES: WebhookEventType[] = [
 	"message.inbound",
 	"message.outbound",
 	"message.failed",
+	"outbound.quota",
 ];
 
 /** Retry work is carried on the existing outbound queue so no new binding is required. */

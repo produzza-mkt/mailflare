@@ -22,6 +22,8 @@ import { getComposePreferences } from "@/lib/compose/preferences";
 import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { assertNoSuppressedRecipients, dropSuppressedRecipients } from "@/lib/deliverability/suppression";
 import { classifyProviderError, type ProviderOutcome } from "@/lib/email/outbound-outcome";
+import { chooseProviders, getFallbackConfig, noteBreakerFailure, noteBreakerSuccess } from "@/lib/email/outbound-failover";
+import { noteAttemptOutcome, noteResendQuotaHeaders, recordUsage } from "@/lib/email/outbound-usage";
 import { claimDeliveryJob, finalizeDelivery, getDeliveryRow, noteProviderCall, recordAccepted, recordFailedAttempt, type Lease } from "@/lib/email/outbound-delivery";
 
 export type SendEmailInput = {
@@ -240,6 +242,21 @@ function sendsOwnMessageId(env: CloudflareEnv, provider: string): boolean {
 	return provider === "cloudflare" && (env.EMAIL as unknown as { kind?: string } | undefined)?.kind === "smtp";
 }
 
+/** SES tenant names: up to 64 letters, digits, hyphens and underscores (CreateTenant). */
+const SES_TENANT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Fork (docs/outbound-delivery.md): the SES tenant and configuration set this Mailflare tenant sends through
+ * (SES_TENANT_NAME, SES_CONFIGURATION_SET), so its reputation, pauses and suppression list are its own.
+ */
+function sesSendOptions(env: CloudflareEnv, _from: string): { configurationSetName?: string; tenantName?: string } {
+	const vars = env as unknown as Record<string, string | undefined>;
+	const tenantName = vars.SES_TENANT_NAME?.trim() || undefined;
+	const configurationSetName = vars.SES_CONFIGURATION_SET?.trim() || undefined;
+	if (tenantName && !SES_TENANT_NAME.test(tenantName)) throw new Error("SES_TENANT_NAME is not a valid SES tenant name (up to 64 letters, digits, - and _)");
+	return { ...(tenantName ? { tenantName } : {}), ...(configurationSetName ? { configurationSetName } : {}) };
+}
+
 /** How far a failed send got: the provider took the message and something after it failed, or the provider refused it. */
 export type DeliveryFailure = { providerAccepted: true; messageId: string } | { providerAccepted: false; final: boolean };
 const deliveryFailures = new WeakMap<object, DeliveryFailure>();
@@ -255,7 +272,7 @@ function noteDeliveryFailure(error: unknown, failure: DeliveryFailure | null): v
 
 async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, lease: Lease): Promise<DeliveryResult> {
 	const { input, messageId, jobId, from, mailboxId, attachments } = delivery;
-	let { headers } = delivery;
+	const { headers } = delivery;
 	const db = getDb(env);
 	const ctx = { userId: input.userId, messageId, jobId };
 	let { to, cc, bcc } = delivery;
@@ -297,63 +314,91 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, leas
 			if (to.length === 0) throw new Error("All recipients are on the suppression list");
 		}
 		const toAddr = joinEmailAddressList(to);
-		const provider = await getOutboundProviderConfig(env, from);
+		const primary = await getOutboundProviderConfig(env, from);
+		// Fork (docs/outbound-delivery.md): the primary, or the domain's secondary while the primary is kept out; a job
+		// that had an ambiguous attempt stays on that provider.
+		const pinned = (await getDeliveryRow(db, jobId))?.ambiguousProvider ?? null;
+		// Checked before any provider call: a bad setting fails the message plainly rather than as a provider error.
+		const sesOptions = sesSendOptions(env, from);
+		const candidates = await chooseProviders(env, primary, await getFallbackConfig(env, from, primary.provider), pinned);
 		// Files past the provider and Gmail-safe encoded budget go out as download cards; the admin's
 		// outgoing limit still applies. Only files that can still be attached are read into memory.
 		const hydrated = await hydrateOutboundAttachmentContents(env, attachments);
-		const prepared = await prepareOutboundAttachments(env, provider.provider, hydrated, {
-			subject: input.subject,
-			html: input.html,
-			text: input.text,
-			headers,
-			publicOrigin: input.publicOrigin,
-			locale: input.locale,
-		});
-		if (prepared.text !== input.text || prepared.html !== input.html) {
-			await db.update(messages).set({ textBody: prepared.text ?? null, htmlBody: prepared.html ?? null }).where(eq(messages.id, messageId));
-		}
-		const html = input.trackOpens && prepared.html ? await withTrackingPixel(env, messageId, from, prepared.html, input.publicOrigin) : prepared.html;
-		// Fork (docs/outbound-delivery.md): mark the call under our lease, then classify whatever the provider says.
-		const call = await noteProviderCall(env, lease, provider.provider, () => mintRfcMessageId(from));
-		if (!call) {
-			console.error(`Outbound job ${jobId}: lease lost before the provider call; another worker has it`);
-			return { retrying: true };
-		}
-		carrier = provider.provider;
-		if (sendsOwnMessageId(env, provider.provider)) headers = { ...headers, "Message-ID": call.rfcMessageId };
-		let outcome: ProviderOutcome;
+		let outcome: ProviderOutcome = { kind: "ambiguous", reason: "No provider was tried" };
 		let providerError: unknown = null;
-		let response: { messageId: string } = { messageId: call.rfcMessageId };
-		try {
-			response = await sendThroughProvider(
-				env,
-				provider,
-				{
-					from,
-					to,
-					cc,
-					bcc,
-					subject: input.subject,
-					headers,
-					html,
-					text: prepared.text,
-					attachments: prepared.attachments.map((attachment) => ({
-						filename: attachment.filename,
-						type: attachment.type,
-						content: attachment.content!,
-						disposition: attachment.disposition === "inline" && attachment.contentId ? "inline" : "attachment",
-						contentId: attachment.contentId,
-					})),
-				},
-				jobId,
-			);
-			outcome = { kind: "accepted", messageId: response.messageId };
-		} catch (error) {
-			providerError = error;
-			outcome = classifyProviderError(error);
+		let response: { messageId: string } = { messageId: "" };
+		// The primary's temporary refusal, kept when the secondary then refuses for good (say its DNS broke): the
+		// message waits for the primary rather than failing.
+		let primaryRefusal: { outcome: ProviderOutcome; error: unknown; provider: string } | null = null;
+		for (const [index, provider] of candidates.entries()) {
+			const prepared = await prepareOutboundAttachments(env, provider.provider, hydrated, {
+				subject: input.subject,
+				html: input.html,
+				text: input.text,
+				headers,
+				publicOrigin: input.publicOrigin,
+				locale: input.locale,
+			});
+			if (index === 0 && (prepared.text !== input.text || prepared.html !== input.html)) {
+				await db.update(messages).set({ textBody: prepared.text ?? null, htmlBody: prepared.html ?? null }).where(eq(messages.id, messageId));
+			}
+			const html = input.trackOpens && prepared.html ? await withTrackingPixel(env, messageId, from, prepared.html, input.publicOrigin) : prepared.html;
+			// Mark the call under our lease, then classify whatever the provider says.
+			const call = await noteProviderCall(env, lease, provider.provider, () => mintRfcMessageId(from));
+			if (!call) {
+				console.error(`Outbound job ${jobId}: lease lost before the provider call; another worker has it`);
+				return { retrying: true };
+			}
+			carrier = provider.provider;
+			const sendHeaders = sendsOwnMessageId(env, provider.provider) ? { ...headers, "Message-ID": call.rfcMessageId } : headers;
+			providerError = null;
+			try {
+				response = await sendThroughProvider(
+					env,
+					provider,
+					{
+						from,
+						to,
+						cc,
+						bcc,
+						subject: input.subject,
+						headers: sendHeaders,
+						html,
+						text: prepared.text,
+						attachments: prepared.attachments.map((attachment) => ({
+							filename: attachment.filename,
+							type: attachment.type,
+							content: attachment.content!,
+							disposition: attachment.disposition === "inline" && attachment.contentId ? "inline" : "attachment",
+							contentId: attachment.contentId,
+						})),
+					},
+					jobId,
+					{ onResendResponse: (responseHeaders) => void noteResendQuotaHeaders(env, responseHeaders), ses: sesOptions },
+				);
+				outcome = { kind: "accepted", messageId: response.messageId };
+			} catch (error) {
+				providerError = error;
+				outcome = classifyProviderError(error);
+			}
+			if (outcome.kind === "accepted") {
+				await noteBreakerSuccess(env, provider.provider).catch((error) => console.error("Breaker update failed", error));
+				break;
+			}
+			await noteAttemptOutcome(env, provider.provider, outcome);
+			// Only a certain non-acceptance moves on to the next provider.
+			if (outcome.kind === "permanent" && primaryRefusal) {
+				console.error(`Outbound job ${jobId}: secondary ${provider.provider} refused for good (${outcome.reason}); waiting for ${primaryRefusal.provider}`);
+				({ outcome, error: providerError, provider: carrier } = primaryRefusal);
+				break;
+			}
+			if (outcome.kind !== "temporary") break;
+			primaryRefusal ??= { outcome, error: providerError, provider: provider.provider };
+			await noteBreakerFailure(env, provider.provider, outcome).catch((error) => console.error("Breaker update failed", error));
+			if (index < candidates.length - 1) console.warn(`Outbound job ${jobId}: ${provider.provider} refused for now (${outcome.reason}); trying ${candidates[index + 1].provider}`);
 		}
 		if (outcome.kind !== "accepted") {
-			const result = await recordFailedAttempt(env, lease, ctx, outcome, provider.provider);
+			const result = await recordFailedAttempt(env, lease, ctx, outcome, carrier);
 			if (result.state === "retrying") {
 				console.warn(`Outbound job ${jobId}: ${outcome.kind} provider failure, retrying at ${result.nextAttemptAt.toISOString()}: ${result.reason}`);
 				return { retrying: true, reason: result.reason };
@@ -366,7 +411,9 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, leas
 		}
 		reached = { providerAccepted: true, messageId };
 		accepted = true;
-		await recordAccepted(db, jobId, carrier).catch((error) => console.error("Recording the accepted send failed", error));
+		const carried = carrier ?? primary.provider;
+		await recordAccepted(db, jobId, carried).catch((error) => console.error("Recording the accepted send failed", error));
+		await recordUsage(env, carried, to.length + cc.length + bcc.length);
 
 		// A fresh message starts its own conversation; Cloudflare's Message-ID is what
 		// any reply will name in In-Reply-To, so key the thread by it.

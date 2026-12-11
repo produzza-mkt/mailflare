@@ -129,6 +129,7 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	TURNSTILE_SECRET_KEY: "inherit",
 	// Outbound delivery (docs/outbound-delivery.md): an operator default every tenant may override.
 	OUTBOUND_RETRY_HOURS: "inherit",
+	OUTBOUND_QUOTA_ALERTS: "inherit",
 };
 
 export function envScope(name: string): EnvScope | undefined {

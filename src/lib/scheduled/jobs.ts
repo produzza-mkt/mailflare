@@ -18,6 +18,7 @@ import { pruneJmapQueryCache } from "@/lib/jmap/query-cache-store";
 import { pruneExpiredMessageActionUndoClaims } from "@/lib/messages/actions/claims";
 import { runPromotionsBackfill } from "@/lib/promotions/backfill";
 import { sweepOutboundDeliveries } from "@/lib/email/outbound-sweep";
+import { runQuotaReconcile } from "@/lib/email/outbound-usage";
 import type { ScheduledJob } from "./jobs-types";
 import { refreshPlannerStatistics } from "./planner-statistics";
 
@@ -48,6 +49,8 @@ export function frequentJobs(env: CloudflareEnv, now: Date): ScheduledJob[] {
 		{ name: "OIDC access checks", run: () => runOidcAccessChecks(env, now) },
 		// Fork (docs/outbound-delivery.md): expired send leases, lost retry wake-ups and unclaimed due jobs.
 		{ name: "Outbound delivery sweep", run: () => sweepOutboundDeliveries(env, now) },
+		// Fork: provider quota readings for usage alerts; throttled to one request per provider every half hour.
+		{ name: "Outbound quota reconcile", run: () => runQuotaReconcile(env, now), everyFiveMinutes: true },
 	];
 }
 
