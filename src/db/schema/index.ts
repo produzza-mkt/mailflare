@@ -2012,6 +2012,72 @@ export const imapMessageCache = sqliteTable("imap_message_cache", {
 	createdAt: integer("created_at").notNull().default(nowSeconds),
 });
 
+/**
+ * Fork (docs/sso-oidc.md, "Offboarding"): the OpenID Connect identity an account is bound to (issuer + subject,
+ * recorded at its first provider sign-in) and the state of the provider access check. Side table, because the fork
+ * lane never alters `users` (docs/fork-migrations.md).
+ */
+export const oidcIdentities = sqliteTable("oidc_identities", {
+	userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+	issuer: text("issuer").notNull(),
+	subject: text("subject").notNull(),
+	/** active | suspect | suspended | unmonitored (see src/lib/auth/oidc/offboarding.ts). */
+	state: text("state").notNull().default("active"),
+	boundAt: timestamp("bound_at").notNull().$defaultFn(() => new Date()),
+	lastSignInAt: timestamp("last_sign_in_at"),
+	lastCheckedAt: timestamp("last_checked_at"),
+	/** Last time the provider confirmed access (a successful refresh or sign-in). */
+	lastOkAt: timestamp("last_ok_at"),
+	/** A check is wanted at or after this time (a logout token arrived, a recheck after a first refusal). */
+	checkDueAt: timestamp("check_due_at"),
+	suspectSince: timestamp("suspect_since"),
+	suspectCount: integer("suspect_count").notNull().default(0),
+	/** The refusal followed an attempt whose answer was lost, so it may be our own consumed token: longer grace. */
+	suspectAmbiguous: bool("suspect_ambiguous").notNull().default(false),
+	/** The last refresh attempt ended without an answer (timeout, network error) after it may have reached the provider. */
+	indeterminateAt: timestamp("indeterminate_at"),
+	/** A valid back-channel logout token named this account. */
+	logoutAt: timestamp("logout_at"),
+	suspendedAt: timestamp("suspended_at"),
+	suspendedReason: text("suspended_reason"),
+	/** This feature set `users.disabled` (and may undo it); false when the account was already disabled. */
+	disabledByOffboarding: bool("disabled_by_offboarding").notNull().default(false),
+	lastError: text("last_error"),
+	leaseUntil: timestamp("lease_until"),
+}, (t) => [
+	uniqueIndex("oidc_identities_subject_idx").on(t.issuer, t.subject),
+	index("oidc_identities_state_idx").on(t.state),
+]);
+
+/** Fork: the provider refresh token of a bound account, encrypted. Not backed up (a restore asks for a new sign-in). */
+export const oidcRefreshTokens = sqliteTable("oidc_refresh_tokens", {
+	userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+	/** AES-GCM ciphertext under a key derived from the install's signing secret. */
+	token: text("token").notNull(),
+	/** Bumped on every write, so a rotation never overwrites a newer token (compare and swap). */
+	version: integer("version").notNull().default(0),
+	obtainedAt: timestamp("obtained_at").notNull().$defaultFn(() => new Date()),
+	/** From `refresh_expires_in` when the provider sends it. */
+	expiresAt: timestamp("expires_at"),
+});
+
+/** Fork: web sessions created by a provider sign-in, with the provider's session id (`sid`) for back-channel logout. */
+export const oidcSessions = sqliteTable("oidc_sessions", {
+	sessionId: text("session_id").primaryKey().references(() => sessions.id, { onDelete: "cascade" }),
+	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	sid: text("sid"),
+	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+}, (t) => [
+	index("oidc_sessions_sid_idx").on(t.sid),
+	index("oidc_sessions_user_idx").on(t.userId),
+]);
+
+/** Fork: `jti` values of accepted logout tokens (hashed with the issuer), kept until the token could no longer be accepted. */
+export const oidcLogoutJtis = sqliteTable("oidc_logout_jtis", {
+	id: text("id").primaryKey(),
+	expiresAt: timestamp("expires_at").notNull(),
+}, (t) => [index("oidc_logout_jtis_expires_idx").on(t.expiresAt)]);
+
 export const schema = {
 	users,
 	domains,
@@ -2067,4 +2133,8 @@ export const schema = {
 	imapMessageFlags,
 	imapExpunged,
 	imapMessageCache,
+	oidcIdentities,
+	oidcRefreshTokens,
+	oidcSessions,
+	oidcLogoutJtis,
 };

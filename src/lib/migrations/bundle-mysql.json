@@ -691,6 +691,23 @@
         "UPDATE `imap_uids` SET `private_user_id` = (SELECT COALESCE(`messages`.`user_id`, '') FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`) WHERE EXISTS (SELECT 1 FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`);",
         "UPDATE `imap_uids` SET `content_hash` = NULL WHERE `content_hash` = 'private';"
       ]
+    },
+    {
+      "name": "9004_oidc_offboarding.sql",
+      "statements": [
+        "CREATE TABLE `oidc_identities` (\n\t`user_id` varchar(191) NOT NULL,\n\t`issuer` varchar(191) NOT NULL,\n\t`subject` varchar(191) NOT NULL,\n\t`state` varchar(191) NOT NULL DEFAULT 'active',\n\t`bound_at` bigint NOT NULL,\n\t`last_sign_in_at` bigint,\n\t`last_checked_at` bigint,\n\t`last_ok_at` bigint,\n\t`check_due_at` bigint,\n\t`suspect_since` bigint,\n\t`suspect_count` bigint NOT NULL DEFAULT 0,\n\t`suspect_ambiguous` boolean NOT NULL DEFAULT false,\n\t`indeterminate_at` bigint,\n\t`logout_at` bigint,\n\t`suspended_at` bigint,\n\t`suspended_reason` longtext,\n\t`disabled_by_offboarding` boolean NOT NULL DEFAULT false,\n\t`last_error` longtext,\n\t`lease_until` bigint,\n\tCONSTRAINT `oidc_identities_user_id` PRIMARY KEY(`user_id`),\n\tCONSTRAINT `oidc_identities_subject_idx` UNIQUE(`issuer`,`subject`)\n);",
+        "CREATE TABLE `oidc_refresh_tokens` (\n\t`user_id` varchar(191) NOT NULL,\n\t`token` longtext NOT NULL,\n\t`version` bigint NOT NULL DEFAULT 0,\n\t`obtained_at` bigint NOT NULL,\n\t`expires_at` bigint,\n\tCONSTRAINT `oidc_refresh_tokens_user_id` PRIMARY KEY(`user_id`)\n);",
+        "CREATE TABLE `oidc_sessions` (\n\t`session_id` varchar(191) NOT NULL,\n\t`user_id` varchar(191) NOT NULL,\n\t`sid` varchar(191),\n\t`created_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_sessions_session_id` PRIMARY KEY(`session_id`)\n);",
+        "CREATE TABLE `oidc_logout_jtis` (\n\t`id` varchar(191) NOT NULL,\n\t`expires_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_logout_jtis_id` PRIMARY KEY(`id`)\n);",
+        "ALTER TABLE `oidc_identities` ADD CONSTRAINT `oidc_identities_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `oidc_refresh_tokens` ADD CONSTRAINT `oidc_refresh_tokens_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `oidc_sessions` ADD CONSTRAINT `oidc_sessions_session_id_sessions_id_fk` FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `oidc_sessions` ADD CONSTRAINT `oidc_sessions_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX `oidc_identities_state_idx` ON `oidc_identities` (`state`);",
+        "CREATE INDEX `oidc_sessions_sid_idx` ON `oidc_sessions` (`sid`);",
+        "CREATE INDEX `oidc_sessions_user_idx` ON `oidc_sessions` (`user_id`);",
+        "CREATE INDEX `oidc_logout_jtis_expires_idx` ON `oidc_logout_jtis` (`expires_at`);"
+      ]
     }
   ]
 }

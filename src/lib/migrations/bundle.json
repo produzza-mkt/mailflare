@@ -1162,6 +1162,20 @@
         "UPDATE `imap_uids` SET `private_user_id` = (SELECT COALESCE(`messages`.`user_id`, '') FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`) WHERE EXISTS (SELECT 1 FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`);",
         "UPDATE `imap_uids` SET `content_hash` = NULL WHERE `content_hash` = 'private';"
       ]
+    },
+    {
+      "name": "9004_oidc_offboarding.sql",
+      "statements": [
+        "CREATE TABLE `oidc_identities` (\n\t`user_id` text PRIMARY KEY NOT NULL,\n\t`issuer` text NOT NULL,\n\t`subject` text NOT NULL,\n\t`state` text DEFAULT 'active' NOT NULL,\n\t`bound_at` integer NOT NULL,\n\t`last_sign_in_at` integer,\n\t`last_checked_at` integer,\n\t`last_ok_at` integer,\n\t`check_due_at` integer,\n\t`suspect_since` integer,\n\t`suspect_count` integer DEFAULT 0 NOT NULL,\n\t`suspect_ambiguous` integer DEFAULT false NOT NULL,\n\t`indeterminate_at` integer,\n\t`logout_at` integer,\n\t`suspended_at` integer,\n\t`suspended_reason` text,\n\t`disabled_by_offboarding` integer DEFAULT false NOT NULL,\n\t`last_error` text,\n\t`lease_until` integer,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE UNIQUE INDEX `oidc_identities_subject_idx` ON `oidc_identities` (`issuer`,`subject`);",
+        "CREATE INDEX `oidc_identities_state_idx` ON `oidc_identities` (`state`);",
+        "CREATE TABLE `oidc_refresh_tokens` (\n\t`user_id` text PRIMARY KEY NOT NULL,\n\t`token` text NOT NULL,\n\t`version` integer DEFAULT 0 NOT NULL,\n\t`obtained_at` integer NOT NULL,\n\t`expires_at` integer,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `oidc_sessions` (\n\t`session_id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`sid` text,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE INDEX `oidc_sessions_sid_idx` ON `oidc_sessions` (`sid`);",
+        "CREATE INDEX `oidc_sessions_user_idx` ON `oidc_sessions` (`user_id`);",
+        "CREATE TABLE `oidc_logout_jtis` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`expires_at` integer NOT NULL\n);",
+        "CREATE INDEX `oidc_logout_jtis_expires_idx` ON `oidc_logout_jtis` (`expires_at`);"
+      ]
     }
   ]
 }
