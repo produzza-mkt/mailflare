@@ -3,25 +3,25 @@
     {
       "name": "0000_flowery_smasher.sql",
       "statements": [
-        "CREATE TABLE `api_keys` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`prefix` text NOT NULL,\n\t`key_hash` text NOT NULL,\n\t`scopes` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`last_used_at` integer,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
-        "CREATE TABLE `domains` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`hostname` text NOT NULL,\n\t`zone_id` text NOT NULL,\n\t`status` text DEFAULT 'pending' NOT NULL,\n\t`routing_status` text,\n\t`sending_subdomain_tag` text,\n\t`sending_enabled` integer DEFAULT false NOT NULL,\n\t`routing_enabled` integer DEFAULT false NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `api_keys` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`name` text NOT NULL,\r\n\t`prefix` text NOT NULL,\r\n\t`key_hash` text NOT NULL,\r\n\t`scopes` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`last_used_at` integer,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `domains` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`hostname` text NOT NULL,\r\n\t`zone_id` text NOT NULL,\r\n\t`status` text DEFAULT 'pending' NOT NULL,\r\n\t`routing_status` text,\r\n\t`sending_subdomain_tag` text,\r\n\t`sending_enabled` integer DEFAULT false NOT NULL,\r\n\t`routing_enabled` integer DEFAULT false NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `domains_hostname_idx` ON `domains` (`hostname`);",
         "CREATE INDEX `domains_user_idx` ON `domains` (`user_id`);",
-        "CREATE TABLE `mailboxes` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`local_part` text NOT NULL,\n\t`display_name` text,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `mailboxes` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`local_part` text NOT NULL,\r\n\t`display_name` text,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `mailboxes_address_idx` ON `mailboxes` (`domain_id`,`local_part`);",
-        "CREATE TABLE `message_bodies` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`message_id` text NOT NULL,\n\t`text_body` text,\n\t`html_body` text,\n\t`raw_r2_key` text,\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `message_bodies` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`message_id` text NOT NULL,\r\n\t`text_body` text,\r\n\t`html_body` text,\r\n\t`raw_r2_key` text,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `message_bodies_message_id_unique` ON `message_bodies` (`message_id`);",
-        "CREATE TABLE `messages` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`mailbox_id` text,\n\t`direction` text NOT NULL,\n\t`provider_message_id` text,\n\t`from_addr` text NOT NULL,\n\t`to_addr` text NOT NULL,\n\t`subject` text,\n\t`snippet` text,\n\t`status` text DEFAULT 'received' NOT NULL,\n\t`thread_id` text,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `messages` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`mailbox_id` text,\r\n\t`direction` text NOT NULL,\r\n\t`provider_message_id` text,\r\n\t`from_addr` text NOT NULL,\r\n\t`to_addr` text NOT NULL,\r\n\t`subject` text,\r\n\t`snippet` text,\r\n\t`status` text DEFAULT 'received' NOT NULL,\r\n\t`thread_id` text,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE INDEX `messages_user_created_idx` ON `messages` (`user_id`,`created_at`);",
         "CREATE INDEX `messages_mailbox_idx` ON `messages` (`mailbox_id`);",
-        "CREATE TABLE `outbound_jobs` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`message_id` text,\n\t`status` text DEFAULT 'queued' NOT NULL,\n\t`payload` text NOT NULL,\n\t`error` text,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE set null\n);",
-        "CREATE TABLE `routing_rules` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`pattern` text NOT NULL,\n\t`mailbox_id` text,\n\t`action` text DEFAULT 'store' NOT NULL,\n\t`forward_to` text,\n\t`priority` integer DEFAULT 0 NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE set null\n);",
-        "CREATE TABLE `sessions` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`token_hash` text NOT NULL,\n\t`expires_at` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `outbound_jobs` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`message_id` text,\r\n\t`status` text DEFAULT 'queued' NOT NULL,\r\n\t`payload` text NOT NULL,\r\n\t`error` text,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
+        "CREATE TABLE `routing_rules` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`pattern` text NOT NULL,\r\n\t`mailbox_id` text,\r\n\t`action` text DEFAULT 'store' NOT NULL,\r\n\t`forward_to` text,\r\n\t`priority` integer DEFAULT 0 NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
+        "CREATE TABLE `sessions` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`token_hash` text NOT NULL,\r\n\t`expires_at` integer NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `sessions_token_hash_unique` ON `sessions` (`token_hash`);",
-        "CREATE TABLE `users` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`email` text NOT NULL,\n\t`password_hash` text NOT NULL,\n\t`name` text NOT NULL,\n\t`created_at` integer NOT NULL\n);",
+        "CREATE TABLE `users` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`email` text NOT NULL,\r\n\t`password_hash` text NOT NULL,\r\n\t`name` text NOT NULL,\r\n\t`created_at` integer NOT NULL\r\n);",
         "CREATE UNIQUE INDEX `users_email_unique` ON `users` (`email`);",
-        "CREATE TABLE `webhook_deliveries` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`webhook_id` text NOT NULL,\n\t`event_type` text NOT NULL,\n\t`payload` text NOT NULL,\n\t`status` text DEFAULT 'pending' NOT NULL,\n\t`attempts` integer DEFAULT 0 NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`webhook_id`) REFERENCES `webhooks`(`id`) ON UPDATE no action ON DELETE cascade\n);",
-        "CREATE TABLE `webhooks` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`url` text NOT NULL,\n\t`secret` text NOT NULL,\n\t`events` text NOT NULL,\n\t`enabled` integer DEFAULT true NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);"
+        "CREATE TABLE `webhook_deliveries` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`webhook_id` text NOT NULL,\r\n\t`event_type` text NOT NULL,\r\n\t`payload` text NOT NULL,\r\n\t`status` text DEFAULT 'pending' NOT NULL,\r\n\t`attempts` integer DEFAULT 0 NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`webhook_id`) REFERENCES `webhooks`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `webhooks` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`url` text NOT NULL,\r\n\t`secret` text NOT NULL,\r\n\t`events` text NOT NULL,\r\n\t`enabled` integer DEFAULT true NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
       ]
     },
     {
@@ -39,7 +39,7 @@
     {
       "name": "0003_add_contacts.sql",
       "statements": [
-        "CREATE TABLE `contacts` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`email` text NOT NULL,\n\t`display_name` text,\n\t`source` text DEFAULT 'inbound' NOT NULL,\n\t`last_seen_at` integer,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `contacts` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`email` text NOT NULL,\r\n\t`display_name` text,\r\n\t`source` text DEFAULT 'inbound' NOT NULL,\r\n\t`last_seen_at` integer,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `contacts_user_email_idx` ON `contacts` (`user_id`,`email`);",
         "CREATE INDEX `contacts_user_idx` ON `contacts` (`user_id`);"
       ]
@@ -49,14 +49,14 @@
       "statements": [
         "ALTER TABLE `users` ADD `role` text DEFAULT 'user' NOT NULL;",
         "ALTER TABLE `users` ADD `created_by_user_id` text REFERENCES `users`(`id`) ON DELETE set null;",
-        "UPDATE `users`\nSET `role` = 'admin'\nWHERE `id` = (\n\tSELECT `id`\n\tFROM `users`\n\tORDER BY `created_at` ASC\n\tLIMIT 1\n);",
+        "UPDATE `users`\r\nSET `role` = 'admin'\r\nWHERE `id` = (\r\n\tSELECT `id`\r\n\tFROM `users`\r\n\tORDER BY `created_at` ASC\r\n\tLIMIT 1\r\n);",
         "CREATE INDEX `users_created_by_idx` ON `users` (`created_by_user_id`);"
       ]
     },
     {
       "name": "0005_add_folders.sql",
       "statements": [
-        "CREATE TABLE `folders` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`mailbox_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `folders` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`name` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `folders_mailbox_name_idx` ON `folders` (`mailbox_id`,`name`);",
         "CREATE INDEX `folders_user_idx` ON `folders` (`user_id`);",
         "CREATE INDEX `folders_mailbox_idx` ON `folders` (`mailbox_id`);",
@@ -71,7 +71,7 @@
         "ALTER TABLE `routing_rules` ADD `match_field` text DEFAULT 'email' NOT NULL;",
         "ALTER TABLE `routing_rules` ADD `match_operator` text DEFAULT 'contains' NOT NULL;",
         "ALTER TABLE `routing_rules` ADD `match_value` text DEFAULT '' NOT NULL;",
-        "UPDATE `routing_rules`\nSET `match_value` = `pattern`\nWHERE `match_value` = '';"
+        "UPDATE `routing_rules`\r\nSET `match_value` = `pattern`\r\nWHERE `match_value` = '';"
       ]
     },
     {
@@ -80,11 +80,11 @@
         "ALTER TABLE `users` ADD `disabled` integer DEFAULT false NOT NULL;",
         "ALTER TABLE `mailboxes` ADD `type` text DEFAULT 'personal' NOT NULL;",
         "ALTER TABLE `mailboxes` ADD `disabled` integer DEFAULT false NOT NULL;",
-        "CREATE TABLE `mailbox_access` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`mailbox_id` text NOT NULL,\n\t`user_id` text NOT NULL,\n\t`permission` text DEFAULT 'read_only' NOT NULL,\n\t`created_by_user_id` text,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `mailbox_access` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`permission` text DEFAULT 'read_only' NOT NULL,\r\n\t`created_by_user_id` text,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE UNIQUE INDEX `mailbox_access_mailbox_user_idx` ON `mailbox_access` (`mailbox_id`,`user_id`);",
         "CREATE INDEX `mailbox_access_user_idx` ON `mailbox_access` (`user_id`);",
         "CREATE INDEX `mailbox_access_mailbox_idx` ON `mailbox_access` (`mailbox_id`);",
-        "CREATE TABLE `audit_logs` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`actor_user_id` text,\n\t`target_user_id` text,\n\t`mailbox_id` text,\n\t`message_id` text,\n\t`action` text NOT NULL,\n\t`metadata` text,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`actor_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,\n\tFOREIGN KEY (`target_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE set null,\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `audit_logs` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`actor_user_id` text,\r\n\t`target_user_id` text,\r\n\t`mailbox_id` text,\r\n\t`message_id` text,\r\n\t`action` text NOT NULL,\r\n\t`metadata` text,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`actor_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,\r\n\tFOREIGN KEY (`target_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE set null,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE INDEX `audit_logs_actor_idx` ON `audit_logs` (`actor_user_id`);",
         "CREATE INDEX `audit_logs_mailbox_idx` ON `audit_logs` (`mailbox_id`);",
         "CREATE INDEX `audit_logs_created_idx` ON `audit_logs` (`created_at`);"
@@ -93,7 +93,7 @@
     {
       "name": "0008_add_message_attachments.sql",
       "statements": [
-        "CREATE TABLE `message_attachments` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`message_id` text NOT NULL,\n\t`filename` text NOT NULL,\n\t`content_type` text NOT NULL,\n\t`size` integer NOT NULL,\n\t`disposition` text DEFAULT 'attachment' NOT NULL,\n\t`content_id` text,\n\t`r2_key` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `message_attachments` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`message_id` text NOT NULL,\r\n\t`filename` text NOT NULL,\r\n\t`content_type` text NOT NULL,\r\n\t`size` integer NOT NULL,\r\n\t`disposition` text DEFAULT 'attachment' NOT NULL,\r\n\t`content_id` text,\r\n\t`r2_key` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `message_attachments_r2_key_unique` ON `message_attachments` (`r2_key`);",
         "CREATE INDEX `message_attachments_message_idx` ON `message_attachments` (`message_id`);"
       ]
@@ -101,9 +101,9 @@
     {
       "name": "0009_add_backups.sql",
       "statements": [
-        "CREATE TABLE `backup_settings` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`enabled` integer DEFAULT false NOT NULL,\n\t`schedule_type` text DEFAULT 'daily' NOT NULL,\n\t`schedule_value` integer,\n\t`retention_enabled` integer DEFAULT false NOT NULL,\n\t`retention_days` integer DEFAULT 30 NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
-        "INSERT INTO `backup_settings` (`id`, `enabled`, `schedule_type`, `retention_enabled`, `retention_days`, `updated_at`)\nVALUES ('default', false, 'daily', false, 30, unixepoch());",
-        "CREATE TABLE `backups` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`status` text DEFAULT 'queued' NOT NULL,\n\t`trigger` text NOT NULL,\n\t`r2_key` text,\n\t`filename` text,\n\t`size` integer,\n\t`error` text,\n\t`created_by_user_id` text,\n\t`created_at` integer NOT NULL,\n\t`started_at` integer,\n\t`completed_at` integer,\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `backup_settings` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`enabled` integer DEFAULT false NOT NULL,\r\n\t`schedule_type` text DEFAULT 'daily' NOT NULL,\r\n\t`schedule_value` integer,\r\n\t`retention_enabled` integer DEFAULT false NOT NULL,\r\n\t`retention_days` integer DEFAULT 30 NOT NULL,\r\n\t`updated_at` integer NOT NULL\r\n);",
+        "INSERT INTO `backup_settings` (`id`, `enabled`, `schedule_type`, `retention_enabled`, `retention_days`, `updated_at`)\r\nVALUES ('default', false, 'daily', false, 30, unixepoch());",
+        "CREATE TABLE `backups` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`status` text DEFAULT 'queued' NOT NULL,\r\n\t`trigger` text NOT NULL,\r\n\t`r2_key` text,\r\n\t`filename` text,\r\n\t`size` integer,\r\n\t`error` text,\r\n\t`created_by_user_id` text,\r\n\t`created_at` integer NOT NULL,\r\n\t`started_at` integer,\r\n\t`completed_at` integer,\r\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE INDEX `backups_created_idx` ON `backups` (`created_at`);",
         "CREATE INDEX `backups_status_idx` ON `backups` (`status`);"
       ]
@@ -125,14 +125,14 @@
     {
       "name": "0012_add_app_settings.sql",
       "statements": [
-        "CREATE TABLE `app_settings` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`app_name` text DEFAULT 'Mailflare' NOT NULL,\n\t`icon_key` text,\n\t`updated_at` integer NOT NULL\n);",
-        "INSERT INTO `app_settings` (`id`, `app_name`, `updated_at`)\nVALUES ('default', 'Mailflare', unixepoch());"
+        "CREATE TABLE `app_settings` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`app_name` text DEFAULT 'Mailflare' NOT NULL,\r\n\t`icon_key` text,\r\n\t`updated_at` integer NOT NULL\r\n);",
+        "INSERT INTO `app_settings` (`id`, `app_name`, `updated_at`)\r\nVALUES ('default', 'Mailflare', unixepoch());"
       ]
     },
     {
       "name": "0013_add_license_settings.sql",
       "statements": [
-        "CREATE TABLE `license_settings` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`instance_id` text NOT NULL,\n\t`instance_url` text,\n\t`license_key_hash` text,\n\t`plan` text DEFAULT 'community' NOT NULL,\n\t`state` text DEFAULT 'inactive' NOT NULL,\n\t`features` text DEFAULT '[]' NOT NULL,\n\t`activated_at` integer,\n\t`validated_at` integer,\n\t`updated_at` integer NOT NULL\n);",
+        "CREATE TABLE `license_settings` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`instance_id` text NOT NULL,\r\n\t`instance_url` text,\r\n\t`license_key_hash` text,\r\n\t`plan` text DEFAULT 'community' NOT NULL,\r\n\t`state` text DEFAULT 'inactive' NOT NULL,\r\n\t`features` text DEFAULT '[]' NOT NULL,\r\n\t`activated_at` integer,\r\n\t`validated_at` integer,\r\n\t`updated_at` integer NOT NULL\r\n);",
         "CREATE UNIQUE INDEX `license_settings_instance_id_unique` ON `license_settings` (`instance_id`);"
       ]
     },
@@ -172,7 +172,7 @@
         "ALTER TABLE `messages` ADD `text_body` text;",
         "ALTER TABLE `messages` ADD `html_body` text;",
         "ALTER TABLE `messages` ADD `raw_r2_key` text;",
-        "UPDATE `messages`\nSET\n  `text_body` = (SELECT `text_body` FROM `message_bodies` WHERE `message_bodies`.`message_id` = `messages`.`id`),\n  `html_body` = (SELECT `html_body` FROM `message_bodies` WHERE `message_bodies`.`message_id` = `messages`.`id`),\n  `raw_r2_key` = (SELECT `raw_r2_key` FROM `message_bodies` WHERE `message_bodies`.`message_id` = `messages`.`id`);",
+        "UPDATE `messages`\r\nSET\r\n  `text_body` = (SELECT `text_body` FROM `message_bodies` WHERE `message_bodies`.`message_id` = `messages`.`id`),\r\n  `html_body` = (SELECT `html_body` FROM `message_bodies` WHERE `message_bodies`.`message_id` = `messages`.`id`),\r\n  `raw_r2_key` = (SELECT `raw_r2_key` FROM `message_bodies` WHERE `message_bodies`.`message_id` = `messages`.`id`);",
         "DROP TABLE `message_bodies`;"
       ]
     },
@@ -180,9 +180,9 @@
       "name": "0020_add_calendar_templates_schedule.sql",
       "statements": [
         "ALTER TABLE `outbound_jobs` ADD `scheduled_at` integer;",
-        "CREATE TABLE `email_templates` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\n\t`name` text NOT NULL,\n\t`subject` text DEFAULT '' NOT NULL,\n\t`text_body` text DEFAULT '' NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
+        "CREATE TABLE `email_templates` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\r\n\t`name` text NOT NULL,\r\n\t`subject` text DEFAULT '' NOT NULL,\r\n\t`text_body` text DEFAULT '' NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL\r\n);",
         "CREATE INDEX `email_templates_user_idx` ON `email_templates` (`user_id`);",
-        "CREATE TABLE `calendar_events` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\n\t`mailbox_id` text REFERENCES `mailboxes`(`id`) ON DELETE set null,\n\t`title` text NOT NULL,\n\t`description` text DEFAULT '' NOT NULL,\n\t`location` text DEFAULT '' NOT NULL,\n\t`attendees` text DEFAULT '[]' NOT NULL,\n\t`starts_at` integer NOT NULL,\n\t`ends_at` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
+        "CREATE TABLE `calendar_events` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\r\n\t`mailbox_id` text REFERENCES `mailboxes`(`id`) ON DELETE set null,\r\n\t`title` text NOT NULL,\r\n\t`description` text DEFAULT '' NOT NULL,\r\n\t`location` text DEFAULT '' NOT NULL,\r\n\t`attendees` text DEFAULT '[]' NOT NULL,\r\n\t`starts_at` integer NOT NULL,\r\n\t`ends_at` integer NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL\r\n);",
         "CREATE INDEX `calendar_events_user_starts_idx` ON `calendar_events` (`user_id`, `starts_at`);"
       ]
     },
@@ -204,7 +204,7 @@
         "ALTER TABLE `mailboxes` ADD `auto_reply_enabled` integer DEFAULT false NOT NULL;",
         "ALTER TABLE `mailboxes` ADD `auto_reply_subject` text DEFAULT 'Out of office' NOT NULL;",
         "ALTER TABLE `mailboxes` ADD `auto_reply_body` text DEFAULT '' NOT NULL;",
-        "CREATE TABLE `auto_reply_deliveries` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\n\t`recipient` text NOT NULL,\n\t`sent_at` integer NOT NULL\n);",
+        "CREATE TABLE `auto_reply_deliveries` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\r\n\t`recipient` text NOT NULL,\r\n\t`sent_at` integer NOT NULL\r\n);",
         "CREATE UNIQUE INDEX `auto_reply_deliveries_mailbox_recipient_idx` ON `auto_reply_deliveries` (`mailbox_id`, `recipient`);",
         "CREATE INDEX `auto_reply_deliveries_sent_idx` ON `auto_reply_deliveries` (`sent_at`);"
       ]
@@ -212,7 +212,7 @@
     {
       "name": "0023_add_mailbox_aliases.sql",
       "statements": [
-        "CREATE TABLE `mailbox_aliases` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\n\t`domain_id` text NOT NULL REFERENCES `domains`(`id`) ON DELETE cascade,\n\t`local_part` text NOT NULL,\n\t`created_at` integer NOT NULL\n);",
+        "CREATE TABLE `mailbox_aliases` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\r\n\t`domain_id` text NOT NULL REFERENCES `domains`(`id`) ON DELETE cascade,\r\n\t`local_part` text NOT NULL,\r\n\t`created_at` integer NOT NULL\r\n);",
         "CREATE UNIQUE INDEX `mailbox_aliases_address_idx` ON `mailbox_aliases` (`domain_id`, `local_part`);",
         "CREATE INDEX `mailbox_aliases_mailbox_idx` ON `mailbox_aliases` (`mailbox_id`);"
       ]
@@ -262,7 +262,7 @@
       "name": "0027_add_domain_sending_intent.sql",
       "statements": [
         "ALTER TABLE `domains` ADD `sending_requested` integer DEFAULT false NOT NULL;",
-        "UPDATE `domains`\nSET `sending_requested` = true\nWHERE `sending_enabled` = true OR `sending_subdomain_tag` IS NOT NULL;"
+        "UPDATE `domains`\r\nSET `sending_requested` = true\r\nWHERE `sending_enabled` = true OR `sending_subdomain_tag` IS NOT NULL;"
       ]
     },
     {
@@ -281,23 +281,23 @@
         "ALTER TABLE `messages` ADD `spam_analyzed_at` integer;",
         "ALTER TABLE `messages` ADD `spam_analysis_error` text;",
         "CREATE INDEX `messages_raw_r2_key_idx` ON `messages` (`raw_r2_key`);",
-        "CREATE TABLE `spam_token_stats` (\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\n\t`token` text NOT NULL,\n\t`spam_count` integer DEFAULT 0 NOT NULL,\n\t`ham_count` integer DEFAULT 0 NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
+        "CREATE TABLE `spam_token_stats` (\r\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\r\n\t`token` text NOT NULL,\r\n\t`spam_count` integer DEFAULT 0 NOT NULL,\r\n\t`ham_count` integer DEFAULT 0 NOT NULL,\r\n\t`updated_at` integer NOT NULL\r\n);",
         "CREATE UNIQUE INDEX `spam_token_stats_mailbox_token_idx` ON `spam_token_stats` (`mailbox_id`, `token`);",
         "CREATE INDEX `spam_token_stats_mailbox_idx` ON `spam_token_stats` (`mailbox_id`);",
-        "CREATE TABLE `spam_reputation` (\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\n\t`type` text NOT NULL,\n\t`key` text NOT NULL,\n\t`messages_seen` integer DEFAULT 0 NOT NULL,\n\t`spam_count` integer DEFAULT 0 NOT NULL,\n\t`ham_count` integer DEFAULT 0 NOT NULL,\n\t`first_seen_at` integer NOT NULL,\n\t`last_seen_at` integer NOT NULL\n);",
+        "CREATE TABLE `spam_reputation` (\r\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\r\n\t`type` text NOT NULL,\r\n\t`key` text NOT NULL,\r\n\t`messages_seen` integer DEFAULT 0 NOT NULL,\r\n\t`spam_count` integer DEFAULT 0 NOT NULL,\r\n\t`ham_count` integer DEFAULT 0 NOT NULL,\r\n\t`first_seen_at` integer NOT NULL,\r\n\t`last_seen_at` integer NOT NULL\r\n);",
         "CREATE UNIQUE INDEX `spam_reputation_mailbox_type_key_idx` ON `spam_reputation` (`mailbox_id`, `type`, `key`);",
         "CREATE INDEX `spam_reputation_mailbox_idx` ON `spam_reputation` (`mailbox_id`);",
-        "CREATE TABLE `spam_feedback` (\n\t`message_id` text PRIMARY KEY NOT NULL REFERENCES `messages`(`id`) ON DELETE cascade,\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\n\t`actor_user_id` text REFERENCES `users`(`id`) ON DELETE set null,\n\t`classification` text NOT NULL,\n\t`training_tokens` text NOT NULL,\n\t`reputation_keys` text NOT NULL,\n\t`tokenizer_version` integer DEFAULT 1 NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
+        "CREATE TABLE `spam_feedback` (\r\n\t`message_id` text PRIMARY KEY NOT NULL REFERENCES `messages`(`id`) ON DELETE cascade,\r\n\t`mailbox_id` text NOT NULL REFERENCES `mailboxes`(`id`) ON DELETE cascade,\r\n\t`actor_user_id` text REFERENCES `users`(`id`) ON DELETE set null,\r\n\t`classification` text NOT NULL,\r\n\t`training_tokens` text NOT NULL,\r\n\t`reputation_keys` text NOT NULL,\r\n\t`tokenizer_version` integer DEFAULT 1 NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL\r\n);",
         "CREATE INDEX `spam_feedback_mailbox_idx` ON `spam_feedback` (`mailbox_id`);"
       ]
     },
     {
       "name": "0030_add_message_search_index.sql",
       "statements": [
-        "CREATE VIRTUAL TABLE `messages_fts` USING fts5(\n\t`subject`,\n\t`from_addr`,\n\t`to_addr`,\n\t`cc_addr`,\n\t`text_body`,\n\t`html_body`,\n\tcontent='messages',\n\tcontent_rowid='rowid',\n\ttokenize='unicode61 remove_diacritics 2'\n);",
-        "CREATE TRIGGER `messages_fts_ai` AFTER INSERT ON `messages` BEGIN\n\tINSERT INTO `messages_fts`(`rowid`, `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body`)\n\tVALUES (new.`rowid`, new.`subject`, new.`from_addr`, new.`to_addr`, new.`cc_addr`, new.`text_body`, new.`html_body`);\nEND;",
-        "CREATE TRIGGER `messages_fts_ad` AFTER DELETE ON `messages` BEGIN\n\tINSERT INTO `messages_fts`(`messages_fts`, `rowid`, `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body`)\n\tVALUES ('delete', old.`rowid`, old.`subject`, old.`from_addr`, old.`to_addr`, old.`cc_addr`, old.`text_body`, old.`html_body`);\nEND;",
-        "CREATE TRIGGER `messages_fts_au` AFTER UPDATE OF `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body` ON `messages` BEGIN\n\tINSERT INTO `messages_fts`(`messages_fts`, `rowid`, `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body`)\n\tVALUES ('delete', old.`rowid`, old.`subject`, old.`from_addr`, old.`to_addr`, old.`cc_addr`, old.`text_body`, old.`html_body`);\n\tINSERT INTO `messages_fts`(`rowid`, `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body`)\n\tVALUES (new.`rowid`, new.`subject`, new.`from_addr`, new.`to_addr`, new.`cc_addr`, new.`text_body`, new.`html_body`);\nEND;",
+        "CREATE VIRTUAL TABLE `messages_fts` USING fts5(\r\n\t`subject`,\r\n\t`from_addr`,\r\n\t`to_addr`,\r\n\t`cc_addr`,\r\n\t`text_body`,\r\n\t`html_body`,\r\n\tcontent='messages',\r\n\tcontent_rowid='rowid',\r\n\ttokenize='unicode61 remove_diacritics 2'\r\n);",
+        "CREATE TRIGGER `messages_fts_ai` AFTER INSERT ON `messages` BEGIN\r\n\tINSERT INTO `messages_fts`(`rowid`, `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body`)\r\n\tVALUES (new.`rowid`, new.`subject`, new.`from_addr`, new.`to_addr`, new.`cc_addr`, new.`text_body`, new.`html_body`);\r\nEND;",
+        "CREATE TRIGGER `messages_fts_ad` AFTER DELETE ON `messages` BEGIN\r\n\tINSERT INTO `messages_fts`(`messages_fts`, `rowid`, `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body`)\r\n\tVALUES ('delete', old.`rowid`, old.`subject`, old.`from_addr`, old.`to_addr`, old.`cc_addr`, old.`text_body`, old.`html_body`);\r\nEND;",
+        "CREATE TRIGGER `messages_fts_au` AFTER UPDATE OF `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body` ON `messages` BEGIN\r\n\tINSERT INTO `messages_fts`(`messages_fts`, `rowid`, `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body`)\r\n\tVALUES ('delete', old.`rowid`, old.`subject`, old.`from_addr`, old.`to_addr`, old.`cc_addr`, old.`text_body`, old.`html_body`);\r\n\tINSERT INTO `messages_fts`(`rowid`, `subject`, `from_addr`, `to_addr`, `cc_addr`, `text_body`, `html_body`)\r\n\tVALUES (new.`rowid`, new.`subject`, new.`from_addr`, new.`to_addr`, new.`cc_addr`, new.`text_body`, new.`html_body`);\r\nEND;",
         "INSERT INTO `messages_fts`(`messages_fts`) VALUES ('rebuild');"
       ]
     },
@@ -307,11 +307,11 @@
         "ALTER TABLE `users` ADD `totp_secret` text;",
         "ALTER TABLE `users` ADD `totp_enabled` integer DEFAULT false NOT NULL;",
         "ALTER TABLE `users` ADD `totp_confirmed_at` integer;",
-        "CREATE TABLE `password_reset_tokens` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\n\t`token_hash` text NOT NULL UNIQUE,\n\t`expires_at` integer NOT NULL,\n\t`used_at` integer,\n\t`created_at` integer NOT NULL\n);",
+        "CREATE TABLE `password_reset_tokens` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\r\n\t`token_hash` text NOT NULL UNIQUE,\r\n\t`expires_at` integer NOT NULL,\r\n\t`used_at` integer,\r\n\t`created_at` integer NOT NULL\r\n);",
         "CREATE INDEX `password_reset_tokens_user_idx` ON `password_reset_tokens` (`user_id`);",
-        "CREATE TABLE `mfa_recovery_codes` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\n\t`code_hash` text NOT NULL UNIQUE,\n\t`used_at` integer,\n\t`created_at` integer NOT NULL\n);",
+        "CREATE TABLE `mfa_recovery_codes` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\r\n\t`code_hash` text NOT NULL UNIQUE,\r\n\t`used_at` integer,\r\n\t`created_at` integer NOT NULL\r\n);",
         "CREATE INDEX `mfa_recovery_codes_user_idx` ON `mfa_recovery_codes` (`user_id`);",
-        "CREATE TABLE `login_challenges` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\n\t`token_hash` text NOT NULL UNIQUE,\n\t`expires_at` integer NOT NULL,\n\t`created_at` integer NOT NULL\n);"
+        "CREATE TABLE `login_challenges` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\r\n\t`token_hash` text NOT NULL UNIQUE,\r\n\t`expires_at` integer NOT NULL,\r\n\t`created_at` integer NOT NULL\r\n);"
       ]
     },
     {
@@ -360,7 +360,7 @@
       "name": "0036_add_agent_ai_usage.sql",
       "statements": [
         "ALTER TABLE `app_settings` ADD `agent_model_rates` text;",
-        "CREATE TABLE `agent_ai_usage` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`provider` text NOT NULL,\n\t`model` text NOT NULL,\n\t`source` text NOT NULL,\n\t`input_tokens` integer,\n\t`output_tokens` integer,\n\t`cost_usd_micros` integer\n);",
+        "CREATE TABLE `agent_ai_usage` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`provider` text NOT NULL,\r\n\t`model` text NOT NULL,\r\n\t`source` text NOT NULL,\r\n\t`input_tokens` integer,\r\n\t`output_tokens` integer,\r\n\t`cost_usd_micros` integer\r\n);",
         "CREATE INDEX `agent_ai_usage_created_idx` ON `agent_ai_usage` (`created_at`);"
       ]
     },
@@ -399,28 +399,28 @@
     {
       "name": "0042_add_jmap_mailbox_revisions.sql",
       "statements": [
-        "CREATE TABLE `jmap_mailbox_revisions` (\n\t`mailbox_id` text PRIMARY KEY NOT NULL,\n\t`revision` integer NOT NULL DEFAULT 0\n);",
+        "CREATE TABLE `jmap_mailbox_revisions` (\r\n\t`mailbox_id` text PRIMARY KEY NOT NULL,\r\n\t`revision` integer NOT NULL DEFAULT 0\r\n);",
         "CREATE INDEX `mailboxes_user_idx` ON `mailboxes` (`user_id`);",
-        "CREATE TRIGGER `jmap_messages_ai` AFTER INSERT ON `messages`\nWHEN NEW.mailbox_id IS NOT NULL BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_messages_au` AFTER UPDATE ON `messages`\nWHEN NEW.mailbox_id IS NOT NULL BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_messages_au_old` AFTER UPDATE OF mailbox_id ON `messages`\nWHEN OLD.mailbox_id IS NOT NULL AND OLD.mailbox_id IS NOT NEW.mailbox_id BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_messages_ad` AFTER DELETE ON `messages`\nWHEN OLD.mailbox_id IS NOT NULL BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_folders_ai` AFTER INSERT ON `folders` BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_folders_au` AFTER UPDATE ON `folders` BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_folders_au_old` AFTER UPDATE OF mailbox_id ON `folders`\nWHEN OLD.mailbox_id IS NOT NEW.mailbox_id BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_folders_ad` AFTER DELETE ON `folders` BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_mailboxes_au` AFTER UPDATE ON `mailboxes` BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_mailbox_aliases_ai` AFTER INSERT ON `mailbox_aliases` BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_mailbox_aliases_au` AFTER UPDATE ON `mailbox_aliases` BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_mailbox_aliases_au_old` AFTER UPDATE OF mailbox_id ON `mailbox_aliases`\nWHEN OLD.mailbox_id IS NOT NEW.mailbox_id BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;",
-        "CREATE TRIGGER `jmap_mailbox_aliases_ad` AFTER DELETE ON `mailbox_aliases` BEGIN\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\nEND;"
+        "CREATE TRIGGER `jmap_messages_ai` AFTER INSERT ON `messages`\r\nWHEN NEW.mailbox_id IS NOT NULL BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_messages_au` AFTER UPDATE ON `messages`\r\nWHEN NEW.mailbox_id IS NOT NULL BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_messages_au_old` AFTER UPDATE OF mailbox_id ON `messages`\r\nWHEN OLD.mailbox_id IS NOT NULL AND OLD.mailbox_id IS NOT NEW.mailbox_id BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_messages_ad` AFTER DELETE ON `messages`\r\nWHEN OLD.mailbox_id IS NOT NULL BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_folders_ai` AFTER INSERT ON `folders` BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_folders_au` AFTER UPDATE ON `folders` BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_folders_au_old` AFTER UPDATE OF mailbox_id ON `folders`\r\nWHEN OLD.mailbox_id IS NOT NEW.mailbox_id BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_folders_ad` AFTER DELETE ON `folders` BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_mailboxes_au` AFTER UPDATE ON `mailboxes` BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_mailbox_aliases_ai` AFTER INSERT ON `mailbox_aliases` BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_mailbox_aliases_au` AFTER UPDATE ON `mailbox_aliases` BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (NEW.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_mailbox_aliases_au_old` AFTER UPDATE OF mailbox_id ON `mailbox_aliases`\r\nWHEN OLD.mailbox_id IS NOT NEW.mailbox_id BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;",
+        "CREATE TRIGGER `jmap_mailbox_aliases_ad` AFTER DELETE ON `mailbox_aliases` BEGIN\r\n\tINSERT INTO jmap_mailbox_revisions (mailbox_id, revision) VALUES (OLD.mailbox_id, 1)\r\n\tON CONFLICT(mailbox_id) DO UPDATE SET revision = revision + 1;\r\nEND;"
       ]
     },
     {
       "name": "0043_cloud_attachment_links.sql",
       "statements": [
         "ALTER TABLE app_settings ADD COLUMN outbound_attachment_max_mb integer NOT NULL DEFAULT 25;",
-        "CREATE TABLE shared_attachment_links (\n\tid text PRIMARY KEY NOT NULL,\n\tattachment_id text NOT NULL UNIQUE REFERENCES message_attachments(id) ON DELETE CASCADE,\n\texpires_at integer NOT NULL,\n\tcreated_at integer NOT NULL\n);"
+        "CREATE TABLE shared_attachment_links (\r\n\tid text PRIMARY KEY NOT NULL,\r\n\tattachment_id text NOT NULL UNIQUE REFERENCES message_attachments(id) ON DELETE CASCADE,\r\n\texpires_at integer NOT NULL,\r\n\tcreated_at integer NOT NULL\r\n);"
       ]
     },
     {
@@ -466,7 +466,7 @@
     {
       "name": "0049_add_booking_events.sql",
       "statements": [
-        "CREATE TABLE `booking_events` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\n\t`name` text NOT NULL,\n\t`slug` text NOT NULL DEFAULT '',\n\t`description` text NOT NULL DEFAULT '',\n\t`color` text NOT NULL DEFAULT '#2563eb',\n\t`host_ids` text NOT NULL DEFAULT '[]',\n\t`duration_minutes` integer NOT NULL,\n\t`location` text NOT NULL DEFAULT '',\n\t`weekdays` text NOT NULL DEFAULT '[1,2,3,4,5]',\n\t`start_time` text NOT NULL DEFAULT '09:00',\n\t`end_time` text NOT NULL DEFAULT '17:00',\n\t`time_ranges` text NOT NULL DEFAULT '[{\"startTime\":\"09:00\",\"endTime\":\"17:00\"}]',\n\t`time_zone` text NOT NULL DEFAULT 'UTC',\n\t`enabled` integer NOT NULL DEFAULT 1,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
+        "CREATE TABLE `booking_events` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL REFERENCES `users`(`id`) ON DELETE cascade,\r\n\t`name` text NOT NULL,\r\n\t`slug` text NOT NULL DEFAULT '',\r\n\t`description` text NOT NULL DEFAULT '',\r\n\t`color` text NOT NULL DEFAULT '#2563eb',\r\n\t`host_ids` text NOT NULL DEFAULT '[]',\r\n\t`duration_minutes` integer NOT NULL,\r\n\t`location` text NOT NULL DEFAULT '',\r\n\t`weekdays` text NOT NULL DEFAULT '[1,2,3,4,5]',\r\n\t`start_time` text NOT NULL DEFAULT '09:00',\r\n\t`end_time` text NOT NULL DEFAULT '17:00',\r\n\t`time_ranges` text NOT NULL DEFAULT '[{\"startTime\":\"09:00\",\"endTime\":\"17:00\"}]',\r\n\t`time_zone` text NOT NULL DEFAULT 'UTC',\r\n\t`enabled` integer NOT NULL DEFAULT 1,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL\r\n);",
         "CREATE INDEX `booking_events_user_idx` ON `booking_events` (`user_id`);",
         "CREATE UNIQUE INDEX `booking_events_user_slug_idx` ON `booking_events` (`user_id`, `slug`);",
         "ALTER TABLE `users` ADD COLUMN `booking_username` text;",
@@ -479,8 +479,8 @@
         "ALTER TABLE `users` ADD `is_primary_admin` integer DEFAULT false NOT NULL;",
         "ALTER TABLE `users` ADD `can_manage_domains` integer DEFAULT false NOT NULL;",
         "ALTER TABLE `users` ADD `can_manage_users` integer DEFAULT false NOT NULL;",
-        "UPDATE `users` SET `is_primary_admin` = 1\nWHERE `id` = (\n  SELECT `id` FROM `users` WHERE `role` = 'admin'\n  ORDER BY `disabled` ASC, `created_at` ASC LIMIT 1\n);",
-        "UPDATE `users` SET `is_primary_admin` = 1\nWHERE `role` = 'admin'\n  AND `id` = (\n    SELECT `id` FROM `users` WHERE `role` = 'admin'\n    ORDER BY `disabled` ASC, `created_at` ASC LIMIT 1\n  )\n  AND NOT EXISTS (SELECT 1 FROM `users` WHERE `is_primary_admin` = 1);"
+        "UPDATE `users` SET `is_primary_admin` = 1\r\nWHERE `id` = (\r\n  SELECT `id` FROM `users` WHERE `role` = 'admin'\r\n  ORDER BY `disabled` ASC, `created_at` ASC LIMIT 1\r\n);",
+        "UPDATE `users` SET `is_primary_admin` = 1\r\nWHERE `role` = 'admin'\r\n  AND `id` = (\r\n    SELECT `id` FROM `users` WHERE `role` = 'admin'\r\n    ORDER BY `disabled` ASC, `created_at` ASC LIMIT 1\r\n  )\r\n  AND NOT EXISTS (SELECT 1 FROM `users` WHERE `is_primary_admin` = 1);"
       ]
     },
     {
@@ -514,14 +514,14 @@
         "ALTER TABLE `messages` ADD `trashed_at` integer;",
         "CREATE INDEX `messages_trashed_at_idx` ON `messages` (`trashed_at`);",
         "UPDATE `messages` SET `trashed_at` = CAST(strftime('%s', 'now') AS integer) WHERE `status` IN ('trash', 'spam');",
-        "CREATE TRIGGER `messages_trashed_at_ai` AFTER INSERT ON `messages` WHEN new.`status` IN ('trash', 'spam') BEGIN\n\tUPDATE `messages` SET `trashed_at` = CAST(strftime('%s', 'now') AS integer) WHERE `rowid` = new.`rowid`;\nEND;",
-        "CREATE TRIGGER `messages_trashed_at_au` AFTER UPDATE OF `status` ON `messages` WHEN (new.`status` IN ('trash', 'spam')) <> (old.`status` IN ('trash', 'spam')) BEGIN\n\tUPDATE `messages` SET `trashed_at` = CASE WHEN new.`status` IN ('trash', 'spam') THEN CAST(strftime('%s', 'now') AS integer) ELSE NULL END WHERE `rowid` = new.`rowid`;\nEND;"
+        "CREATE TRIGGER `messages_trashed_at_ai` AFTER INSERT ON `messages` WHEN new.`status` IN ('trash', 'spam') BEGIN\r\n\tUPDATE `messages` SET `trashed_at` = CAST(strftime('%s', 'now') AS integer) WHERE `rowid` = new.`rowid`;\r\nEND;",
+        "CREATE TRIGGER `messages_trashed_at_au` AFTER UPDATE OF `status` ON `messages` WHEN (new.`status` IN ('trash', 'spam')) <> (old.`status` IN ('trash', 'spam')) BEGIN\r\n\tUPDATE `messages` SET `trashed_at` = CASE WHEN new.`status` IN ('trash', 'spam') THEN CAST(strftime('%s', 'now') AS integer) ELSE NULL END WHERE `rowid` = new.`rowid`;\r\nEND;"
       ]
     },
     {
       "name": "0054_add_push_subscriptions.sql",
       "statements": [
-        "CREATE TABLE `push_subscriptions` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`session_id` text NOT NULL,\n\t`endpoint` text NOT NULL,\n\t`p256dh` text NOT NULL,\n\t`auth` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `push_subscriptions` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`session_id` text NOT NULL,\r\n\t`endpoint` text NOT NULL,\r\n\t`p256dh` text NOT NULL,\r\n\t`auth` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `push_subscriptions_endpoint_idx` ON `push_subscriptions` (`endpoint`);",
         "CREATE INDEX `push_subscriptions_user_idx` ON `push_subscriptions` (`user_id`);",
         "CREATE INDEX `push_subscriptions_session_idx` ON `push_subscriptions` (`session_id`);"
@@ -530,10 +530,10 @@
     {
       "name": "0055_add_drive.sql",
       "statements": [
-        "CREATE TABLE `drive_items` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`owner_id` text NOT NULL,\n\t`parent_id` text,\n\t`kind` text NOT NULL,\n\t`name` text NOT NULL,\n\t`r2_key` text,\n\t`size` integer DEFAULT 0 NOT NULL,\n\t`content_type` text DEFAULT 'application/octet-stream' NOT NULL,\n\t`link_token` text,\n\t`trashed_at` integer,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `drive_items` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`owner_id` text NOT NULL,\r\n\t`parent_id` text,\r\n\t`kind` text NOT NULL,\r\n\t`name` text NOT NULL,\r\n\t`r2_key` text,\r\n\t`size` integer DEFAULT 0 NOT NULL,\r\n\t`content_type` text DEFAULT 'application/octet-stream' NOT NULL,\r\n\t`link_token` text,\r\n\t`trashed_at` integer,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE INDEX `drive_items_owner_parent_idx` ON `drive_items` (`owner_id`,`parent_id`);",
         "CREATE UNIQUE INDEX `drive_items_link_token_idx` ON `drive_items` (`link_token`);",
-        "CREATE TABLE `drive_shares` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`item_id` text NOT NULL,\n\t`user_id` text NOT NULL,\n\t`role` text DEFAULT 'view' NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`item_id`) REFERENCES `drive_items`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `drive_shares` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`item_id` text NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`role` text DEFAULT 'view' NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`item_id`) REFERENCES `drive_items`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `drive_shares_item_user_idx` ON `drive_shares` (`item_id`,`user_id`);",
         "CREATE INDEX `drive_shares_user_idx` ON `drive_shares` (`user_id`);"
       ]
@@ -549,7 +549,7 @@
       "statements": [
         "ALTER TABLE `drive_items` ADD `upload_part_size` integer;",
         "ALTER TABLE `drive_items` ADD `upload_fingerprint` text;",
-        "CREATE TABLE `drive_upload_parts` (\n\t`item_id` text NOT NULL,\n\t`part_number` integer NOT NULL,\n\t`etag` text NOT NULL,\n\tFOREIGN KEY (`item_id`) REFERENCES `drive_items`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `drive_upload_parts` (\r\n\t`item_id` text NOT NULL,\r\n\t`part_number` integer NOT NULL,\r\n\t`etag` text NOT NULL,\r\n\tFOREIGN KEY (`item_id`) REFERENCES `drive_items`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `drive_upload_parts_idx` ON `drive_upload_parts` (`item_id`,`part_number`);"
       ]
     },
@@ -594,19 +594,19 @@
     {
       "name": "0064_add_jmap_changes_and_devices.sql",
       "statements": [
-        "CREATE TABLE `jmap_changes` (\n\t`seq` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`mailbox_id` text NOT NULL,\n\t`object_type` text NOT NULL,\n\t`object_id` text NOT NULL,\n\t`thread_id` text,\n\t`change` text NOT NULL,\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL\n);",
+        "CREATE TABLE `jmap_changes` (\r\n\t`seq` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`object_type` text NOT NULL,\r\n\t`object_id` text NOT NULL,\r\n\t`thread_id` text,\r\n\t`change` text NOT NULL,\r\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL\r\n);",
         "CREATE INDEX `jmap_changes_mailbox_seq_idx` ON `jmap_changes` (`mailbox_id`,`seq`);",
-        "CREATE TABLE `jmap_change_floor` (\n\t`id` integer PRIMARY KEY NOT NULL,\n\t`seq` integer DEFAULT 0 NOT NULL\n);",
+        "CREATE TABLE `jmap_change_floor` (\r\n\t`id` integer PRIMARY KEY NOT NULL,\r\n\t`seq` integer DEFAULT 0 NOT NULL\r\n);",
         "INSERT INTO `jmap_change_floor` (`id`, `seq`) VALUES (1, 0);",
-        "CREATE TRIGGER `jmap_changes_messages_ai` AFTER INSERT ON `messages`\nWHEN NEW.mailbox_id IS NOT NULL BEGIN\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\n\tVALUES (NEW.mailbox_id, 'email', NEW.id, coalesce(NEW.thread_id, NEW.id), 'created');\nEND;",
-        "CREATE TRIGGER `jmap_changes_messages_au` AFTER UPDATE ON `messages`\nWHEN NEW.mailbox_id IS NOT NULL AND OLD.mailbox_id IS NEW.mailbox_id BEGIN\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\n\tVALUES (NEW.mailbox_id, 'email', NEW.id, coalesce(NEW.thread_id, NEW.id), 'updated');\nEND;",
-        "CREATE TRIGGER `jmap_changes_messages_au_moved` AFTER UPDATE OF mailbox_id ON `messages`\nWHEN OLD.mailbox_id IS NOT NEW.mailbox_id BEGIN\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\n\tSELECT OLD.mailbox_id, 'email', OLD.id, coalesce(OLD.thread_id, OLD.id), 'destroyed' WHERE OLD.mailbox_id IS NOT NULL;\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\n\tSELECT NEW.mailbox_id, 'email', NEW.id, coalesce(NEW.thread_id, NEW.id), 'created' WHERE NEW.mailbox_id IS NOT NULL;\nEND;",
-        "CREATE TRIGGER `jmap_changes_messages_ad` AFTER DELETE ON `messages`\nWHEN OLD.mailbox_id IS NOT NULL BEGIN\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\n\tVALUES (OLD.mailbox_id, 'email', OLD.id, coalesce(OLD.thread_id, OLD.id), 'destroyed');\nEND;",
-        "CREATE TRIGGER `jmap_changes_folders_ai` AFTER INSERT ON `folders` BEGIN\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change) VALUES (NEW.mailbox_id, 'mailbox', NEW.id, 'created');\nEND;",
-        "CREATE TRIGGER `jmap_changes_folders_au` AFTER UPDATE ON `folders` BEGIN\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change)\n\tSELECT OLD.mailbox_id, 'mailbox', OLD.id, 'destroyed' WHERE OLD.mailbox_id IS NOT NEW.mailbox_id;\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change)\n\tVALUES (NEW.mailbox_id, 'mailbox', NEW.id, CASE WHEN OLD.mailbox_id IS NEW.mailbox_id THEN 'updated' ELSE 'created' END);\nEND;",
-        "CREATE TRIGGER `jmap_changes_folders_ad` AFTER DELETE ON `folders` BEGIN\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change) VALUES (OLD.mailbox_id, 'mailbox', OLD.id, 'destroyed');\nEND;",
-        "CREATE TRIGGER `jmap_changes_mailboxes_au` AFTER UPDATE ON `mailboxes` BEGIN\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change) VALUES (NEW.id, 'mailbox', NEW.id, 'updated');\nEND;",
-        "CREATE TABLE `push_devices` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`api_key_id` text NOT NULL,\n\t`platform` text NOT NULL,\n\t`token` text NOT NULL,\n\t`environment` text DEFAULT 'production' NOT NULL,\n\t`topic` text NOT NULL,\n\t`public_key` text,\n\t`previews` integer DEFAULT true NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`api_key_id`) REFERENCES `api_keys`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TRIGGER `jmap_changes_messages_ai` AFTER INSERT ON `messages`\r\nWHEN NEW.mailbox_id IS NOT NULL BEGIN\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\r\n\tVALUES (NEW.mailbox_id, 'email', NEW.id, coalesce(NEW.thread_id, NEW.id), 'created');\r\nEND;",
+        "CREATE TRIGGER `jmap_changes_messages_au` AFTER UPDATE ON `messages`\r\nWHEN NEW.mailbox_id IS NOT NULL AND OLD.mailbox_id IS NEW.mailbox_id BEGIN\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\r\n\tVALUES (NEW.mailbox_id, 'email', NEW.id, coalesce(NEW.thread_id, NEW.id), 'updated');\r\nEND;",
+        "CREATE TRIGGER `jmap_changes_messages_au_moved` AFTER UPDATE OF mailbox_id ON `messages`\r\nWHEN OLD.mailbox_id IS NOT NEW.mailbox_id BEGIN\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\r\n\tSELECT OLD.mailbox_id, 'email', OLD.id, coalesce(OLD.thread_id, OLD.id), 'destroyed' WHERE OLD.mailbox_id IS NOT NULL;\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\r\n\tSELECT NEW.mailbox_id, 'email', NEW.id, coalesce(NEW.thread_id, NEW.id), 'created' WHERE NEW.mailbox_id IS NOT NULL;\r\nEND;",
+        "CREATE TRIGGER `jmap_changes_messages_ad` AFTER DELETE ON `messages`\r\nWHEN OLD.mailbox_id IS NOT NULL BEGIN\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)\r\n\tVALUES (OLD.mailbox_id, 'email', OLD.id, coalesce(OLD.thread_id, OLD.id), 'destroyed');\r\nEND;",
+        "CREATE TRIGGER `jmap_changes_folders_ai` AFTER INSERT ON `folders` BEGIN\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change) VALUES (NEW.mailbox_id, 'mailbox', NEW.id, 'created');\r\nEND;",
+        "CREATE TRIGGER `jmap_changes_folders_au` AFTER UPDATE ON `folders` BEGIN\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change)\r\n\tSELECT OLD.mailbox_id, 'mailbox', OLD.id, 'destroyed' WHERE OLD.mailbox_id IS NOT NEW.mailbox_id;\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change)\r\n\tVALUES (NEW.mailbox_id, 'mailbox', NEW.id, CASE WHEN OLD.mailbox_id IS NEW.mailbox_id THEN 'updated' ELSE 'created' END);\r\nEND;",
+        "CREATE TRIGGER `jmap_changes_folders_ad` AFTER DELETE ON `folders` BEGIN\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change) VALUES (OLD.mailbox_id, 'mailbox', OLD.id, 'destroyed');\r\nEND;",
+        "CREATE TRIGGER `jmap_changes_mailboxes_au` AFTER UPDATE ON `mailboxes` BEGIN\r\n\tINSERT INTO jmap_changes (mailbox_id, object_type, object_id, change) VALUES (NEW.id, 'mailbox', NEW.id, 'updated');\r\nEND;",
+        "CREATE TABLE `push_devices` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`api_key_id` text NOT NULL,\r\n\t`platform` text NOT NULL,\r\n\t`token` text NOT NULL,\r\n\t`environment` text DEFAULT 'production' NOT NULL,\r\n\t`topic` text NOT NULL,\r\n\t`public_key` text,\r\n\t`previews` integer DEFAULT true NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`api_key_id`) REFERENCES `api_keys`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `push_devices_platform_token_idx` ON `push_devices` (`platform`,`token`);",
         "CREATE INDEX `push_devices_user_idx` ON `push_devices` (`user_id`);"
       ]
@@ -628,16 +628,16 @@
     {
       "name": "0068_add_message_tracking.sql",
       "statements": [
-        "CREATE TABLE `message_tracking` (\n\t`token` text PRIMARY KEY NOT NULL,\n\t`message_id` text NOT NULL,\n\t`open_count` integer DEFAULT 0 NOT NULL,\n\t`first_opened_at` integer,\n\t`last_opened_at` integer,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `message_tracking` (\r\n\t`token` text PRIMARY KEY NOT NULL,\r\n\t`message_id` text NOT NULL,\r\n\t`open_count` integer DEFAULT 0 NOT NULL,\r\n\t`first_opened_at` integer,\r\n\t`last_opened_at` integer,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `message_tracking_message_idx` ON `message_tracking` (`message_id`);",
-        "CREATE TABLE `message_opens` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`token` text NOT NULL,\n\t`opened_at` integer NOT NULL,\n\t`client` text,\n\t`device` text,\n\t`country` text,\n\t`city` text,\n\t`automated` integer DEFAULT false NOT NULL,\n\tFOREIGN KEY (`token`) REFERENCES `message_tracking`(`token`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `message_opens` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`token` text NOT NULL,\r\n\t`opened_at` integer NOT NULL,\r\n\t`client` text,\r\n\t`device` text,\r\n\t`country` text,\r\n\t`city` text,\r\n\t`automated` integer DEFAULT false NOT NULL,\r\n\tFOREIGN KEY (`token`) REFERENCES `message_tracking`(`token`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE INDEX `message_opens_token_idx` ON `message_opens` (`token`,`opened_at`);"
       ]
     },
     {
       "name": "0069_add_domain_tracking_hosts.sql",
       "statements": [
-        "CREATE TABLE `domain_tracking_hosts` (\n\t`domain_id` text PRIMARY KEY NOT NULL,\n\t`hostname` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `domain_tracking_hosts` (\r\n\t`domain_id` text PRIMARY KEY NOT NULL,\r\n\t`hostname` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `domain_tracking_hosts_hostname_idx` ON `domain_tracking_hosts` (`hostname`);"
       ]
     },
@@ -653,7 +653,7 @@
     {
       "name": "0071_add_follow_ups.sql",
       "statements": [
-        "CREATE TABLE `follow_ups` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`message_id` text NOT NULL,\n\t`user_id` text NOT NULL,\n\t`due_at` integer NOT NULL,\n\t`status` text DEFAULT 'pending' NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `follow_ups` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`message_id` text NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`due_at` integer NOT NULL,\r\n\t`status` text DEFAULT 'pending' NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `follow_ups_message_idx` ON `follow_ups` (`message_id`);",
         "CREATE INDEX `follow_ups_status_due_idx` ON `follow_ups` (`status`,`due_at`);",
         "CREATE INDEX `follow_ups_user_status_idx` ON `follow_ups` (`user_id`,`status`);"
@@ -662,7 +662,7 @@
     {
       "name": "0072_add_user_compose_preferences.sql",
       "statements": [
-        "CREATE TABLE `user_compose_preferences` (\n\t`user_id` text PRIMARY KEY NOT NULL,\n\t`track_opens_default` integer DEFAULT false NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);"
+        "CREATE TABLE `user_compose_preferences` (\r\n\t`user_id` text PRIMARY KEY NOT NULL,\r\n\t`track_opens_default` integer DEFAULT false NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
       ]
     },
     {
@@ -719,7 +719,7 @@
     {
       "name": "0077_add_import_jobs.sql",
       "statements": [
-        "CREATE TABLE `import_jobs` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`mailbox_id` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`label` text NOT NULL,\n\t`status` text DEFAULT 'queued' NOT NULL,\n\t`total` integer DEFAULT 0 NOT NULL,\n\t`processed` integer DEFAULT 0 NOT NULL,\n\t`imported` integer DEFAULT 0 NOT NULL,\n\t`skipped` integer DEFAULT 0 NOT NULL,\n\t`spec` text NOT NULL,\n\t`cursor` text DEFAULT '{}' NOT NULL,\n\t`errors` text DEFAULT '[]' NOT NULL,\n\t`error_count` integer DEFAULT 0 NOT NULL,\n\t`error` text,\n\t`created_at` integer NOT NULL,\n\t`started_at` integer,\n\t`updated_at` integer NOT NULL,\n\t`finished_at` integer,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `import_jobs` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`kind` text NOT NULL,\r\n\t`label` text NOT NULL,\r\n\t`status` text DEFAULT 'queued' NOT NULL,\r\n\t`total` integer DEFAULT 0 NOT NULL,\r\n\t`processed` integer DEFAULT 0 NOT NULL,\r\n\t`imported` integer DEFAULT 0 NOT NULL,\r\n\t`skipped` integer DEFAULT 0 NOT NULL,\r\n\t`spec` text NOT NULL,\r\n\t`cursor` text DEFAULT '{}' NOT NULL,\r\n\t`errors` text DEFAULT '[]' NOT NULL,\r\n\t`error_count` integer DEFAULT 0 NOT NULL,\r\n\t`error` text,\r\n\t`created_at` integer NOT NULL,\r\n\t`started_at` integer,\r\n\t`updated_at` integer NOT NULL,\r\n\t`finished_at` integer,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE INDEX `import_jobs_user_idx` ON `import_jobs` (`user_id`,`created_at`);",
         "CREATE INDEX `import_jobs_status_idx` ON `import_jobs` (`status`,`updated_at`);"
       ]
@@ -744,23 +744,23 @@
         "ALTER TABLE `users` ADD `passkey_count` integer DEFAULT 0 NOT NULL;",
         "ALTER TABLE `users` ADD `security_version` integer DEFAULT 0 NOT NULL;",
         "UPDATE `users` SET `require_second_factor` = `totp_enabled`;",
-        "CREATE TABLE `passkey_credentials` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`credential_id` text NOT NULL,\n\t`credential_hash` text NOT NULL,\n\t`public_key` text NOT NULL,\n\t`counter` integer DEFAULT 0 NOT NULL,\n\t`transports` text,\n\t`device_type` text NOT NULL,\n\t`backed_up` integer DEFAULT false NOT NULL,\n\t`aaguid` text,\n\t`name` text NOT NULL,\n\t`last_used_at` integer,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `passkey_credentials` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`credential_id` text NOT NULL,\r\n\t`credential_hash` text NOT NULL,\r\n\t`public_key` text NOT NULL,\r\n\t`counter` integer DEFAULT 0 NOT NULL,\r\n\t`transports` text,\r\n\t`device_type` text NOT NULL,\r\n\t`backed_up` integer DEFAULT false NOT NULL,\r\n\t`aaguid` text,\r\n\t`name` text NOT NULL,\r\n\t`last_used_at` integer,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `passkey_credentials_credential_hash_unique` ON `passkey_credentials` (`credential_hash`);",
         "CREATE INDEX `passkey_credentials_user_idx` ON `passkey_credentials` (`user_id`);",
-        "CREATE TABLE `webauthn_challenges` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`ceremony_hash` text NOT NULL,\n\t`challenge` text NOT NULL,\n\t`purpose` text NOT NULL,\n\t`user_id` text,\n\t`binding_hash` text NOT NULL,\n\t`expires_at` integer NOT NULL,\n\t`used_at` integer,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `webauthn_challenges` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`ceremony_hash` text NOT NULL,\r\n\t`challenge` text NOT NULL,\r\n\t`purpose` text NOT NULL,\r\n\t`user_id` text,\r\n\t`binding_hash` text NOT NULL,\r\n\t`expires_at` integer NOT NULL,\r\n\t`used_at` integer,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `webauthn_challenges_ceremony_hash_unique` ON `webauthn_challenges` (`ceremony_hash`);",
         "CREATE INDEX `webauthn_challenges_user_idx` ON `webauthn_challenges` (`user_id`);",
         "CREATE INDEX `webauthn_challenges_expires_idx` ON `webauthn_challenges` (`expires_at`);",
-        "CREATE TABLE `passkey_enrollment_grants` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`token_hash` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`created_by_user_id` text,\n\t`expires_at` integer NOT NULL,\n\t`used_at` integer,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `passkey_enrollment_grants` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`token_hash` text NOT NULL,\r\n\t`kind` text NOT NULL,\r\n\t`created_by_user_id` text,\r\n\t`expires_at` integer NOT NULL,\r\n\t`used_at` integer,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE UNIQUE INDEX `passkey_enrollment_grants_token_hash_unique` ON `passkey_enrollment_grants` (`token_hash`);",
         "CREATE INDEX `passkey_enrollment_grants_user_idx` ON `passkey_enrollment_grants` (`user_id`);",
-        "CREATE TABLE `auth_step_ups` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`session_hash` text NOT NULL,\n\t`token_hash` text NOT NULL,\n\t`purpose` text NOT NULL,\n\t`target_user_id` text,\n\t`security_version` integer DEFAULT 0 NOT NULL,\n\t`actor_security_version` integer DEFAULT 0 NOT NULL,\n\t`expires_at` integer NOT NULL,\n\t`used_at` integer,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `auth_step_ups` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`session_hash` text NOT NULL,\r\n\t`token_hash` text NOT NULL,\r\n\t`purpose` text NOT NULL,\r\n\t`target_user_id` text,\r\n\t`security_version` integer DEFAULT 0 NOT NULL,\r\n\t`actor_security_version` integer DEFAULT 0 NOT NULL,\r\n\t`expires_at` integer NOT NULL,\r\n\t`used_at` integer,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `auth_step_ups_token_hash_unique` ON `auth_step_ups` (`token_hash`);",
         "CREATE INDEX `auth_step_ups_user_idx` ON `auth_step_ups` (`user_id`);",
-        "CREATE TRIGGER `passkey_credentials_count_insert` AFTER INSERT ON `passkey_credentials`\nBEGIN\n\tUPDATE `users` SET `passkey_count` = `passkey_count` + 1 WHERE `id` = NEW.`user_id`;\nEND;",
-        "CREATE TRIGGER `passkey_credentials_count_delete` AFTER DELETE ON `passkey_credentials`\nBEGIN\n\tUPDATE `users` SET `passkey_count` = `passkey_count` - 1 WHERE `id` = OLD.`user_id`;\n\tUPDATE `users` SET `require_second_factor` = 0\n\tWHERE `id` = OLD.`user_id`\n\t\tAND `passkey_count` = 0\n\t\tAND `totp_enabled` = 0\n\t\tAND `deleted_at` IS NULL;\n\tSELECT RAISE(ABORT, 'last-auth-method')\n\tWHERE (SELECT `passkey_count` FROM `users` WHERE `id` = OLD.`user_id`) = 0\n\t\tAND (SELECT `deleted_at` FROM `users` WHERE `id` = OLD.`user_id`) IS NULL\n\t\tAND (SELECT `password_hash` FROM `users` WHERE `id` = OLD.`user_id`) = '!passkey-only';\nEND;",
-        "CREATE TRIGGER `users_last_password_update` BEFORE UPDATE OF `password_hash` ON `users`\nWHEN NEW.`password_hash` = '!passkey-only' AND NEW.`passkey_count` = 0\nBEGIN\n\tSELECT RAISE(ABORT, 'last-auth-method');\nEND;",
-        "CREATE TRIGGER `users_require_second_factor_update` BEFORE UPDATE OF `require_second_factor` ON `users`\nWHEN NEW.`require_second_factor` = 1 AND NEW.`passkey_count` = 0 AND NEW.`totp_enabled` = 0 AND NEW.`deleted_at` IS NULL\nBEGIN\n\tSELECT RAISE(ABORT, 'second-factor-unavailable');\nEND;"
+        "CREATE TRIGGER `passkey_credentials_count_insert` AFTER INSERT ON `passkey_credentials`\r\nBEGIN\r\n\tUPDATE `users` SET `passkey_count` = `passkey_count` + 1 WHERE `id` = NEW.`user_id`;\r\nEND;",
+        "CREATE TRIGGER `passkey_credentials_count_delete` AFTER DELETE ON `passkey_credentials`\r\nBEGIN\r\n\tUPDATE `users` SET `passkey_count` = `passkey_count` - 1 WHERE `id` = OLD.`user_id`;\r\n\tUPDATE `users` SET `require_second_factor` = 0\r\n\tWHERE `id` = OLD.`user_id`\r\n\t\tAND `passkey_count` = 0\r\n\t\tAND `totp_enabled` = 0\r\n\t\tAND `deleted_at` IS NULL;\r\n\tSELECT RAISE(ABORT, 'last-auth-method')\r\n\tWHERE (SELECT `passkey_count` FROM `users` WHERE `id` = OLD.`user_id`) = 0\r\n\t\tAND (SELECT `deleted_at` FROM `users` WHERE `id` = OLD.`user_id`) IS NULL\r\n\t\tAND (SELECT `password_hash` FROM `users` WHERE `id` = OLD.`user_id`) = '!passkey-only';\r\nEND;",
+        "CREATE TRIGGER `users_last_password_update` BEFORE UPDATE OF `password_hash` ON `users`\r\nWHEN NEW.`password_hash` = '!passkey-only' AND NEW.`passkey_count` = 0\r\nBEGIN\r\n\tSELECT RAISE(ABORT, 'last-auth-method');\r\nEND;",
+        "CREATE TRIGGER `users_require_second_factor_update` BEFORE UPDATE OF `require_second_factor` ON `users`\r\nWHEN NEW.`require_second_factor` = 1 AND NEW.`passkey_count` = 0 AND NEW.`totp_enabled` = 0 AND NEW.`deleted_at` IS NULL\r\nBEGIN\r\n\tSELECT RAISE(ABORT, 'second-factor-unavailable');\r\nEND;"
       ]
     },
     {
@@ -786,7 +786,7 @@
     {
       "name": "0084_add_conversation_notes.sql",
       "statements": [
-        "CREATE TABLE `conversation_notes` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`mailbox_id` text NOT NULL,\n\t`thread_key` text NOT NULL,\n\t`message_id` text,\n\t`html` text NOT NULL,\n\t`author_user_id` text,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE set null,\n\tFOREIGN KEY (`author_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `conversation_notes` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`thread_key` text NOT NULL,\r\n\t`message_id` text,\r\n\t`html` text NOT NULL,\r\n\t`author_user_id` text,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE set null,\r\n\tFOREIGN KEY (`author_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE INDEX `conversation_notes_mailbox_thread_idx` ON `conversation_notes` (`mailbox_id`,`thread_key`,`created_at`);",
         "CREATE INDEX `conversation_notes_message_idx` ON `conversation_notes` (`message_id`);",
         "CREATE INDEX `conversation_notes_author_idx` ON `conversation_notes` (`author_user_id`);"
@@ -805,7 +805,7 @@
     {
       "name": "0086_booking_confirmation_templates.sql",
       "statements": [
-        "CREATE TABLE `booking_confirmation_templates` (\n\t`event_id` text PRIMARY KEY NOT NULL,\n\t`subject` text DEFAULT '' NOT NULL,\n\t`body` text DEFAULT '' NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`event_id`) REFERENCES `booking_events`(`id`) ON UPDATE no action ON DELETE cascade\n);"
+        "CREATE TABLE `booking_confirmation_templates` (\r\n\t`event_id` text PRIMARY KEY NOT NULL,\r\n\t`subject` text DEFAULT '' NOT NULL,\r\n\t`body` text DEFAULT '' NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`event_id`) REFERENCES `booking_events`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
       ]
     },
     {
@@ -817,7 +817,7 @@
     {
       "name": "0088_message_action_undo_claims.sql",
       "statements": [
-        "CREATE TABLE `message_action_undo_claims` (\n\t`nonce` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`expires_at` integer NOT NULL\n);",
+        "CREATE TABLE `message_action_undo_claims` (\r\n\t`nonce` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`expires_at` integer NOT NULL\r\n);",
         "CREATE INDEX `message_action_undo_claims_expires_idx` ON `message_action_undo_claims` (`expires_at`);"
       ]
     },
@@ -833,7 +833,7 @@
       "name": "0090_security_hardening.sql",
       "statements": [
         "ALTER TABLE `messages` ADD `private_draft` integer DEFAULT false NOT NULL;",
-        "UPDATE `messages` SET `private_draft` = 1\nWHERE `status` = 'draft'\n\tOR (`direction` = 'outbound'\n\t\tAND `status` IN ('trash', 'received', 'archived')\n\t\tAND NOT EXISTS (SELECT 1 FROM `outbound_jobs` WHERE `outbound_jobs`.`message_id` = `messages`.`id`));",
+        "UPDATE `messages` SET `private_draft` = 1\r\nWHERE `status` = 'draft'\r\n\tOR (`direction` = 'outbound'\r\n\t\tAND `status` IN ('trash', 'received', 'archived')\r\n\t\tAND NOT EXISTS (SELECT 1 FROM `outbound_jobs` WHERE `outbound_jobs`.`message_id` = `messages`.`id`));",
         "DROP INDEX IF EXISTS `messages_nav_cover_idx`;",
         "CREATE INDEX `messages_nav_cover_idx` ON `messages` (`mailbox_id`, `status`, `folder_id`, `created_at` DESC, `id` DESC, `direction`, `read`, `thread_id`, `snoozed_until`, `user_id`, `private_draft`);",
         "DROP INDEX IF EXISTS `messages_counts_cover_idx`;",
@@ -857,9 +857,9 @@
         "ALTER TABLE `calendar_events` ADD `repeat_weekday` integer;",
         "ALTER TABLE `calendar_events` ADD `repeat_week` integer;",
         "ALTER TABLE `calendar_events` ADD `event_sequence` integer NOT NULL DEFAULT 0;",
-        "CREATE TABLE `calendar_event_overrides` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`event_id` text NOT NULL,\n\t`occurrence_ms` integer NOT NULL,\n\t`starts_at` integer NOT NULL,\n\t`ends_at` integer NOT NULL,\n\t`title` text,\n\t`description` text,\n\t`location` text,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`event_id`) REFERENCES `calendar_events`(`id`) ON UPDATE no action ON DELETE cascade\n);",
-        "CREATE TABLE `calendar_invite_tombstones` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`invite_sequence` integer NOT NULL DEFAULT 0,\n\t`invite_sender` text NOT NULL DEFAULT '',\n\t`cancelled_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
-        "CREATE TABLE `calendar_occurrence_responses` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`event_id` text NOT NULL,\n\t`occurrence_ms` integer NOT NULL,\n\t`guest` text NOT NULL,\n\t`status` text NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`event_id`) REFERENCES `calendar_events`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `calendar_event_overrides` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`event_id` text NOT NULL,\r\n\t`occurrence_ms` integer NOT NULL,\r\n\t`starts_at` integer NOT NULL,\r\n\t`ends_at` integer NOT NULL,\r\n\t`title` text,\r\n\t`description` text,\r\n\t`location` text,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`event_id`) REFERENCES `calendar_events`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `calendar_invite_tombstones` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`invite_sequence` integer NOT NULL DEFAULT 0,\r\n\t`invite_sender` text NOT NULL DEFAULT '',\r\n\t`cancelled_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `calendar_occurrence_responses` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`event_id` text NOT NULL,\r\n\t`occurrence_ms` integer NOT NULL,\r\n\t`guest` text NOT NULL,\r\n\t`status` text NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`event_id`) REFERENCES `calendar_events`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `calendar_event_overrides_event_occurrence_idx` ON `calendar_event_overrides` (`event_id`,`occurrence_ms`);",
         "CREATE INDEX `calendar_event_overrides_event_idx` ON `calendar_event_overrides` (`event_id`);",
         "CREATE INDEX `calendar_invite_tombstones_user_idx` ON `calendar_invite_tombstones` (`user_id`);",
@@ -880,9 +880,9 @@
         "ALTER TABLE `messages` ADD `sender_address` text;",
         "CREATE INDEX `messages_category_page_idx` ON `messages` (`mailbox_id`,`category`,`status`,`folder_id`,`created_at` DESC,`id` DESC);",
         "CREATE INDEX `messages_category_count_idx` ON `messages` (`mailbox_id`,`category`,`folder_id`,`direction`,`status`,`read`,`snoozed_until`);",
-        "CREATE TABLE `mailbox_promotion_settings` (\n\t`mailbox_id` text PRIMARY KEY NOT NULL,\n\t`mode` text DEFAULT 'off' NOT NULL,\n\t`backfill_status` text DEFAULT 'idle' NOT NULL,\n\t`backfill_cursor` text,\n\t`backfill_scanned` integer DEFAULT 0 NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `mailbox_promotion_settings` (\r\n\t`mailbox_id` text PRIMARY KEY NOT NULL,\r\n\t`mode` text DEFAULT 'off' NOT NULL,\r\n\t`backfill_status` text DEFAULT 'idle' NOT NULL,\r\n\t`backfill_cursor` text,\r\n\t`backfill_scanned` integer DEFAULT 0 NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE INDEX `mailbox_promotion_settings_backfill_idx` ON `mailbox_promotion_settings` (`backfill_status`);",
-        "CREATE TABLE `mailbox_sender_preferences` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`mailbox_id` text NOT NULL,\n\t`sender_address` text NOT NULL,\n\t`category_override` text,\n\t`unsubscribed_at` integer,\n\t`updated_by_user_id` text,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`updated_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `mailbox_sender_preferences` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`sender_address` text NOT NULL,\r\n\t`category_override` text,\r\n\t`unsubscribed_at` integer,\r\n\t`updated_by_user_id` text,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`updated_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE UNIQUE INDEX `mailbox_sender_preferences_mailbox_sender_idx` ON `mailbox_sender_preferences` (`mailbox_id`,`sender_address`);",
         "CREATE INDEX `mailbox_sender_preferences_updated_by_idx` ON `mailbox_sender_preferences` (`updated_by_user_id`);"
       ]
@@ -913,27 +913,27 @@
     {
       "name": "0098_dav_storage.sql",
       "statements": [
-        "CREATE TABLE `dav_collections` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`display_name` text,\n\t`color` text,\n\t`description` text,\n\t`sort_order` integer,\n\t`dead_props` text DEFAULT '{}' NOT NULL,\n\t`seeded_at` integer,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `dav_collections` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`kind` text NOT NULL,\r\n\t`display_name` text,\r\n\t`color` text,\r\n\t`description` text,\r\n\t`sort_order` integer,\r\n\t`dead_props` text DEFAULT '{}' NOT NULL,\r\n\t`seeded_at` integer,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE INDEX `dav_collections_user_idx` ON `dav_collections` (`user_id`);",
-        "CREATE TABLE `dav_calendar_objects` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`collection_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`uid` text NOT NULL,\n\t`body` text,\n\t`rows_hash` text,\n\t`size` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`id`) REFERENCES `calendar_events`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `dav_calendar_objects` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`collection_id` text NOT NULL,\r\n\t`name` text NOT NULL,\r\n\t`uid` text NOT NULL,\r\n\t`body` text,\r\n\t`rows_hash` text,\r\n\t`size` integer NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`id`) REFERENCES `calendar_events`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `dav_calendar_objects_name_idx` ON `dav_calendar_objects` (`collection_id`,`name`);",
         "CREATE UNIQUE INDEX `dav_calendar_objects_uid_idx` ON `dav_calendar_objects` (`collection_id`,`uid`);",
         "CREATE INDEX `dav_calendar_objects_user_idx` ON `dav_calendar_objects` (`user_id`);",
-        "CREATE TABLE `dav_cards` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`collection_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`uid` text NOT NULL,\n\t`body` text NOT NULL,\n\t`version` text NOT NULL,\n\t`fn` text DEFAULT '' NOT NULL,\n\t`emails` text DEFAULT '[]' NOT NULL,\n\t`size` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `dav_cards` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`collection_id` text NOT NULL,\r\n\t`name` text NOT NULL,\r\n\t`uid` text NOT NULL,\r\n\t`body` text NOT NULL,\r\n\t`version` text NOT NULL,\r\n\t`fn` text DEFAULT '' NOT NULL,\r\n\t`emails` text DEFAULT '[]' NOT NULL,\r\n\t`size` integer NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `dav_cards_name_idx` ON `dav_cards` (`collection_id`,`name`);",
         "CREATE UNIQUE INDEX `dav_cards_uid_idx` ON `dav_cards` (`collection_id`,`uid`);",
         "CREATE INDEX `dav_cards_user_idx` ON `dav_cards` (`user_id`);",
-        "CREATE TABLE `dav_changes` (\n\t`seq` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`collection_id` text NOT NULL,\n\t`object_key` text NOT NULL,\n\t`change_type` text NOT NULL,\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL\n);",
+        "CREATE TABLE `dav_changes` (\r\n\t`seq` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\r\n\t`collection_id` text NOT NULL,\r\n\t`object_key` text NOT NULL,\r\n\t`change_type` text NOT NULL,\r\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL\r\n);",
         "CREATE INDEX `dav_changes_collection_seq_idx` ON `dav_changes` (`collection_id`,`seq`);",
         "CREATE INDEX `dav_changes_object_idx` ON `dav_changes` (`collection_id`,`object_key`,`seq`);",
-        "CREATE TABLE `dav_sync_state` (\n\t`collection_id` text PRIMARY KEY NOT NULL,\n\t`epoch` text NOT NULL,\n\t`floor` integer DEFAULT 0 NOT NULL\n);",
-        "CREATE TRIGGER `dav_changes_calendar_events_ai` AFTER INSERT ON `calendar_events` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES ('cal:' || NEW.user_id, NEW.id, 'created');\nEND;",
-        "CREATE TRIGGER `dav_changes_calendar_events_au` AFTER UPDATE ON `calendar_events`\nWHEN OLD.user_id <> NEW.user_id OR OLD.mailbox_id IS NOT NEW.mailbox_id OR OLD.title IS NOT NEW.title OR OLD.description IS NOT NEW.description OR OLD.location IS NOT NEW.location OR OLD.attendees IS NOT NEW.attendees OR OLD.color IS NOT NEW.color OR OLD.repeat IS NOT NEW.repeat OR OLD.repeat_days IS NOT NEW.repeat_days OR OLD.excluded_occurrences IS NOT NEW.excluded_occurrences OR OLD.time_zone IS NOT NEW.time_zone OR OLD.response_status IS NOT NEW.response_status OR OLD.invite_message_id IS NOT NEW.invite_message_id OR OLD.invite_sender IS NOT NEW.invite_sender OR OLD.attendee_responses IS NOT NEW.attendee_responses OR OLD.repeat_anchor_day IS NOT NEW.repeat_anchor_day OR OLD.repeat_until IS NOT NEW.repeat_until OR OLD.starts_at IS NOT NEW.starts_at OR OLD.ends_at IS NOT NEW.ends_at OR OLD.reminder_minutes IS NOT NEW.reminder_minutes OR OLD.invite_sequence IS NOT NEW.invite_sequence OR OLD.event_sequence IS NOT NEW.event_sequence OR OLD.repeat_interval IS NOT NEW.repeat_interval OR OLD.repeat_weekday IS NOT NEW.repeat_weekday OR OLD.repeat_week IS NOT NEW.repeat_week OR OLD.updated_at IS NOT NEW.updated_at BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tSELECT 'cal:' || OLD.user_id, OLD.id, 'destroyed' WHERE OLD.user_id <> NEW.user_id;\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tVALUES ('cal:' || NEW.user_id, NEW.id, CASE WHEN OLD.user_id <> NEW.user_id THEN 'created' ELSE 'updated' END);\nEND;",
-        "CREATE TRIGGER `dav_changes_calendar_events_ad` AFTER DELETE ON `calendar_events` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES ('cal:' || OLD.user_id, OLD.id, 'destroyed');\nEND;",
-        "CREATE TRIGGER `dav_changes_cards_ai` AFTER INSERT ON `dav_cards` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (NEW.collection_id, NEW.id, 'created');\nEND;",
-        "CREATE TRIGGER `dav_changes_cards_au` AFTER UPDATE ON `dav_cards`\nWHEN OLD.collection_id <> NEW.collection_id OR OLD.name IS NOT NEW.name OR OLD.uid IS NOT NEW.uid OR OLD.body IS NOT NEW.body OR OLD.version IS NOT NEW.version OR OLD.fn IS NOT NEW.fn OR OLD.emails IS NOT NEW.emails OR OLD.size IS NOT NEW.size OR OLD.updated_at IS NOT NEW.updated_at BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tSELECT OLD.collection_id, OLD.id, 'destroyed' WHERE OLD.collection_id <> NEW.collection_id;\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tVALUES (NEW.collection_id, NEW.id, CASE WHEN OLD.collection_id <> NEW.collection_id THEN 'created' ELSE 'updated' END);\nEND;",
-        "CREATE TRIGGER `dav_changes_cards_ad` AFTER DELETE ON `dav_cards` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (OLD.collection_id, OLD.id, 'destroyed');\nEND;",
-        "INSERT INTO dav_changes (collection_id, object_key, change_type)\nSELECT 'cal:' || user_id, id, 'created' FROM calendar_events ORDER BY created_at, id;"
+        "CREATE TABLE `dav_sync_state` (\r\n\t`collection_id` text PRIMARY KEY NOT NULL,\r\n\t`epoch` text NOT NULL,\r\n\t`floor` integer DEFAULT 0 NOT NULL\r\n);",
+        "CREATE TRIGGER `dav_changes_calendar_events_ai` AFTER INSERT ON `calendar_events` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES ('cal:' || NEW.user_id, NEW.id, 'created');\r\nEND;",
+        "CREATE TRIGGER `dav_changes_calendar_events_au` AFTER UPDATE ON `calendar_events`\r\nWHEN OLD.user_id <> NEW.user_id OR OLD.mailbox_id IS NOT NEW.mailbox_id OR OLD.title IS NOT NEW.title OR OLD.description IS NOT NEW.description OR OLD.location IS NOT NEW.location OR OLD.attendees IS NOT NEW.attendees OR OLD.color IS NOT NEW.color OR OLD.repeat IS NOT NEW.repeat OR OLD.repeat_days IS NOT NEW.repeat_days OR OLD.excluded_occurrences IS NOT NEW.excluded_occurrences OR OLD.time_zone IS NOT NEW.time_zone OR OLD.response_status IS NOT NEW.response_status OR OLD.invite_message_id IS NOT NEW.invite_message_id OR OLD.invite_sender IS NOT NEW.invite_sender OR OLD.attendee_responses IS NOT NEW.attendee_responses OR OLD.repeat_anchor_day IS NOT NEW.repeat_anchor_day OR OLD.repeat_until IS NOT NEW.repeat_until OR OLD.starts_at IS NOT NEW.starts_at OR OLD.ends_at IS NOT NEW.ends_at OR OLD.reminder_minutes IS NOT NEW.reminder_minutes OR OLD.invite_sequence IS NOT NEW.invite_sequence OR OLD.event_sequence IS NOT NEW.event_sequence OR OLD.repeat_interval IS NOT NEW.repeat_interval OR OLD.repeat_weekday IS NOT NEW.repeat_weekday OR OLD.repeat_week IS NOT NEW.repeat_week OR OLD.updated_at IS NOT NEW.updated_at BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tSELECT 'cal:' || OLD.user_id, OLD.id, 'destroyed' WHERE OLD.user_id <> NEW.user_id;\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tVALUES ('cal:' || NEW.user_id, NEW.id, CASE WHEN OLD.user_id <> NEW.user_id THEN 'created' ELSE 'updated' END);\r\nEND;",
+        "CREATE TRIGGER `dav_changes_calendar_events_ad` AFTER DELETE ON `calendar_events` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES ('cal:' || OLD.user_id, OLD.id, 'destroyed');\r\nEND;",
+        "CREATE TRIGGER `dav_changes_cards_ai` AFTER INSERT ON `dav_cards` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (NEW.collection_id, NEW.id, 'created');\r\nEND;",
+        "CREATE TRIGGER `dav_changes_cards_au` AFTER UPDATE ON `dav_cards`\r\nWHEN OLD.collection_id <> NEW.collection_id OR OLD.name IS NOT NEW.name OR OLD.uid IS NOT NEW.uid OR OLD.body IS NOT NEW.body OR OLD.version IS NOT NEW.version OR OLD.fn IS NOT NEW.fn OR OLD.emails IS NOT NEW.emails OR OLD.size IS NOT NEW.size OR OLD.updated_at IS NOT NEW.updated_at BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tSELECT OLD.collection_id, OLD.id, 'destroyed' WHERE OLD.collection_id <> NEW.collection_id;\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tVALUES (NEW.collection_id, NEW.id, CASE WHEN OLD.collection_id <> NEW.collection_id THEN 'created' ELSE 'updated' END);\r\nEND;",
+        "CREATE TRIGGER `dav_changes_cards_ad` AFTER DELETE ON `dav_cards` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (OLD.collection_id, OLD.id, 'destroyed');\r\nEND;",
+        "INSERT INTO dav_changes (collection_id, object_key, change_type)\r\nSELECT 'cal:' || user_id, id, 'created' FROM calendar_events ORDER BY created_at, id;"
       ]
     },
     {
@@ -943,7 +943,7 @@
         "ALTER TABLE `app_settings` ADD `resend_events_webhook_id` text;",
         "ALTER TABLE `app_settings` ADD `resend_events_webhook_secret` text;",
         "ALTER TABLE `app_settings` ADD `ses_feedback` text;",
-        "CREATE TABLE `email_suppressions` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`email` text NOT NULL,\n\t`reason` text NOT NULL,\n\t`source` text NOT NULL,\n\t`detail` text,\n\t`confirmed` integer DEFAULT true NOT NULL,\n\t`evidence_ref` text,\n\t`event_count` integer DEFAULT 1 NOT NULL,\n\t`first_event_at` integer NOT NULL,\n\t`last_event_at` integer NOT NULL,\n\t`created_by_user_id` text,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `email_suppressions` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`email` text NOT NULL,\r\n\t`reason` text NOT NULL,\r\n\t`source` text NOT NULL,\r\n\t`detail` text,\r\n\t`confirmed` integer DEFAULT true NOT NULL,\r\n\t`evidence_ref` text,\r\n\t`event_count` integer DEFAULT 1 NOT NULL,\r\n\t`first_event_at` integer NOT NULL,\r\n\t`last_event_at` integer NOT NULL,\r\n\t`created_by_user_id` text,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE UNIQUE INDEX `email_suppressions_domain_email_idx` ON `email_suppressions` (`domain_id`,`email`);",
         "CREATE INDEX `email_suppressions_created_by_idx` ON `email_suppressions` (`created_by_user_id`);"
       ]
@@ -951,15 +951,15 @@
     {
       "name": "0100_dmarc_reports.sql",
       "statements": [
-        "CREATE TABLE `domain_deliverability` (\n\t`domain_id` text PRIMARY KEY NOT NULL,\n\t`reports_enabled` integer DEFAULT false NOT NULL,\n\t`reports_enabled_at` integer,\n\t`alert_email` integer DEFAULT false NOT NULL,\n\t`last_report_at` integer,\n\t`updated_at` integer NOT NULL,\n\t`dmarc_created_record` text,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
-        "CREATE TABLE `deliverability_reports` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`report_key` text NOT NULL,\n\t`reporter_org` text,\n\t`reporter_email` text,\n\t`external_report_id` text,\n\t`date_begin` integer,\n\t`date_end` integer,\n\t`policy_p` text,\n\t`policy_pct` integer,\n\t`record_count` integer DEFAULT 0 NOT NULL,\n\t`message_count` integer DEFAULT 0 NOT NULL,\n\t`authenticated` integer DEFAULT false NOT NULL,\n\t`sender_domain` text,\n\t`verified_reporter` integer DEFAULT false NOT NULL,\n\t`stats_rows` integer DEFAULT 0 NOT NULL,\n\t`status` text DEFAULT 'processing' NOT NULL,\n\t`error` text,\n\t`received_at` integer NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `domain_deliverability` (\r\n\t`domain_id` text PRIMARY KEY NOT NULL,\r\n\t`reports_enabled` integer DEFAULT false NOT NULL,\r\n\t`reports_enabled_at` integer,\r\n\t`alert_email` integer DEFAULT false NOT NULL,\r\n\t`last_report_at` integer,\r\n\t`updated_at` integer NOT NULL,\r\n\t`dmarc_created_record` text,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `deliverability_reports` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`report_key` text NOT NULL,\r\n\t`reporter_org` text,\r\n\t`reporter_email` text,\r\n\t`external_report_id` text,\r\n\t`date_begin` integer,\r\n\t`date_end` integer,\r\n\t`policy_p` text,\r\n\t`policy_pct` integer,\r\n\t`record_count` integer DEFAULT 0 NOT NULL,\r\n\t`message_count` integer DEFAULT 0 NOT NULL,\r\n\t`authenticated` integer DEFAULT false NOT NULL,\r\n\t`sender_domain` text,\r\n\t`verified_reporter` integer DEFAULT false NOT NULL,\r\n\t`stats_rows` integer DEFAULT 0 NOT NULL,\r\n\t`status` text DEFAULT 'processing' NOT NULL,\r\n\t`error` text,\r\n\t`received_at` integer NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `deliverability_reports_domain_key_idx` ON `deliverability_reports` (`domain_id`,`report_key`);",
         "CREATE INDEX `deliverability_reports_domain_received_idx` ON `deliverability_reports` (`domain_id`,`received_at`);",
         "CREATE INDEX `deliverability_reports_received_idx` ON `deliverability_reports` (`received_at`);",
-        "CREATE TABLE `dmarc_daily_stats` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`day` text NOT NULL,\n\t`row_key` text NOT NULL,\n\t`source_ip` text NOT NULL,\n\t`source_host` text,\n\t`reporter_org` text NOT NULL,\n\t`header_from` text NOT NULL,\n\t`disposition` text NOT NULL,\n\t`dkim_aligned` integer NOT NULL,\n\t`spf_aligned` integer NOT NULL,\n\t`message_count` integer DEFAULT 0 NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `dmarc_daily_stats` (\r\n\t`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`day` text NOT NULL,\r\n\t`row_key` text NOT NULL,\r\n\t`source_ip` text NOT NULL,\r\n\t`source_host` text,\r\n\t`reporter_org` text NOT NULL,\r\n\t`header_from` text NOT NULL,\r\n\t`disposition` text NOT NULL,\r\n\t`dkim_aligned` integer NOT NULL,\r\n\t`spf_aligned` integer NOT NULL,\r\n\t`message_count` integer DEFAULT 0 NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `dmarc_daily_stats_domain_day_key_idx` ON `dmarc_daily_stats` (`domain_id`,`day`,`row_key`);",
         "CREATE INDEX `dmarc_daily_stats_day_idx` ON `dmarc_daily_stats` (`day`);",
-        "CREATE TABLE `deliverability_alerts` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`day` text NOT NULL,\n\t`detail` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`acknowledged_at` integer,\n\t`acknowledged_by_user_id` text,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`acknowledged_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\n);",
+        "CREATE TABLE `deliverability_alerts` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`kind` text NOT NULL,\r\n\t`day` text NOT NULL,\r\n\t`detail` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`acknowledged_at` integer,\r\n\t`acknowledged_by_user_id` text,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`acknowledged_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null\r\n);",
         "CREATE UNIQUE INDEX `deliverability_alerts_domain_kind_day_idx` ON `deliverability_alerts` (`domain_id`,`kind`,`day`);",
         "CREATE INDEX `deliverability_alerts_ack_user_idx` ON `deliverability_alerts` (`acknowledged_by_user_id`);"
       ]
@@ -976,7 +976,7 @@
         "ALTER TABLE `domain_deliverability` ADD `mta_sts_verified_at` integer;",
         "ALTER TABLE `domain_deliverability` ADD `mta_sts_retire_after` integer;",
         "ALTER TABLE `deliverability_reports` ADD `kind` text DEFAULT 'dmarc' NOT NULL;",
-        "CREATE TABLE `tls_daily_stats` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`day` text NOT NULL,\n\t`row_key` text NOT NULL,\n\t`reporter_org` text NOT NULL,\n\t`policy_type` text NOT NULL,\n\t`mx_host` text,\n\t`result_type` text NOT NULL,\n\t`success_count` integer DEFAULT 0 NOT NULL,\n\t`failure_count` integer DEFAULT 0 NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `tls_daily_stats` (\r\n\t`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`day` text NOT NULL,\r\n\t`row_key` text NOT NULL,\r\n\t`reporter_org` text NOT NULL,\r\n\t`policy_type` text NOT NULL,\r\n\t`mx_host` text,\r\n\t`result_type` text NOT NULL,\r\n\t`success_count` integer DEFAULT 0 NOT NULL,\r\n\t`failure_count` integer DEFAULT 0 NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `tls_daily_stats_domain_day_key_idx` ON `tls_daily_stats` (`domain_id`,`day`,`row_key`);",
         "CREATE INDEX `tls_daily_stats_day_idx` ON `tls_daily_stats` (`day`);"
       ]
@@ -984,46 +984,80 @@
     {
       "name": "0102_contact_details.sql",
       "statements": [
-        "CREATE TABLE `contact_details` (\n\t`contact_id` text PRIMARY KEY NOT NULL,\n\t`details` text DEFAULT '{}' NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`contact_id`) REFERENCES `contacts`(`id`) ON UPDATE no action ON DELETE cascade\n);"
+        "CREATE TABLE `contact_details` (\r\n\t`contact_id` text PRIMARY KEY NOT NULL,\r\n\t`details` text DEFAULT '{}' NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`contact_id`) REFERENCES `contacts`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
+      ]
+    },
+    {
+      "name": "0103_imap_state.sql",
+      "statements": [
+        "CREATE TABLE `imap_mailbox_state` (\r\n\t`mailbox_id` text PRIMARY KEY NOT NULL,\r\n\t`jmap_seq` integer NOT NULL,\r\n\t`modseq` integer DEFAULT 1 NOT NULL,\r\n\t`updated_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `imap_folder_state` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uidvalidity` integer NOT NULL,\r\n\t`uid_next` integer DEFAULT 1 NOT NULL,\r\n\t`highest_modseq` integer DEFAULT 0 NOT NULL,\r\n\t`initialized_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE UNIQUE INDEX `imap_folder_state_folder_idx` ON `imap_folder_state` (`mailbox_id`,`folder_key`);",
+        "CREATE TABLE `imap_uids` (\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uid` integer NOT NULL,\r\n\t`message_id` text NOT NULL,\r\n\t`modseq` integer NOT NULL,\r\n\t`content_hash` text\r\n);",
+        "CREATE UNIQUE INDEX `imap_uids_uid_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`uid`);",
+        "CREATE UNIQUE INDEX `imap_uids_message_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`message_id`);",
+        "CREATE INDEX `imap_uids_message_id_idx` ON `imap_uids` (`message_id`);",
+        "CREATE INDEX `imap_uids_modseq_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`modseq`);",
+        "CREATE TABLE `imap_message_flags` (\r\n\t`message_id` text PRIMARY KEY NOT NULL,\r\n\t`answered` integer DEFAULT false NOT NULL,\r\n\t`forwarded` integer DEFAULT false NOT NULL,\r\n\t`deleted` integer DEFAULT false NOT NULL,\r\n\t`keywords` text DEFAULT '[]' NOT NULL,\r\n\t`updated_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `imap_expunged` (\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uid` integer NOT NULL,\r\n\t`modseq` integer NOT NULL,\r\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL\r\n);",
+        "CREATE UNIQUE INDEX `imap_expunged_uid_idx` ON `imap_expunged` (`mailbox_id`,`folder_key`,`uid`);",
+        "CREATE INDEX `imap_expunged_modseq_idx` ON `imap_expunged` (`mailbox_id`,`folder_key`,`modseq`);",
+        "CREATE TABLE `imap_message_cache` (\r\n\t`message_id` text PRIMARY KEY NOT NULL,\r\n\t`size` integer NOT NULL,\r\n\t`synth_key` text,\r\n\t`envelope` text NOT NULL,\r\n\t`bodystructure` text NOT NULL,\r\n\t`header_size` integer NOT NULL,\r\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
       ]
     },
     {
       "name": "0103_private_templates.sql",
       "statements": [
-        "INSERT INTO `jmap_changes` (`mailbox_id`, `object_type`, `object_id`, `thread_id`, `change`)\nSELECT `mailbox_id`, 'email', `id`, COALESCE(`thread_id`, `id`), 'hidden' FROM `messages`\nWHERE `status` = 'template' AND NOT `private_draft` AND `mailbox_id` IS NOT NULL;",
+        "INSERT INTO `jmap_changes` (`mailbox_id`, `object_type`, `object_id`, `thread_id`, `change`)\r\nSELECT `mailbox_id`, 'email', `id`, COALESCE(`thread_id`, `id`), 'hidden' FROM `messages`\r\nWHERE `status` = 'template' AND NOT `private_draft` AND `mailbox_id` IS NOT NULL;",
         "UPDATE `messages` SET `private_draft` = 1 WHERE `status` = 'template';"
+      ]
+    },
+    {
+      "name": "0104_imap_expunged_floor.sql",
+      "statements": [
+        "ALTER TABLE `imap_folder_state` ADD `expunged_floor` integer DEFAULT 0 NOT NULL;",
+        "CREATE INDEX `imap_expunged_created_idx` ON `imap_expunged` (`created_at`,`mailbox_id`,`folder_key`,`modseq`);"
       ]
     },
     {
       "name": "0104_primary_domain.sql",
       "statements": [
-        "CREATE TABLE `primary_domain` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);"
+        "CREATE TABLE `primary_domain` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
       ]
     },
     {
       "name": "0105_domain_provider_states.sql",
       "statements": [
-        "CREATE TABLE `domain_provider_states` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`domain_id` text NOT NULL,\n\t`value` text NOT NULL,\n\t`checked_at` integer NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `domain_provider_states` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`value` text NOT NULL,\r\n\t`checked_at` integer NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE INDEX `domain_provider_states_domain_idx` ON `domain_provider_states` (`domain_id`);"
+      ]
+    },
+    {
+      "name": "0105_imap_private_mark.sql",
+      "statements": [
+        "ALTER TABLE `imap_uids` ADD `private_user_id` text;",
+        "ALTER TABLE `imap_expunged` ADD `private_user_id` text;",
+        "UPDATE `imap_uids` SET `private_user_id` = (SELECT COALESCE(`messages`.`user_id`, '') FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`) WHERE EXISTS (SELECT 1 FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`);",
+        "UPDATE `imap_uids` SET `content_hash` = NULL WHERE `content_hash` = 'private';"
       ]
     },
     {
       "name": "0106_domain_deletions.sql",
       "statements": [
-        "CREATE TABLE `domain_deletions` (\n\t`domain_id` text PRIMARY KEY NOT NULL,\n\t`plan` text NOT NULL,\n\t`delete_after` integer NOT NULL,\n\t`started_at` integer,\n\t`error` text,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);"
+        "CREATE TABLE `domain_deletions` (\r\n\t`domain_id` text PRIMARY KEY NOT NULL,\r\n\t`plan` text NOT NULL,\r\n\t`delete_after` integer NOT NULL,\r\n\t`started_at` integer,\r\n\t`error` text,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
       ]
     },
     {
       "name": "0107_mcp_credentials.sql",
       "statements": [
-        "CREATE TABLE `mcp_credentials` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`url` text NOT NULL,\n\t`auth` text DEFAULT 'bearer' NOT NULL,\n\t`header_name` text,\n\t`secret` text,\n\t`encrypted` integer DEFAULT false NOT NULL,\n\t`allowed_tools` text,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `mcp_credentials` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`name` text NOT NULL,\r\n\t`url` text NOT NULL,\r\n\t`auth` text DEFAULT 'bearer' NOT NULL,\r\n\t`header_name` text,\r\n\t`secret` text,\r\n\t`encrypted` integer DEFAULT false NOT NULL,\r\n\t`allowed_tools` text,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE INDEX `mcp_credentials_user_idx` ON `mcp_credentials` (`user_id`);"
       ]
     },
     {
       "name": "0108_add_jmap_query_cache.sql",
       "statements": [
-        "CREATE TABLE `jmap_query_cache` (\n\t`cache_key` text PRIMARY KEY NOT NULL,\n\t`scope` text NOT NULL,\n\t`seq` integer NOT NULL,\n\t`value` text NOT NULL,\n\t`created_at` integer NOT NULL\n);",
+        "CREATE TABLE `jmap_query_cache` (\r\n\t`cache_key` text PRIMARY KEY NOT NULL,\r\n\t`scope` text NOT NULL,\r\n\t`seq` integer NOT NULL,\r\n\t`value` text NOT NULL,\r\n\t`created_at` integer NOT NULL\r\n);",
         "CREATE INDEX `jmap_query_cache_scope_seq_idx` ON `jmap_query_cache` (`scope`,`seq`);"
       ]
     },
@@ -1037,16 +1071,16 @@
     {
       "name": "0110_backup_restore_state.sql",
       "statements": [
-        "CREATE TABLE \"backup_restore_state\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"status\" text NOT NULL,\n\t\"safety_backup_key\" text\n);"
+        "CREATE TABLE \"backup_restore_state\" (\r\n\t\"id\" text PRIMARY KEY NOT NULL,\r\n\t\"status\" text NOT NULL,\r\n\t\"safety_backup_key\" text\r\n);"
       ]
     },
     {
       "name": "0111_conversation_labels.sql",
       "statements": [
-        "CREATE TABLE `conversation_labels` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`folder_id` text NOT NULL,\n\t`mailbox_id` text NOT NULL,\n\t`thread_key` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`folder_id`) REFERENCES `folders`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `conversation_labels` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`folder_id` text NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`thread_key` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`folder_id`) REFERENCES `folders`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE UNIQUE INDEX `conversation_labels_folder_thread_idx` ON `conversation_labels` (`folder_id`,`thread_key`);",
         "CREATE INDEX `conversation_labels_mailbox_thread_idx` ON `conversation_labels` (`mailbox_id`,`thread_key`);",
-        "INSERT INTO `conversation_labels` (`id`, `folder_id`, `mailbox_id`, `thread_key`, `created_at`)\nSELECT 'clbl_' || min(`id`), `folder_id`, `mailbox_id`, coalesce(`thread_id`, `id`), cast(strftime('%s','now') as integer)\nFROM `messages`\nWHERE `folder_id` IS NOT NULL AND `mailbox_id` IS NOT NULL\nGROUP BY `folder_id`, `mailbox_id`, coalesce(`thread_id`, `id`);",
+        "INSERT INTO `conversation_labels` (`id`, `folder_id`, `mailbox_id`, `thread_key`, `created_at`)\r\nSELECT 'clbl_' || min(`id`), `folder_id`, `mailbox_id`, coalesce(`thread_id`, `id`), cast(strftime('%s','now') as integer)\r\nFROM `messages`\r\nWHERE `folder_id` IS NOT NULL AND `mailbox_id` IS NOT NULL\r\nGROUP BY `folder_id`, `mailbox_id`, coalesce(`thread_id`, `id`);",
         "UPDATE `messages` SET `folder_id` = NULL WHERE `folder_id` IS NOT NULL;"
       ]
     },
@@ -1092,9 +1126,9 @@
         "DROP TRIGGER IF EXISTS `dav_changes_calendar_events_ai`;",
         "DROP TRIGGER IF EXISTS `dav_changes_calendar_events_au`;",
         "DROP TRIGGER IF EXISTS `dav_changes_calendar_events_ad`;",
-        "CREATE TRIGGER `dav_changes_calendar_events_ai` AFTER INSERT ON `calendar_events` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tVALUES ('cal:' || NEW.user_id, coalesce(NEW.dav_object_id, NEW.id), CASE WHEN NEW.dav_object_id IS NULL OR NEW.dav_object_id = NEW.id THEN 'created' ELSE 'updated' END);\nEND;",
-        "CREATE TRIGGER `dav_changes_calendar_events_au` AFTER UPDATE ON `calendar_events`\nWHEN OLD.user_id <> NEW.user_id OR OLD.mailbox_id IS NOT NEW.mailbox_id OR OLD.title IS NOT NEW.title OR OLD.description IS NOT NEW.description OR OLD.location IS NOT NEW.location OR OLD.attendees IS NOT NEW.attendees OR OLD.color IS NOT NEW.color OR OLD.repeat IS NOT NEW.repeat OR OLD.repeat_days IS NOT NEW.repeat_days OR OLD.excluded_occurrences IS NOT NEW.excluded_occurrences OR OLD.time_zone IS NOT NEW.time_zone OR OLD.response_status IS NOT NEW.response_status OR OLD.invite_message_id IS NOT NEW.invite_message_id OR OLD.invite_sender IS NOT NEW.invite_sender OR OLD.attendee_responses IS NOT NEW.attendee_responses OR OLD.repeat_anchor_day IS NOT NEW.repeat_anchor_day OR OLD.repeat_until IS NOT NEW.repeat_until OR OLD.starts_at IS NOT NEW.starts_at OR OLD.ends_at IS NOT NEW.ends_at OR OLD.reminder_minutes IS NOT NEW.reminder_minutes OR OLD.invite_sequence IS NOT NEW.invite_sequence OR OLD.event_sequence IS NOT NEW.event_sequence OR OLD.repeat_interval IS NOT NEW.repeat_interval OR OLD.repeat_weekday IS NOT NEW.repeat_weekday OR OLD.repeat_week IS NOT NEW.repeat_week OR OLD.updated_at IS NOT NEW.updated_at OR OLD.rrule IS NOT NEW.rrule OR OLD.recurrence_id IS NOT NEW.recurrence_id OR OLD.dav_object_id IS NOT NEW.dav_object_id OR OLD.all_day IS NOT NEW.all_day BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tSELECT 'cal:' || OLD.user_id, OLD.id, 'destroyed' WHERE OLD.user_id <> NEW.user_id AND (OLD.dav_object_id IS NULL OR OLD.dav_object_id = OLD.id);\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tVALUES ('cal:' || NEW.user_id, coalesce(NEW.dav_object_id, NEW.id), CASE WHEN OLD.user_id <> NEW.user_id AND (NEW.dav_object_id IS NULL OR NEW.dav_object_id = NEW.id) THEN 'created' ELSE 'updated' END);\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tSELECT 'cal:' || OLD.user_id, coalesce(OLD.dav_object_id, OLD.id), 'updated'\n\tWHERE OLD.user_id = NEW.user_id AND coalesce(OLD.dav_object_id, OLD.id) <> coalesce(NEW.dav_object_id, NEW.id);\nEND;",
-        "CREATE TRIGGER `dav_changes_calendar_events_ad` AFTER DELETE ON `calendar_events` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tSELECT 'cal:' || OLD.user_id, OLD.id, 'destroyed' WHERE OLD.dav_object_id IS NULL OR OLD.dav_object_id = OLD.id;\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tSELECT 'cal:' || OLD.user_id, OLD.dav_object_id, 'updated'\n\tWHERE OLD.dav_object_id <> OLD.id AND EXISTS (SELECT 1 FROM calendar_events WHERE id = OLD.dav_object_id);\nEND;"
+        "CREATE TRIGGER `dav_changes_calendar_events_ai` AFTER INSERT ON `calendar_events` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tVALUES ('cal:' || NEW.user_id, coalesce(NEW.dav_object_id, NEW.id), CASE WHEN NEW.dav_object_id IS NULL OR NEW.dav_object_id = NEW.id THEN 'created' ELSE 'updated' END);\r\nEND;",
+        "CREATE TRIGGER `dav_changes_calendar_events_au` AFTER UPDATE ON `calendar_events`\r\nWHEN OLD.user_id <> NEW.user_id OR OLD.mailbox_id IS NOT NEW.mailbox_id OR OLD.title IS NOT NEW.title OR OLD.description IS NOT NEW.description OR OLD.location IS NOT NEW.location OR OLD.attendees IS NOT NEW.attendees OR OLD.color IS NOT NEW.color OR OLD.repeat IS NOT NEW.repeat OR OLD.repeat_days IS NOT NEW.repeat_days OR OLD.excluded_occurrences IS NOT NEW.excluded_occurrences OR OLD.time_zone IS NOT NEW.time_zone OR OLD.response_status IS NOT NEW.response_status OR OLD.invite_message_id IS NOT NEW.invite_message_id OR OLD.invite_sender IS NOT NEW.invite_sender OR OLD.attendee_responses IS NOT NEW.attendee_responses OR OLD.repeat_anchor_day IS NOT NEW.repeat_anchor_day OR OLD.repeat_until IS NOT NEW.repeat_until OR OLD.starts_at IS NOT NEW.starts_at OR OLD.ends_at IS NOT NEW.ends_at OR OLD.reminder_minutes IS NOT NEW.reminder_minutes OR OLD.invite_sequence IS NOT NEW.invite_sequence OR OLD.event_sequence IS NOT NEW.event_sequence OR OLD.repeat_interval IS NOT NEW.repeat_interval OR OLD.repeat_weekday IS NOT NEW.repeat_weekday OR OLD.repeat_week IS NOT NEW.repeat_week OR OLD.updated_at IS NOT NEW.updated_at OR OLD.rrule IS NOT NEW.rrule OR OLD.recurrence_id IS NOT NEW.recurrence_id OR OLD.dav_object_id IS NOT NEW.dav_object_id OR OLD.all_day IS NOT NEW.all_day BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tSELECT 'cal:' || OLD.user_id, OLD.id, 'destroyed' WHERE OLD.user_id <> NEW.user_id AND (OLD.dav_object_id IS NULL OR OLD.dav_object_id = OLD.id);\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tVALUES ('cal:' || NEW.user_id, coalesce(NEW.dav_object_id, NEW.id), CASE WHEN OLD.user_id <> NEW.user_id AND (NEW.dav_object_id IS NULL OR NEW.dav_object_id = NEW.id) THEN 'created' ELSE 'updated' END);\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tSELECT 'cal:' || OLD.user_id, coalesce(OLD.dav_object_id, OLD.id), 'updated'\r\n\tWHERE OLD.user_id = NEW.user_id AND coalesce(OLD.dav_object_id, OLD.id) <> coalesce(NEW.dav_object_id, NEW.id);\r\nEND;",
+        "CREATE TRIGGER `dav_changes_calendar_events_ad` AFTER DELETE ON `calendar_events` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tSELECT 'cal:' || OLD.user_id, OLD.id, 'destroyed' WHERE OLD.dav_object_id IS NULL OR OLD.dav_object_id = OLD.id;\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tSELECT 'cal:' || OLD.user_id, OLD.dav_object_id, 'updated'\r\n\tWHERE OLD.dav_object_id <> OLD.id AND EXISTS (SELECT 1 FROM calendar_events WHERE id = OLD.dav_object_id);\r\nEND;"
       ]
     },
     {
@@ -1103,9 +1137,9 @@
         "ALTER TABLE `dav_changes` ADD `resource_name` text;",
         "DROP TRIGGER IF EXISTS `dav_changes_calendar_events_ad`;",
         "DROP TRIGGER IF EXISTS `dav_changes_cards_ad`;",
-        "CREATE TRIGGER `dav_changes_calendar_events_bd` BEFORE DELETE ON `calendar_events` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type, resource_name)\n\tSELECT 'cal:' || OLD.user_id, OLD.id, 'destroyed', (SELECT name FROM dav_calendar_objects WHERE id = OLD.id) WHERE OLD.dav_object_id IS NULL OR OLD.dav_object_id = OLD.id;\nEND;",
-        "CREATE TRIGGER `dav_changes_calendar_events_ad` AFTER DELETE ON `calendar_events` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\tSELECT 'cal:' || OLD.user_id, OLD.dav_object_id, 'updated'\n\tWHERE OLD.dav_object_id <> OLD.id AND EXISTS (SELECT 1 FROM calendar_events WHERE id = OLD.dav_object_id);\nEND;",
-        "CREATE TRIGGER `dav_changes_cards_ad` AFTER DELETE ON `dav_cards` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type, resource_name) VALUES (OLD.collection_id, OLD.id, 'destroyed', OLD.name);\nEND;",
+        "CREATE TRIGGER `dav_changes_calendar_events_bd` BEFORE DELETE ON `calendar_events` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type, resource_name)\r\n\tSELECT 'cal:' || OLD.user_id, OLD.id, 'destroyed', (SELECT name FROM dav_calendar_objects WHERE id = OLD.id) WHERE OLD.dav_object_id IS NULL OR OLD.dav_object_id = OLD.id;\r\nEND;",
+        "CREATE TRIGGER `dav_changes_calendar_events_ad` AFTER DELETE ON `calendar_events` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type)\r\n\tSELECT 'cal:' || OLD.user_id, OLD.dav_object_id, 'updated'\r\n\tWHERE OLD.dav_object_id <> OLD.id AND EXISTS (SELECT 1 FROM calendar_events WHERE id = OLD.dav_object_id);\r\nEND;",
+        "CREATE TRIGGER `dav_changes_cards_ad` AFTER DELETE ON `dav_cards` BEGIN\r\n\tINSERT INTO dav_changes (collection_id, object_key, change_type, resource_name) VALUES (OLD.collection_id, OLD.id, 'destroyed', OLD.name);\r\nEND;",
         "CREATE INDEX `dav_calendar_objects_user_size_idx` ON `dav_calendar_objects` (`user_id`,`size`);",
         "DROP INDEX `dav_calendar_objects_user_idx`;",
         "CREATE INDEX `dav_cards_user_size_idx` ON `dav_cards` (`user_id`,`size`);",
