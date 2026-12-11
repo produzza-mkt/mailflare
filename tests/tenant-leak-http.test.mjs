@@ -384,6 +384,37 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 			}
 		});
 
+		test("internal, seed, update and backup endpoints answer no 2xx without credentials, on any host", async () => {
+			const probes = [["POST", "/api/seed"], ["GET", "/api/internal/cron/daily"], ["POST", "/api/internal/queue/inbound"], ["POST", "/api/admin/update"], ["POST", "/api/backups"], ["POST", "/api/backups/restore"], ["GET", "/api/backups"], ["GET", "/api/admin/migrations"], ["GET", "/api/queues"], ["GET", "/api/export/messages"]];
+			for (const host of [A.host, B.host, "nowhere.test"]) {
+				for (const [method, path] of probes) {
+					const res = await http(port(), { method, host, path, ...(method === "POST" ? { body: {} } : {}) });
+					assert.ok(res.status >= 300, `${method} ${host}${path} -> ${res.status} ${res.text.slice(0, 200)}`);
+				}
+			}
+		});
+
+		test("search and export in A never return B's mail", async () => {
+			const search = await A.admin.get(`/api/messages?q=${encodeURIComponent("SECRET-BETA")}`);
+			assertNoTrace(search, B, "REST search");
+			const searchOwn = await A.admin.get(`/api/messages?q=${encodeURIComponent("SECRET-ALPHA")}`);
+			assert.match(searchOwn.text, /Collide subject/, "control: A finds its own mail");
+			const session = (await http(port(), { host: A.host, path: "/.well-known/jmap", headers: basic(`admin@${A.domain}`, A.appPassword) })).json();
+			const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
+			const jmap = await http(port(), {
+				method: "POST",
+				host: A.host,
+				path: "/jmap/api",
+				headers: basic(`admin@${A.domain}`, A.appPassword),
+				body: { using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/query", { accountId, filter: { text: "SECRET-BETA" } }, "0"], ["Email/get", { accountId, "#ids": { resultOf: "0", name: "Email/query", path: "/ids" }, properties: ["subject", "preview"] }, "1"]] },
+			});
+			assertNoTrace(jmap, B, "JMAP search");
+			for (const path of [`/api/export/messages?mailboxId=${B.adminMailbox.id}`, `/api/export/messages?mailboxId=${A.adminMailbox.id}`]) {
+				const res = await A.admin.get(path);
+				assertNoTrace(res, B, path);
+			}
+		});
+
 		test("loopback health endpoints with an unregistered Host reveal no tenant", async () => {
 			for (const [host, path] of [["nowhere.test", "/api/setup/status"], ["nowhere.test", "/_mailflare/health"], [A.host, "/_mailflare/health"]]) {
 				const res = await http(port(), { host, path });
