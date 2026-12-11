@@ -46,7 +46,9 @@ function test(selectors) {
 	const chosen = selectors.length ? files.filter((f) => selectors.some((s) => f.startsWith(s))) : files;
 	if (!chosen.length) throw new Error(`no scenario matches ${selectors.join(" ")}`);
 	const started = Date.now();
-	const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-reporter=spec", ...chosen.map((f) => join(E2E_DIR, "tests", f))], { stdio: "inherit", env: { ...process.env, E2E_RUN_DIR: RUN_DIR } });
+	// E2E_TEST_ARGS: extra node --test options, e.g. --test-skip-pattern=Q10 to run part of a long scenario.
+	const extra = (process.env.E2E_TEST_ARGS ?? "").split(" ").filter(Boolean);
+	const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-reporter=spec", ...extra, ...chosen.map((f) => join(E2E_DIR, "tests", f))], { stdio: "inherit", env: { ...process.env, E2E_RUN_DIR: RUN_DIR } });
 	console.log(`scenarios ${chosen.join(", ")} took ${Math.round((Date.now() - started) / 1000)} s`);
 	return result.status ?? 1;
 }
