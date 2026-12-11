@@ -165,6 +165,17 @@ The other direction works with `OIDC_BACKCHANNEL_LOGOUT=1`. When a provider sess
 - Sessions started with a password or passkey are not touched.
 - A logout never suspends anyone. With offboarding on, it moves the account's access check to the next run (see below).
 
+### Step-up and back-channel logout
+
+Confirming a security action with the provider (**Confirm with ...**) re-authenticates there (`prompt=login`), and the provider ends its previous session while doing so, then posts a logout token for the old `sid`. That logout must not end the Mailflare session that is doing the confirmation. So:
+
+- When a confirmation starts, Mailflare marks that web session for 10 minutes (`oidc_sessions.step_up_until`).
+- A logout token for the `sid` of a marked session, for the same account, is held back instead of applied (`logout_deferred_at`, audit event `auth.oidc_backchannel_logout_deferred`).
+- When the confirmation succeeds, the session is bound to the `sid` of the new provider session, the mark and the held logout are dropped, and a later logout of the new provider session ends it as usual.
+- When the confirmation fails, or the 10 minutes pass without it finishing, a held logout is applied: the session ends (the scheduler's "OIDC deferred logouts" job does this for abandoned confirmations, whether or not offboarding is on).
+- A logout by `sub` alone (the user leaving everywhere, or deactivated), and a logout of any other session's `sid`, apply at once, marked or not.
+- A logout for the old `sid` that arrives after the confirmation finished no longer matches the session. One that also names the `sub` is treated as an unknown `sid`, and ends every provider web session of that account, as before.
+
 ## Offboarding
 
 Goal: when someone loses access at the provider (deactivated or deleted there), their Mailflare access ends within a bounded time, on every protocol, without anyone touching Mailflare. And a provider outage or misconfiguration must never lock the company out of its mail.
@@ -264,7 +275,8 @@ How the figures add up:
   | `auth.oidc_reinstated` | A suspension ends (`by`: `provider_sign_in` or `admin`). |
   | `auth.oidc_suspension_held` | The mass-refusal hold is in force. |
   | `auth.oidc_monitoring_lapsed` | A token lapsed, and the account is now unmonitored. |
-  | `auth.oidc_backchannel_logout` | A logout token ended sessions. |
+  | `auth.oidc_backchannel_logout` | A logout token ended sessions (also when a logout held back during a confirmation applies later, `deferred: true`). |
+  | `auth.oidc_backchannel_logout_deferred` | A logout token for a session with a confirmation pending was held back. |
 
 - `GET /api/admin/oidc/accounts` also returns these events (`events`, newest first, the latest 100; `?events=200` for more), with the account's address and, for admin actions, who did it.
 - There is no screen for these yet: the admin audit page lists sign-ins and sign-outs only.

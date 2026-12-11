@@ -147,6 +147,50 @@ export async function recordOidcSession(env: CloudflareEnv, userId: string, sess
 	await db.insert(oidcSessions).values({ sessionId: session.id, userId, sid: value }).onConflictDoUpdate({ target: oidcSessions.sessionId, set: { sid: value } });
 }
 
+/** How long a step-up at the provider holds back the logout of the session that started it. */
+export const STEP_UP_LOGOUT_WINDOW_MS = 10 * 60_000;
+
+/**
+ * Fork: a step-up re-authenticates at the provider (`prompt=login`), and the provider then ends its previous session
+ * and sends a back-channel logout for the old `sid`. That must not end the web session doing the step-up: mark it,
+ * for a short window, so `applyBackchannelLogout` holds such a logout back (docs/sso-oidc.md, "Step-up and
+ * back-channel logout"). A session without an `oidc_sessions` row is not a provider session: nothing to do.
+ */
+export async function markStepUpPending(env: CloudflareEnv, sessionHash: string, now = new Date()): Promise<void> {
+	const db = getDb(env);
+	const [session] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.tokenHash, sessionHash)).limit(1);
+	if (!session) return;
+	await db.update(oidcSessions).set({ stepUpUntil: new Date(now.getTime() + STEP_UP_LOGOUT_WINDOW_MS), logoutDeferredAt: null }).where(eq(oidcSessions.sessionId, session.id));
+}
+
+/**
+ * The step-up succeeded: the session now belongs to the provider session the step-up created (`sid` of the new ID
+ * token, or none when it carried none, so a late logout for the old `sid` cannot match it), and the hold is over.
+ */
+export async function finishStepUpSession(env: CloudflareEnv, sessionHash: string, sid: unknown): Promise<void> {
+	const db = getDb(env);
+	const [session] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.tokenHash, sessionHash)).limit(1);
+	if (!session) return;
+	const value = typeof sid === "string" && sid.length > 0 && sid.length <= 191 ? sid : null;
+	await db.update(oidcSessions).set({ sid: value, stepUpUntil: null, logoutDeferredAt: null }).where(eq(oidcSessions.sessionId, session.id));
+}
+
+/**
+ * The step-up failed or was abandoned. A logout that was held back during it now applies (the session is deleted);
+ * otherwise the hold simply ends. Returns whether the session was deleted.
+ */
+export async function abandonStepUpSession(env: CloudflareEnv, sessionHash: string): Promise<boolean> {
+	const db = getDb(env);
+	const [session] = await db.select({ id: sessions.id, deferred: oidcSessions.logoutDeferredAt }).from(sessions).innerJoin(oidcSessions, eq(oidcSessions.sessionId, sessions.id)).where(eq(sessions.tokenHash, sessionHash)).limit(1);
+	if (!session) return false;
+	if (session.deferred) {
+		await db.delete(sessions).where(eq(sessions.id, session.id));
+		return true;
+	}
+	await db.update(oidcSessions).set({ stepUpUntil: null }).where(eq(oidcSessions.sessionId, session.id));
+	return false;
+}
+
 /**
  * After a provider sign-in or step-up that proved the identity: the provider vouches for the account right now, so a
  * pending refusal is cleared and the check starts again from a fresh token (when the provider sent one).
