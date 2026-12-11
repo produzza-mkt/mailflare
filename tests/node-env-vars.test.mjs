@@ -33,6 +33,7 @@ test("the Node runtime env carries the documented variables, including the signe
 	t.after(() => {
 		for (const queue of [runtime.inboundQueue, runtime.outboundQueue, runtime.agentQueue]) queue.stop();
 		runtime.database?.db.close();
+		runtime.queueStore.close();
 		for (const key of Object.keys(forwarded)) delete process.env[key];
 		Object.assign(process.env, saved);
 		rmSync(dataDir, { recursive: true, force: true });
