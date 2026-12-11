@@ -147,7 +147,7 @@ Migrations run at startup. If one fails, the container exits; see the logs. To r
 | --- | --- |
 | Backups | Daily at 02:00 UTC and from the Backups page, into `/data/blobs/backups`. Back up the whole volume for a full copy. |
 | Logs | `docker compose logs -f mailflare` |
-| Queues | **Jobs live in memory and are lost on restart.** Unsent scheduled and undo-send mail is not sent. Incoming mail whose job is lost stays unparsed, and its raw file is deleted after 24 hours by the nightly cleanup. |
+| Queues | Jobs are stored in `/data/queue.sqlite` and survive restarts and crashes. On stop, running jobs get a few seconds to finish; anything unfinished runs again at the next start, so a job can occasionally run twice. A job that still fails after 3 retries (10 s apart) is kept there as `failed` with its error for 30 days (at most 1,000 per queue), and incoming mail whose job failed is also copied to `/data/blobs/dead/`. To retry failed jobs after fixing the cause, run `docker compose exec mailflare node -e "new (require('better-sqlite3'))('/data/queue.sqlite').exec(\"UPDATE jobs SET state='pending', attempts=0, error=NULL, run_at=0 WHERE state='failed'\")"` and restart the container. The raw file of a failed incoming message is removed from `inbound/` a day later by the nightly cleanup; after that, copy it back from `dead/` to `inbound/` (same file name) before retrying. An IMAP import's pending jobs carry its IMAP password; it is removed from a job that is kept as failed. |
 
 ## Configuration reference
 

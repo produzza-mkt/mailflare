@@ -6,6 +6,7 @@ import { WebSocketServer } from "ws";
 import { getUserAndSessionId } from "@/lib/auth/session";
 import { getSessionTokenFromRequest } from "@/lib/realtime/utils";
 import { processInboundMessage } from "@/lib/email/inbound";
+import { deadLetterInboundMail } from "@/lib/email/dead-letter";
 import { processAgentDraftJob } from "@/lib/agent/jobs/utils";
 import { processOutboundQueue, type OutboundQueueMessage } from "@/lib/email/send";
 import { processWebhookRetry, type WebhookRetryMessage } from "@/lib/email/webhooks";
@@ -44,6 +45,14 @@ async function main() {
 
 	runtime.inboundQueue.setConsumer(async (body) => {
 		if (isInboundQueueMessage(body)) await processInboundMessage(env, body);
+	}, {
+		// As on Workers (settleInboundFailure): the raw sweeper deletes unreferenced inbound/ mail after a day, so
+		// a job that runs out of retries keeps a copy under dead/ for whoever requeues or restores it.
+		onExhausted: async (body, error) => {
+			if (!isInboundQueueMessage(body)) return;
+			const key = await deadLetterInboundMail(env, body, error);
+			console.error(key ? "Inbound mail dead-lettered" : "Inbound mail to dead-letter is missing from storage", { rawR2Key: body.rawR2Key, deadKey: key, recipient: body.to });
+		},
 	});
 	runtime.outboundQueue.setConsumer(async (body) => {
 		if (isWebhookRetryMessage(body)) await processWebhookRetry(env, body as WebhookRetryMessage);
@@ -144,13 +153,18 @@ async function main() {
 	}
 	const stopScheduler = startScheduler(env);
 
+	let shuttingDown = false;
 	const shutdown = () => {
+		// A second signal (Ctrl+C twice) exits at once, as before; unfinished jobs then run again at the next boot.
+		if (shuttingDown) process.exit(0);
+		shuttingDown = true;
 		stopScheduler();
-		runtime.inboundQueue.stop();
-		runtime.outboundQueue.stop();
-		runtime.agentQueue.stop();
-		server.close(() => process.exit(0));
-		setTimeout(() => process.exit(0), 5000).unref();
+		// Running jobs get to finish; pending ones stay in queue.sqlite for the next boot, and a job cut off by
+		// the deadline is delivered again then. The deadline stays under Docker's default 10 s stop grace period.
+		const drained = Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()]);
+		const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+		void Promise.all([drained, closed]).then(() => process.exit(0));
+		setTimeout(() => process.exit(0), 8000).unref();
 	};
 	process.on("SIGTERM", shutdown);
 	process.on("SIGINT", shutdown);
