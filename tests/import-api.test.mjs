@@ -266,3 +266,11 @@ test("every operation has a scope, except whoami", () => {
 		else assert.ok(op.scope, path);
 	}
 });
+
+test("the Docker/Node runtime passes MAILFLARE_IMPORT_API through to the app (tenant config included)", async () => {
+	// Found in the local rehearsal: the switch was classified per tenant but never copied into the runtime env, so
+	// every call answered 404 on Docker. The runtime env is an explicit list; the switch must be on it.
+	const { readFileSync } = await import("node:fs");
+	const source = readFileSync(new URL("../server/runtime/env.ts", import.meta.url), "utf8");
+	assert.match(source, /MAILFLARE_IMPORT_API: optional\("MAILFLARE_IMPORT_API"\)/);
+});

@@ -123,6 +123,8 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime
 		OIDC_OFFBOARDING_AUTO_REINSTATE: optional("OIDC_OFFBOARDING_AUTO_REINSTATE"),
 		OIDC_OFFBOARDING_PRIMARY_ADMIN: optional("OIDC_OFFBOARDING_PRIMARY_ADMIN"),
 		OIDC_BACKCHANNEL_LOGOUT: optional("OIDC_BACKCHANNEL_LOGOUT"),
+		// Fork (docs/import-api.md): the operator import API switch.
+		MAILFLARE_IMPORT_API: optional("MAILFLARE_IMPORT_API"),
 	} as unknown as CloudflareEnv;
 	const storageEnv = withDatabase(withStorage(env));
 	realtime.bindEnv(storageEnv);
