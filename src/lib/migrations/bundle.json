@@ -1166,25 +1166,25 @@
     {
       "name": "9004_oidc_offboarding.sql",
       "statements": [
-        "CREATE TABLE `oidc_identities` (\r\n\t`user_id` text PRIMARY KEY NOT NULL,\r\n\t`issuer` text NOT NULL,\r\n\t`subject` text NOT NULL,\r\n\t`state` text DEFAULT 'active' NOT NULL,\r\n\t`bound_at` integer NOT NULL,\r\n\t`last_sign_in_at` integer,\r\n\t`last_checked_at` integer,\r\n\t`last_ok_at` integer,\r\n\t`check_due_at` integer,\r\n\t`suspect_since` integer,\r\n\t`suspect_count` integer DEFAULT 0 NOT NULL,\r\n\t`suspect_ambiguous` integer DEFAULT false NOT NULL,\r\n\t`indeterminate_at` integer,\r\n\t`logout_at` integer,\r\n\t`suspended_at` integer,\r\n\t`suspended_reason` text,\r\n\t`disabled_by_offboarding` integer DEFAULT false NOT NULL,\r\n\t`last_error` text,\r\n\t`lease_until` integer,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `oidc_identities` (\n\t`user_id` text PRIMARY KEY NOT NULL,\n\t`issuer` text NOT NULL,\n\t`subject` text NOT NULL,\n\t`state` text DEFAULT 'active' NOT NULL,\n\t`bound_at` integer NOT NULL,\n\t`last_sign_in_at` integer,\n\t`last_checked_at` integer,\n\t`last_ok_at` integer,\n\t`check_due_at` integer,\n\t`suspect_since` integer,\n\t`suspect_count` integer DEFAULT 0 NOT NULL,\n\t`suspect_ambiguous` integer DEFAULT false NOT NULL,\n\t`indeterminate_at` integer,\n\t`logout_at` integer,\n\t`suspended_at` integer,\n\t`suspended_reason` text,\n\t`disabled_by_offboarding` integer DEFAULT false NOT NULL,\n\t`last_error` text,\n\t`lease_until` integer,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
         "CREATE UNIQUE INDEX `oidc_identities_subject_idx` ON `oidc_identities` (`issuer`,`subject`);",
         "CREATE INDEX `oidc_identities_state_idx` ON `oidc_identities` (`state`);",
-        "CREATE TABLE `oidc_refresh_tokens` (\r\n\t`user_id` text PRIMARY KEY NOT NULL,\r\n\t`token` text NOT NULL,\r\n\t`version` integer DEFAULT 0 NOT NULL,\r\n\t`obtained_at` integer NOT NULL,\r\n\t`expires_at` integer,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
-        "CREATE TABLE `oidc_sessions` (\r\n\t`session_id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`sid` text,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `oidc_refresh_tokens` (\n\t`user_id` text PRIMARY KEY NOT NULL,\n\t`token` text NOT NULL,\n\t`version` integer DEFAULT 0 NOT NULL,\n\t`obtained_at` integer NOT NULL,\n\t`expires_at` integer,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `oidc_sessions` (\n\t`session_id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`sid` text,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
         "CREATE INDEX `oidc_sessions_sid_idx` ON `oidc_sessions` (`sid`);",
         "CREATE INDEX `oidc_sessions_user_idx` ON `oidc_sessions` (`user_id`);",
-        "CREATE TABLE `oidc_logout_jtis` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`expires_at` integer NOT NULL\r\n);",
+        "CREATE TABLE `oidc_logout_jtis` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`expires_at` integer NOT NULL\n);",
         "CREATE INDEX `oidc_logout_jtis_expires_idx` ON `oidc_logout_jtis` (`expires_at`);"
       ]
     },
     {
       "name": "9005_import_api.sql",
       "statements": [
-        "CREATE TABLE `import_credentials` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`name` text NOT NULL,\r\n\t`prefix` text NOT NULL,\r\n\t`key_sha256` text NOT NULL,\r\n\t`scopes` text NOT NULL,\r\n\t`created_by_user_id` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`expires_at` integer NOT NULL,\r\n\t`revoked_at` integer,\r\n\t`last_used_at` integer,\r\n\t`rate_per_minute` integer DEFAULT 1200 NOT NULL,\r\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `import_credentials` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`name` text NOT NULL,\n\t`prefix` text NOT NULL,\n\t`key_sha256` text NOT NULL,\n\t`scopes` text NOT NULL,\n\t`created_by_user_id` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`expires_at` integer NOT NULL,\n\t`revoked_at` integer,\n\t`last_used_at` integer,\n\t`rate_per_minute` integer DEFAULT 1200 NOT NULL,\n\tFOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
         "CREATE UNIQUE INDEX `import_credentials_key_sha256_idx` ON `import_credentials` (`key_sha256`);",
-        "CREATE TABLE `import_audit` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`credential_id` text NOT NULL,\r\n\t`action` text NOT NULL,\r\n\t`target_user_id` text,\r\n\t`outcome` text NOT NULL,\r\n\t`items` integer DEFAULT 0 NOT NULL,\r\n\t`bytes` integer DEFAULT 0 NOT NULL,\r\n\t`detail` text,\r\n\t`ip` text,\r\n\t`created_at` integer NOT NULL\r\n);",
+        "CREATE TABLE `import_audit` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`credential_id` text NOT NULL,\n\t`action` text NOT NULL,\n\t`target_user_id` text,\n\t`outcome` text NOT NULL,\n\t`items` integer DEFAULT 0 NOT NULL,\n\t`bytes` integer DEFAULT 0 NOT NULL,\n\t`detail` text,\n\t`ip` text,\n\t`created_at` integer NOT NULL\n);",
         "CREATE INDEX `import_audit_credential_idx` ON `import_audit` (`credential_id`,`created_at`);",
-        "CREATE TABLE `import_items` (\r\n\t`source_key` text PRIMARY KEY NOT NULL,\r\n\t`kind` text NOT NULL,\r\n\t`target_id` text NOT NULL,\r\n\t`user_id` text,\r\n\t`bytes` integer DEFAULT 0 NOT NULL,\r\n\t`credential_id` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL\r\n);",
+        "CREATE TABLE `import_items` (\n\t`source_key` text PRIMARY KEY NOT NULL,\n\t`kind` text NOT NULL,\n\t`target_id` text NOT NULL,\n\t`user_id` text,\n\t`bytes` integer DEFAULT 0 NOT NULL,\n\t`credential_id` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
         "CREATE INDEX `import_items_user_kind_idx` ON `import_items` (`user_id`,`kind`);",
         "CREATE INDEX `import_items_target_idx` ON `import_items` (`target_id`);"
       ]
@@ -1192,7 +1192,7 @@
     {
       "name": "9010_outbound_delivery.sql",
       "statements": [
-        "CREATE TABLE `outbound_delivery` (\r\n\t`job_id` text PRIMARY KEY NOT NULL,\r\n\t`message_id` text,\r\n\t`state` text DEFAULT 'pending' NOT NULL,\r\n\t`attempts` integer DEFAULT 0 NOT NULL,\r\n\t`first_attempt_at` integer,\r\n\t`next_attempt_at` integer,\r\n\t`deadline_at` integer,\r\n\t`lease_owner` text,\r\n\t`lease_expires_at` integer,\r\n\t`call_started_at` integer,\r\n\t`ambiguous_since` integer,\r\n\t`ambiguous_provider` text,\r\n\t`last_outcome` text,\r\n\t`last_error` text,\r\n\t`provider` text,\r\n\t`rfc_message_id` text,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`job_id`) REFERENCES `outbound_jobs`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `outbound_delivery` (\n\t`job_id` text PRIMARY KEY NOT NULL,\n\t`message_id` text,\n\t`state` text DEFAULT 'pending' NOT NULL,\n\t`attempts` integer DEFAULT 0 NOT NULL,\n\t`first_attempt_at` integer,\n\t`next_attempt_at` integer,\n\t`deadline_at` integer,\n\t`lease_owner` text,\n\t`lease_expires_at` integer,\n\t`call_started_at` integer,\n\t`ambiguous_since` integer,\n\t`ambiguous_provider` text,\n\t`last_outcome` text,\n\t`last_error` text,\n\t`provider` text,\n\t`rfc_message_id` text,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`job_id`) REFERENCES `outbound_jobs`(`id`) ON UPDATE no action ON DELETE cascade\n);",
         "CREATE INDEX `outbound_delivery_due_idx` ON `outbound_delivery` (`state`,`next_attempt_at`);",
         "CREATE INDEX `outbound_delivery_lease_idx` ON `outbound_delivery` (`state`,`lease_expires_at`);"
       ]
@@ -1200,23 +1200,23 @@
     {
       "name": "9011_outbound_usage.sql",
       "statements": [
-        "CREATE TABLE `outbound_usage` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`period` text NOT NULL,\r\n\t`provider` text NOT NULL,\r\n\t`messages` integer DEFAULT 0 NOT NULL,\r\n\t`recipients` integer DEFAULT 0 NOT NULL,\r\n\t`updated_at` integer NOT NULL\r\n);",
-        "CREATE TABLE `outbound_quota` (\r\n\t`provider` text PRIMARY KEY NOT NULL,\r\n\t`daily_limit` integer,\r\n\t`daily_used` integer,\r\n\t`monthly_limit` integer,\r\n\t`monthly_used` integer,\r\n\t`exhausted_until` integer,\r\n\t`source` text,\r\n\t`observed_at` integer NOT NULL\r\n);",
-        "CREATE TABLE `outbound_alerts` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`provider` text NOT NULL,\r\n\t`scope` text NOT NULL,\r\n\t`period` text NOT NULL,\r\n\t`threshold` integer NOT NULL,\r\n\t`detail` text NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\t`acknowledged_at` integer\r\n);",
+        "CREATE TABLE `outbound_usage` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`period` text NOT NULL,\n\t`provider` text NOT NULL,\n\t`messages` integer DEFAULT 0 NOT NULL,\n\t`recipients` integer DEFAULT 0 NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
+        "CREATE TABLE `outbound_quota` (\n\t`provider` text PRIMARY KEY NOT NULL,\n\t`daily_limit` integer,\n\t`daily_used` integer,\n\t`monthly_limit` integer,\n\t`monthly_used` integer,\n\t`exhausted_until` integer,\n\t`source` text,\n\t`observed_at` integer NOT NULL\n);",
+        "CREATE TABLE `outbound_alerts` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`provider` text NOT NULL,\n\t`scope` text NOT NULL,\n\t`period` text NOT NULL,\n\t`threshold` integer NOT NULL,\n\t`detail` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`acknowledged_at` integer\n);",
         "CREATE INDEX `outbound_alerts_open_idx` ON `outbound_alerts` (`acknowledged_at`,`created_at`);"
       ]
     },
     {
       "name": "9012_outbound_failover.sql",
       "statements": [
-        "CREATE TABLE `domain_sending_fallback` (\r\n\t`domain_id` text PRIMARY KEY NOT NULL,\r\n\t`provider` text NOT NULL,\r\n\t`verified_at` integer NOT NULL,\r\n\t`updated_at` integer NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
-        "CREATE TABLE `outbound_breaker` (\r\n\t`provider` text PRIMARY KEY NOT NULL,\r\n\t`failures` integer DEFAULT 0 NOT NULL,\r\n\t`opens` integer DEFAULT 0 NOT NULL,\r\n\t`open_until` integer,\r\n\t`probe_until` integer,\r\n\t`last_error` text,\r\n\t`updated_at` integer NOT NULL\r\n);"
+        "CREATE TABLE `domain_sending_fallback` (\n\t`domain_id` text PRIMARY KEY NOT NULL,\n\t`provider` text NOT NULL,\n\t`verified_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `outbound_breaker` (\n\t`provider` text PRIMARY KEY NOT NULL,\n\t`failures` integer DEFAULT 0 NOT NULL,\n\t`opens` integer DEFAULT 0 NOT NULL,\n\t`open_until` integer,\n\t`probe_until` integer,\n\t`last_error` text,\n\t`updated_at` integer NOT NULL\n);"
       ]
     },
     {
       "name": "9013_outbound_ceiling.sql",
       "statements": [
-        "CREATE TABLE `outbound_sends` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`user_id` text NOT NULL,\r\n\t`recipients` integer NOT NULL,\r\n\t`created_at` integer NOT NULL,\r\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `outbound_sends` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`recipients` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
         "CREATE INDEX `outbound_sends_created_idx` ON `outbound_sends` (`created_at`);",
         "CREATE INDEX `outbound_sends_user_idx` ON `outbound_sends` (`user_id`,`created_at`);"
       ]

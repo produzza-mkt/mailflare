@@ -743,10 +743,10 @@
     {
       "name": "9004_oidc_offboarding.sql",
       "statements": [
-        "CREATE TABLE \"oidc_identities\" (\r\n\t\"user_id\" text PRIMARY KEY NOT NULL,\r\n\t\"issuer\" text NOT NULL,\r\n\t\"subject\" text NOT NULL,\r\n\t\"state\" text DEFAULT 'active' NOT NULL,\r\n\t\"bound_at\" bigint NOT NULL,\r\n\t\"last_sign_in_at\" bigint,\r\n\t\"last_checked_at\" bigint,\r\n\t\"last_ok_at\" bigint,\r\n\t\"check_due_at\" bigint,\r\n\t\"suspect_since\" bigint,\r\n\t\"suspect_count\" bigint DEFAULT 0 NOT NULL,\r\n\t\"suspect_ambiguous\" boolean DEFAULT false NOT NULL,\r\n\t\"indeterminate_at\" bigint,\r\n\t\"logout_at\" bigint,\r\n\t\"suspended_at\" bigint,\r\n\t\"suspended_reason\" text,\r\n\t\"disabled_by_offboarding\" boolean DEFAULT false NOT NULL,\r\n\t\"last_error\" text,\r\n\t\"lease_until\" bigint\r\n);",
-        "CREATE TABLE \"oidc_refresh_tokens\" (\r\n\t\"user_id\" text PRIMARY KEY NOT NULL,\r\n\t\"token\" text NOT NULL,\r\n\t\"version\" bigint DEFAULT 0 NOT NULL,\r\n\t\"obtained_at\" bigint NOT NULL,\r\n\t\"expires_at\" bigint\r\n);",
-        "CREATE TABLE \"oidc_sessions\" (\r\n\t\"session_id\" text PRIMARY KEY NOT NULL,\r\n\t\"user_id\" text NOT NULL,\r\n\t\"sid\" text,\r\n\t\"created_at\" bigint NOT NULL\r\n);",
-        "CREATE TABLE \"oidc_logout_jtis\" (\r\n\t\"id\" text PRIMARY KEY NOT NULL,\r\n\t\"expires_at\" bigint NOT NULL\r\n);",
+        "CREATE TABLE \"oidc_identities\" (\n\t\"user_id\" text PRIMARY KEY NOT NULL,\n\t\"issuer\" text NOT NULL,\n\t\"subject\" text NOT NULL,\n\t\"state\" text DEFAULT 'active' NOT NULL,\n\t\"bound_at\" bigint NOT NULL,\n\t\"last_sign_in_at\" bigint,\n\t\"last_checked_at\" bigint,\n\t\"last_ok_at\" bigint,\n\t\"check_due_at\" bigint,\n\t\"suspect_since\" bigint,\n\t\"suspect_count\" bigint DEFAULT 0 NOT NULL,\n\t\"suspect_ambiguous\" boolean DEFAULT false NOT NULL,\n\t\"indeterminate_at\" bigint,\n\t\"logout_at\" bigint,\n\t\"suspended_at\" bigint,\n\t\"suspended_reason\" text,\n\t\"disabled_by_offboarding\" boolean DEFAULT false NOT NULL,\n\t\"last_error\" text,\n\t\"lease_until\" bigint\n);",
+        "CREATE TABLE \"oidc_refresh_tokens\" (\n\t\"user_id\" text PRIMARY KEY NOT NULL,\n\t\"token\" text NOT NULL,\n\t\"version\" bigint DEFAULT 0 NOT NULL,\n\t\"obtained_at\" bigint NOT NULL,\n\t\"expires_at\" bigint\n);",
+        "CREATE TABLE \"oidc_sessions\" (\n\t\"session_id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"sid\" text,\n\t\"created_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"oidc_logout_jtis\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"expires_at\" bigint NOT NULL\n);",
         "ALTER TABLE \"oidc_identities\" ADD CONSTRAINT \"oidc_identities_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
         "ALTER TABLE \"oidc_refresh_tokens\" ADD CONSTRAINT \"oidc_refresh_tokens_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
         "ALTER TABLE \"oidc_sessions\" ADD CONSTRAINT \"oidc_sessions_session_id_sessions_id_fk\" FOREIGN KEY (\"session_id\") REFERENCES \"public\".\"sessions\"(\"id\") ON DELETE cascade ON UPDATE no action;",
@@ -761,9 +761,9 @@
     {
       "name": "9005_import_api.sql",
       "statements": [
-        "CREATE TABLE \"import_credentials\" (\r\n\t\"id\" text PRIMARY KEY NOT NULL,\r\n\t\"name\" text NOT NULL,\r\n\t\"prefix\" text NOT NULL,\r\n\t\"key_sha256\" text NOT NULL,\r\n\t\"scopes\" text NOT NULL,\r\n\t\"created_by_user_id\" text NOT NULL,\r\n\t\"created_at\" bigint NOT NULL,\r\n\t\"expires_at\" bigint NOT NULL,\r\n\t\"revoked_at\" bigint,\r\n\t\"last_used_at\" bigint,\r\n\t\"rate_per_minute\" bigint DEFAULT 1200 NOT NULL\r\n);",
-        "CREATE TABLE \"import_audit\" (\r\n\t\"id\" text PRIMARY KEY NOT NULL,\r\n\t\"credential_id\" text NOT NULL,\r\n\t\"action\" text NOT NULL,\r\n\t\"target_user_id\" text,\r\n\t\"outcome\" text NOT NULL,\r\n\t\"items\" bigint DEFAULT 0 NOT NULL,\r\n\t\"bytes\" bigint DEFAULT 0 NOT NULL,\r\n\t\"detail\" text,\r\n\t\"ip\" text,\r\n\t\"created_at\" bigint NOT NULL\r\n);",
-        "CREATE TABLE \"import_items\" (\r\n\t\"source_key\" text PRIMARY KEY NOT NULL,\r\n\t\"kind\" text NOT NULL,\r\n\t\"target_id\" text NOT NULL,\r\n\t\"user_id\" text,\r\n\t\"bytes\" bigint DEFAULT 0 NOT NULL,\r\n\t\"credential_id\" text NOT NULL,\r\n\t\"created_at\" bigint NOT NULL,\r\n\t\"updated_at\" bigint NOT NULL\r\n);",
+        "CREATE TABLE \"import_credentials\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"prefix\" text NOT NULL,\n\t\"key_sha256\" text NOT NULL,\n\t\"scopes\" text NOT NULL,\n\t\"created_by_user_id\" text NOT NULL,\n\t\"created_at\" bigint NOT NULL,\n\t\"expires_at\" bigint NOT NULL,\n\t\"revoked_at\" bigint,\n\t\"last_used_at\" bigint,\n\t\"rate_per_minute\" bigint DEFAULT 1200 NOT NULL\n);",
+        "CREATE TABLE \"import_audit\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"credential_id\" text NOT NULL,\n\t\"action\" text NOT NULL,\n\t\"target_user_id\" text,\n\t\"outcome\" text NOT NULL,\n\t\"items\" bigint DEFAULT 0 NOT NULL,\n\t\"bytes\" bigint DEFAULT 0 NOT NULL,\n\t\"detail\" text,\n\t\"ip\" text,\n\t\"created_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"import_items\" (\n\t\"source_key\" text PRIMARY KEY NOT NULL,\n\t\"kind\" text NOT NULL,\n\t\"target_id\" text NOT NULL,\n\t\"user_id\" text,\n\t\"bytes\" bigint DEFAULT 0 NOT NULL,\n\t\"credential_id\" text NOT NULL,\n\t\"created_at\" bigint NOT NULL,\n\t\"updated_at\" bigint NOT NULL\n);",
         "ALTER TABLE \"import_credentials\" ADD CONSTRAINT \"import_credentials_created_by_user_id_users_id_fk\" FOREIGN KEY (\"created_by_user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
         "CREATE UNIQUE INDEX \"import_credentials_key_sha256_idx\" ON \"import_credentials\" USING btree (\"key_sha256\");",
         "CREATE INDEX \"import_audit_credential_idx\" ON \"import_audit\" USING btree (\"credential_id\",\"created_at\");",
@@ -774,7 +774,7 @@
     {
       "name": "9010_outbound_delivery.sql",
       "statements": [
-        "CREATE TABLE \"outbound_delivery\" (\r\n\t\"job_id\" text PRIMARY KEY NOT NULL,\r\n\t\"message_id\" text,\r\n\t\"state\" text DEFAULT 'pending' NOT NULL,\r\n\t\"attempts\" bigint DEFAULT 0 NOT NULL,\r\n\t\"first_attempt_at\" bigint,\r\n\t\"next_attempt_at\" bigint,\r\n\t\"deadline_at\" bigint,\r\n\t\"lease_owner\" text,\r\n\t\"lease_expires_at\" bigint,\r\n\t\"call_started_at\" bigint,\r\n\t\"ambiguous_since\" bigint,\r\n\t\"ambiguous_provider\" text,\r\n\t\"last_outcome\" text,\r\n\t\"last_error\" text,\r\n\t\"provider\" text,\r\n\t\"rfc_message_id\" text,\r\n\t\"updated_at\" bigint NOT NULL\r\n);",
+        "CREATE TABLE \"outbound_delivery\" (\n\t\"job_id\" text PRIMARY KEY NOT NULL,\n\t\"message_id\" text,\n\t\"state\" text DEFAULT 'pending' NOT NULL,\n\t\"attempts\" bigint DEFAULT 0 NOT NULL,\n\t\"first_attempt_at\" bigint,\n\t\"next_attempt_at\" bigint,\n\t\"deadline_at\" bigint,\n\t\"lease_owner\" text,\n\t\"lease_expires_at\" bigint,\n\t\"call_started_at\" bigint,\n\t\"ambiguous_since\" bigint,\n\t\"ambiguous_provider\" text,\n\t\"last_outcome\" text,\n\t\"last_error\" text,\n\t\"provider\" text,\n\t\"rfc_message_id\" text,\n\t\"updated_at\" bigint NOT NULL\n);",
         "ALTER TABLE \"outbound_delivery\" ADD CONSTRAINT \"outbound_delivery_job_id_outbound_jobs_id_fk\" FOREIGN KEY (\"job_id\") REFERENCES \"public\".\"outbound_jobs\"(\"id\") ON DELETE cascade ON UPDATE no action;",
         "CREATE INDEX \"outbound_delivery_due_idx\" ON \"outbound_delivery\" USING btree (\"state\",\"next_attempt_at\");",
         "CREATE INDEX \"outbound_delivery_lease_idx\" ON \"outbound_delivery\" USING btree (\"state\",\"lease_expires_at\");"
@@ -783,24 +783,24 @@
     {
       "name": "9011_outbound_usage.sql",
       "statements": [
-        "CREATE TABLE \"outbound_usage\" (\r\n\t\"id\" text PRIMARY KEY NOT NULL,\r\n\t\"period\" text NOT NULL,\r\n\t\"provider\" text NOT NULL,\r\n\t\"messages\" bigint DEFAULT 0 NOT NULL,\r\n\t\"recipients\" bigint DEFAULT 0 NOT NULL,\r\n\t\"updated_at\" bigint NOT NULL\r\n);",
-        "CREATE TABLE \"outbound_quota\" (\r\n\t\"provider\" text PRIMARY KEY NOT NULL,\r\n\t\"daily_limit\" bigint,\r\n\t\"daily_used\" bigint,\r\n\t\"monthly_limit\" bigint,\r\n\t\"monthly_used\" bigint,\r\n\t\"exhausted_until\" bigint,\r\n\t\"source\" text,\r\n\t\"observed_at\" bigint NOT NULL\r\n);",
-        "CREATE TABLE \"outbound_alerts\" (\r\n\t\"id\" text PRIMARY KEY NOT NULL,\r\n\t\"provider\" text NOT NULL,\r\n\t\"scope\" text NOT NULL,\r\n\t\"period\" text NOT NULL,\r\n\t\"threshold\" bigint NOT NULL,\r\n\t\"detail\" text NOT NULL,\r\n\t\"created_at\" bigint NOT NULL,\r\n\t\"acknowledged_at\" bigint\r\n);",
+        "CREATE TABLE \"outbound_usage\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"period\" text NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"messages\" bigint DEFAULT 0 NOT NULL,\n\t\"recipients\" bigint DEFAULT 0 NOT NULL,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_quota\" (\n\t\"provider\" text PRIMARY KEY NOT NULL,\n\t\"daily_limit\" bigint,\n\t\"daily_used\" bigint,\n\t\"monthly_limit\" bigint,\n\t\"monthly_used\" bigint,\n\t\"exhausted_until\" bigint,\n\t\"source\" text,\n\t\"observed_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_alerts\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"scope\" text NOT NULL,\n\t\"period\" text NOT NULL,\n\t\"threshold\" bigint NOT NULL,\n\t\"detail\" text NOT NULL,\n\t\"created_at\" bigint NOT NULL,\n\t\"acknowledged_at\" bigint\n);",
         "CREATE INDEX \"outbound_alerts_open_idx\" ON \"outbound_alerts\" USING btree (\"acknowledged_at\",\"created_at\");"
       ]
     },
     {
       "name": "9012_outbound_failover.sql",
       "statements": [
-        "CREATE TABLE \"domain_sending_fallback\" (\r\n\t\"domain_id\" text PRIMARY KEY NOT NULL,\r\n\t\"provider\" text NOT NULL,\r\n\t\"verified_at\" bigint NOT NULL,\r\n\t\"updated_at\" bigint NOT NULL\r\n);",
-        "CREATE TABLE \"outbound_breaker\" (\r\n\t\"provider\" text PRIMARY KEY NOT NULL,\r\n\t\"failures\" bigint DEFAULT 0 NOT NULL,\r\n\t\"opens\" bigint DEFAULT 0 NOT NULL,\r\n\t\"open_until\" bigint,\r\n\t\"probe_until\" bigint,\r\n\t\"last_error\" text,\r\n\t\"updated_at\" bigint NOT NULL\r\n);",
+        "CREATE TABLE \"domain_sending_fallback\" (\n\t\"domain_id\" text PRIMARY KEY NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"verified_at\" bigint NOT NULL,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_breaker\" (\n\t\"provider\" text PRIMARY KEY NOT NULL,\n\t\"failures\" bigint DEFAULT 0 NOT NULL,\n\t\"opens\" bigint DEFAULT 0 NOT NULL,\n\t\"open_until\" bigint,\n\t\"probe_until\" bigint,\n\t\"last_error\" text,\n\t\"updated_at\" bigint NOT NULL\n);",
         "ALTER TABLE \"domain_sending_fallback\" ADD CONSTRAINT \"domain_sending_fallback_domain_id_domains_id_fk\" FOREIGN KEY (\"domain_id\") REFERENCES \"public\".\"domains\"(\"id\") ON DELETE cascade ON UPDATE no action;"
       ]
     },
     {
       "name": "9013_outbound_ceiling.sql",
       "statements": [
-        "CREATE TABLE \"outbound_sends\" (\r\n\t\"id\" text PRIMARY KEY NOT NULL,\r\n\t\"user_id\" text NOT NULL,\r\n\t\"recipients\" bigint NOT NULL,\r\n\t\"created_at\" bigint NOT NULL\r\n);",
+        "CREATE TABLE \"outbound_sends\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"recipients\" bigint NOT NULL,\n\t\"created_at\" bigint NOT NULL\n);",
         "ALTER TABLE \"outbound_sends\" ADD CONSTRAINT \"outbound_sends_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
         "CREATE INDEX \"outbound_sends_created_idx\" ON \"outbound_sends\" USING btree (\"created_at\");",
         "CREATE INDEX \"outbound_sends_user_idx\" ON \"outbound_sends\" USING btree (\"user_id\",\"created_at\");"
