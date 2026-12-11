@@ -59,10 +59,15 @@ export async function runStore(c: ImapConnection, command: ParsedCommand, uidMod
 		guard = { jmapSeq: (await syncedChangeSeq(c.env, c.selected!.mailboxId)) ?? 0, unwritten: new Set() };
 		const current = await modseqsOf(c.env, c.selected!.mailboxId, view.folderKey, rows.map((row) => row.uid), view.userId);
 		modified = rows.filter((row) => (current.get(row.uid) ?? 0) > unchangedSince!);
-		todo = rows.filter((row) => !modified.includes(row));
+		const changed = new Set(modified);
+		todo = rows.filter((row) => !changed.has(row));
 	}
 	const found = new Set(await storeFlags(c.env, c.identity!, c.selected!.mailboxId, view.folderKey, todo.map((row) => row.id), mode, parsed, guard));
-	if (guard?.unwritten.size) modified = rows.filter((row) => modified.includes(row) || guard!.unwritten.has(row.id));
+	if (guard?.unwritten.size) {
+		// Sets, not includes(): a STORE may name up to 20 000 messages, and this runs on the only event loop.
+		const changed = new Set(modified);
+		modified = rows.filter((row) => changed.has(row) || guard!.unwritten.has(row.id));
+	}
 	const done = todo.filter((row) => found.has(row.id) && !guard?.unwritten.has(row.id));
 	// With UNCHANGEDSINCE the new mod-sequence is always reported, also for .SILENT (without the flags).
 	const sent = new Map<number, number>();
