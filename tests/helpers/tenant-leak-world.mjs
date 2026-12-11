@@ -274,7 +274,8 @@ async function bootContainer({ dataDir, env, ports, certDir, tenancy, nodeArgs }
 	run(["cp", certDir, `${name}:/tmp/leakcert`]);
 	const started = run(["start", name]);
 	if (started.status !== 0) throw new Error(`docker start failed: ${started.stderr}`);
-	const log = () => { const r = run(["logs", name]); return `${r.stdout}${r.stderr}`; };
+	// One stream in arrival order (stdout + stderr concatenated would shift every `since(mark)` offset as stdout grows).
+	const log = () => spawnSync(`docker logs ${name} 2>&1`, { shell: true, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).stdout ?? "";
 	const deadline = Date.now() + 120_000;
 	while (!/SMTP submission listening/.test(log())) {
 		if (Date.now() > deadline) throw new Error(`container did not boot in time:\n${log()}`);
