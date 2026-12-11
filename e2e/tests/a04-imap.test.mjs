@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { appMemory, compose, cx, cxJson, memSampler, record, secrets, spawnLive, waitFor, PROJECT, COMPOSE_FILE, RUN_DIR } from "../lib/stack.mjs";
 import { DOMAIN, HOST, adminSession, appPassword, ensureSingle, eventually, inbox, sql, userSession } from "../lib/world.mjs";
 import { login } from "../lib/stack.mjs";
-import { xfail } from "../lib/xfail.mjs";
 import { join } from "node:path";
 
 let USER = `carol@${DOMAIN}`; // replaced per run by a fresh account
@@ -150,6 +149,7 @@ test("A4 IMAP two-client sync, operations, IDLE, concurrency, restart", { timeou
 	const capped = mbsync(key, `/work/mbsync-${tag}-depth50`, ["PipelineDepth 50"]);
 	record("A4", "observed", { part: "mbsync pipelining on >1000 messages", default: deep, pipelineDepth50: capped });
 	assert.equal(capped.exit, 0, `mbsync PipelineDepth 50: ${capped.out}`);
-	await xfail("D-PIPELINE: mbsync default first sync of >1000 messages -> BYE Too many commands queued", "A4", () => assert.equal(deep.exit, 0, deep.out));
+	// D-PIPELINE (fixed): mbsync default pipelining on >1000 messages must complete.
+	assert.equal(deep.exit, 0, deep.out);
 	record("A11", "observed", { part: "during A4 (IMAP sync)", before: memBefore, ...memStats });
 });
