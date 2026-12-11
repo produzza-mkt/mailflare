@@ -59,5 +59,8 @@ test("A10 upgrade upstream -> fork, and the one-way property", { timeout: 1_200_
 	record("A10", "observed", { part: "upstream on migrated volume", containerState: state, httpStatus: http, logs, finalCounts: final, dataIntact: intact });
 	await startApp({ env: singleEnv(), volume: "mfe2e-single", image: FORK, wait: "http" });
 	saveState(keepState);
-	assert.ok(intact, "data intact after the refused downgrade");
+	assert.ok(intact, "data intact after the downgrade attempt");
+	// docs/fork-migrations.md says the upstream image refuses a database with 9xxx ledger rows. Observed: it starts and serves.
+	const { xfail } = await import("../lib/xfail.mjs");
+	await xfail("D-ONEWAY: upstream image starts and serves on a fork-migrated volume (docs say it refuses)", "A10", () => assert.ok(!/^running/.test(state) || http !== 200, JSON.stringify({ state, http })));
 });
