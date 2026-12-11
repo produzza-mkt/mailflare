@@ -27,7 +27,10 @@ async function up() {
 	compose(["run", "--rm", "certs"]);
 	caPem();
 	docker(["volume", "create", "--label", "mfe2e=1", "mfe2e-single"]);
-	compose(["up", "-d", "authentik-db", "authentik-server", "authentik-worker", "caddy", "toxiproxy", "dns", "mailpit", "clients"]);
+	// Server before worker: both mount the fresh akdata volume and both create its /media symlink; started together on
+	// a new volume, one of them fails with "failed to create symlink ... file exists" (seen on a cold start).
+	compose(["up", "-d", "authentik-db", "authentik-server"]);
+	compose(["up", "-d", "authentik-worker", "caddy", "toxiproxy", "dns", "mailpit", "clients"]);
 	await waitForAuthentik();
 	await configureAuthentik();
 	await ensureProviderProxy();

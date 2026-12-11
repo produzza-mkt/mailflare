@@ -43,8 +43,9 @@ MAILFLARE_TENANT_LEAK=1 TENANT_LEAK_DOCKER_IMAGE=mailflare-fork:e2e TENANT_LEAK_
 
 Measured 2026-12-11: fork image build ~10 min (cold), clients image ~3 min, Authentik first boot ~3.5 min.
 Scenarios: A1 <1 min, A2 ~1, A3 ~1, A4 ~15 (300 messages + 130 MB of attachments, then 800 more for D-PIPELINE), A5 ~2.5,
-A6 ~4.5 (up to 15 when the machine is busy), A8 ~6, A9 ~2.5, A10 ~1.5, A11 ~4, A7 ~75 (offboarding checks run every 5
-minutes at the minimum setting), B12-B18 ~4, leak suite (B13) ~4. Whole run (`all`) about 2.5 h on a warm machine.
+A6 ~4.5 (up to 15 when the machine is busy), A8 ~6, A9 ~2.5, A10 ~4.5, A11 ~1-4, A12 <1, A7 ~75 (offboarding checks run every 5
+minutes at the minimum setting), B12-B18 ~4, leak suite (B13) ~4. Whole run (`all`) about 2.5 h on a warm machine. Cold `up` with images present: ~4.5 min; `up` + A1, A2, A6, A12
+from empty volumes: 10.5 min.
 Part of a long scenario: `E2E_TEST_ARGS="--test-skip-pattern=outage|mass" node e2e/run.mjs test a07`.
 
 Order matters for some scenarios: A11 needs the big mailbox from A4; B16-B18 need the tenancy volume of B12. A7 suspends
@@ -80,6 +81,7 @@ Not verifiable here; check by hand against a test install before moving a compan
    third-party servers: expect fetch intervals); Calendar invite from Apple Calendar via SMTP; the CalDAV/CardDAV Apple
    profile download.
 3. **Gmail app (Android/iOS) "other account":** IMAP sync, sending, Bcc-only mail from a list (D-BCC: refused).
-4. **Thunderbird:** autoconfig from `autoconfig.<domain>`; folder subscribe/rename; "Save copy in Sent" off.
+4. **Thunderbird:** autoconfig (A12 fetches and parses the same document and logs in to each advertised server; the
+   real Thunderbird wizard is not exercised); folder subscribe/rename; "Save copy in Sent" off.
 5. Everything: certificate prompts with a real certificate; behaviour after the server restarts; what users see when
    an account is suspended by offboarding (error wording in each app).
