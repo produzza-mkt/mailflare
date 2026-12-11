@@ -43,10 +43,13 @@ MAILFLARE_TENANT_LEAK=1 TENANT_LEAK_DOCKER_IMAGE=mailflare-fork:e2e TENANT_LEAK_
 
 Measured 2026-12-11: fork image build ~10 min (cold), clients image ~3 min, Authentik first boot ~3.5 min.
 Scenarios: A1 <1 min, A2 ~1, A3 ~1, A4 ~15 (300 messages + 130 MB of attachments, then 800 more for D-PIPELINE), A5 ~2.5,
-A6 ~4.5, A8 ~4, A9 ~2.5, A10 ~1.5, A11 ~4, A7 ~60 (offboarding checks run every 5 minutes at the minimum setting),
-B12-B18 ~10, leak suite (B13) see report. Whole run (`all`) about 2 h on a warm machine.
+A6 ~4.5 (up to 15 when the machine is busy), A8 ~6, A9 ~2.5, A10 ~1.5, A11 ~4, A7 ~75 (offboarding checks run every 5
+minutes at the minimum setting), B12-B18 ~4, leak suite (B13) ~4. Whole run (`all`) about 2.5 h on a warm machine.
+Part of a long scenario: `E2E_TEST_ARGS="--test-skip-pattern=outage|mass" node e2e/run.mjs test a07`.
 
-Order matters for some scenarios: A11 needs the big mailbox from A4; B16-B18 need the tenancy volume of B12.
+Order matters for some scenarios: A11 needs the big mailbox from A4; B16-B18 need the tenancy volume of B12. A7 suspends
+SSO accounts and deletes provider tokens on purpose: scenarios after it must not depend on SSO users (A8 sends as a
+password-only user). The app container has no swap (memswap_limit = mem_limit).
 `test` runs files in name order (a07 before a08).
 
 Results: each scenario appends JSON lines to `$E2E_RUN_DIR/results.ndjson` (`pass`, `fail`, `observed`,
@@ -56,7 +59,7 @@ Results: each scenario appends JSON lines to `$E2E_RUN_DIR/results.ndjson` (`pas
 
 `lib/xfail.mjs`: a known defect is asserted as present; the test fails with "unexpected pass" once it is fixed, so the
 marker gets removed. Current markers: D-UNKNOWN (A2), D-BCC, D-INVITE, D-MSGID (A3), D-PIPELINE (A4), D-STEPUP-BCL (A6),
-D-STUCK (A8), D-ONEWAY (A10).
+D-STUCK and D-STUCK-TERM (A8), D-ROTLOST (A7 Q5), D-ONEWAY (A10).
 
 ## Substitutes for real mail apps
 

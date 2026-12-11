@@ -9,6 +9,7 @@ import { ak, deleteUser, ensureUser, events as akEvents, issuerOf, patchProvider
 import { DOMAIN, HOST, adminSession, ensureSingle, eventually, inbox, sql } from "../lib/world.mjs";
 import { oidcListing, probeAll, stateOf } from "../lib/offboarding.mjs";
 import { join } from "node:path";
+import { xfail } from "../lib/xfail.mjs";
 
 const PW = () => secrets().USER_PASSWORD;
 const browser = (args, timeout = 240_000) => cxJson(["node", "/e2e/scripts/browser.mjs", JSON.stringify(args)], { timeout, allowFail: true });
@@ -221,11 +222,17 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		const after = await listingStates(BYSTANDERS);
 		const akLog = docker(["logs", "--since", since, "--until", until, "mfe2e-authentik-server-1"], { allowFail: true });
 		const landed = `${akLog.stdout}${akLog.stderr}`.split("\n").filter((l) => l.includes("/application/o/token/")).map((l) => (l.match(/"status": (\d+)/) ?? [])[1]);
-		const suspended = Object.entries(after).filter(([, s]) => s?.state === "suspended").map(([u]) => u);
+		// Only users that were active when the cut started count (an earlier part may have suspended one on purpose).
+		const activeBefore = Object.keys(after).filter((u) => before[u]?.state === "active");
+		const suspended = activeBefore.filter((u) => after[u]?.state === "suspended");
+		// A refresh whose answer was lost: Authentik rotated (old token revoked), the app kept the old one, so the next
+		// check gets invalid_grant for a person still active at the provider.
+		const lostToken = activeBefore.filter((u) => after[u]?.state !== "active" && /invalid_grant/.test(after[u]?.lastError ?? ""));
 		const access = ctx.creds.sam?.session ? (await web({ host: HOST, path: "/api/auth/me", headers: { Cookie: `ep_session=${ctx.creds.sam.session}` } })).status : null;
-		record("A7", suspended.length === 0 && landed.length > 0 ? "pass" : "fail", { part: "Q5 lost rotation response (limit_data)", minutes: Math.round((Date.now() - t0) / 60000), tokenRequestsThatReachedAuthentik: landed.length, statuses: [...new Set(landed)], before, during, after, suspendedActiveUsers: suspended, samWeb: access });
+		record("A7", suspended.length === 0 && landed.length > 0 ? "pass" : "fail", { part: "Q5 lost rotation response (limit_data)", minutes: Math.round((Date.now() - t0) / 60000), tokenRequestsThatReachedAuthentik: landed.length, statuses: [...new Set(landed)], before, during, after, suspendedActiveUsers: suspended, lostRefreshToken: lostToken, samWeb: access });
 		assert.ok(landed.length > 0, "refresh requests reached Authentik while answers were cut");
 		assert.deepEqual(suspended, [], "no active user suspended after lost rotation responses");
+		await xfail("D-ROTLOST: a lost rotation answer leaves the app with a revoked refresh token (active users turn suspect)", "A7", () => assert.deepEqual(lostToken, [], JSON.stringify(Object.fromEntries(lostToken.map((u) => [u, after[u]])))));
 	});
 
 	await t.test("refresh-token threshold: Authentik answers a refresh without a new refresh token (Q9)", async () => {
