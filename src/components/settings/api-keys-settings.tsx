@@ -24,6 +24,9 @@ import type { ManagedApiKey, McpKeyScope } from "./api-keys-settings-types";
 import { useSecurityStatus } from "./security-status-store";
 import { StepUpDialog } from "./step-up-dialog";
 import { createManagedApiKey, keyPermissions, loadManagedApiKeys, MCP_KEY_SCOPES, revokeManagedApiKey, setMcpKeyOwnSendApproval, STANDARD_KEY_SCOPES } from "./api-keys-settings-utils";
+import { returnedOidcStepUpAction, saveApiKeyOidcDraft, takeApiKeyOidcDraft } from "./api-keys-oidc-draft";
+import { readOidcStepUpReturn, ssoErrorKey } from "@/lib/auth/oidc/client";
+import { authErrorText } from "@/lib/auth/error-messages";
 
 export function ApiKeysSettings() {
 	const headerClass = useSettingsHeaderClass();
@@ -66,13 +69,38 @@ export function ApiKeysSettings() {
 		else void create();
 	}
 
-	async function create(stepUpToken?: string) {
+	// Fork: back from "Confirm with <provider>" (docs/sso-oidc.md): finish the change the page saved before leaving.
+	useEffect(() => {
+		const action = returnedOidcStepUpAction();
+		if (!action) return;
+		const returned = readOidcStepUpReturn(action);
+		const draft = takeApiKeyOidcDraft();
+		if (!returned) return;
+		if ("error" in returned) return void setError(t(ssoErrorKey(returned.error)));
+		if (!draft) return void setError(t("sso.error.expired"));
+		void returned.claim().then(async (stepUpToken) => {
+			if (draft.kind === "create") {
+				setCreateOpen(true);
+				await create(stepUpToken, { name: draft.name, mcpAllowed: draft.mcpAllowed, scopes: draft.scopes as ApiKeyScope[] | McpKeyScope[], mailboxIds: draft.mailboxIds });
+				return;
+			}
+			const key = (await loadManagedApiKeys()).find((item) => item.id === draft.keyId);
+			if (key) await setOwnSendApproval(key, true, stepUpToken);
+		}).catch((cause) => {
+			const code = cause instanceof ClientRequestError ? cause.code : undefined;
+			setError(code === "expired" ? t("sso.error.expired") : authErrorText(code, t, "apiKeys.createFailed"));
+		});
+	// Runs once, on the load the provider returned to.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	async function create(stepUpToken?: string, input = { name: name.trim(), mcpAllowed, scopes: mcpAllowed ? mcpScopes : standardScopes, mailboxIds }) {
 		setBusy(true);
 		setError(null);
 		try {
-			const secret = await createManagedApiKey({ name: name.trim(), mcpAllowed, scopes: mcpAllowed ? mcpScopes : standardScopes, mailboxIds }, stepUpToken);
+			const secret = await createManagedApiKey(input, stepUpToken);
 			setNewKey(secret);
-			setCreatedMcpAllowed(mcpAllowed);
+			setCreatedMcpAllowed(input.mcpAllowed);
 			setCopied(false);
 			setName("");
 			setKeys(await loadManagedApiKeys());
@@ -137,6 +165,7 @@ export function ApiKeysSettings() {
 			description={stepUpForAppPassword ? t("appPasswords.stepUpDescription") : undefined}
 			onOpenChange={setConfirming}
 			onAuthorized={create}
+			oidc={{ onBeforeRedirect: () => saveApiKeyOidcDraft({ kind: "create", name: name.trim(), mcpAllowed, scopes: mcpAllowed ? mcpScopes : standardScopes, mailboxIds }) }}
 		/>
 		{approvalKey && <StepUpDialog
 			open
@@ -149,6 +178,7 @@ export function ApiKeysSettings() {
 			description={t("apiKeys.ownSendApproval.description")}
 			onOpenChange={(open) => { if (!open) setApprovalKey(null); }}
 			onAuthorized={(token) => setOwnSendApproval(approvalKey, true, token)}
+			oidc={{ onBeforeRedirect: () => saveApiKeyOidcDraft({ kind: "approve_own_sends", keyId: approvalKey.id }) }}
 		/>}
 		</div>
 		<p className="text-sm text-neutral-500">{t("apiKeys.description")}</p>

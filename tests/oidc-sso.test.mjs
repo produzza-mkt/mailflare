@@ -666,3 +666,32 @@ test("with OIDC_OFFBOARDING, sign-in asks for offline_access and keeps the refre
 	assert.deepEqual({ ...session }, { user_id: "alice", sid: "authentik-session-1" });
 	assert.equal(identityOf("alice").state, "active");
 });
+
+test("the provider confirmation also covers API keys and MCP key send approval (fork: widened step-up)", async () => {
+	for (const action of ["api_key.create", "mcp_key.approve_own_sends"]) {
+		setup();
+		const started = await startStepUp({ action, returnTo: "/settings/api-keys" });
+		assert.equal(started.response.status, 200, action);
+		provider.idToken = (nonce) => signJwt(baseClaims(nonce, { auth_time: now() }));
+		const response = await callback({ flow: started.flow, state: started.url.searchParams.get("state"), cookies: { ep_session: "sess-alice" } });
+		assert.equal(response.headers.get("Location"), `/settings/api-keys?oidc_step_up=${action}`);
+		const result = cookieValue(response, "ep_oidc_result");
+		const claimed = await app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Authorization: "Bearer sess-alice", Cookie: cookieHeader({ ep_oidc_result: result }) }, body: JSON.stringify({ kind: "step_up", action }) }));
+		const { stepUpToken } = await claimed.json();
+		assert.equal(await app.consumeStepUpGrant({}, { token: stepUpToken, userId: "alice", sessionToken: "sess-alice", action }), true, action);
+	}
+});
+
+test("the API keys page keeps its draft across the provider round trip for ten minutes, and reads the returned action", async () => {
+	const { decodeApiKeyOidcDraft, returnedOidcStepUpAction } = await bundle("api-keys-oidc-draft", `export { decodeApiKeyOidcDraft, returnedOidcStepUpAction } from "./src/components/settings/api-keys-oidc-draft.ts";`);
+	const at = Date.now();
+	const draft = { kind: "create", name: "Script", mcpAllowed: true, scopes: ["mcp:read"], mailboxIds: ["mb-1"], savedAt: at };
+	assert.deepEqual(decodeApiKeyOidcDraft(JSON.stringify(draft), at + 60_000), draft);
+	assert.equal(decodeApiKeyOidcDraft(JSON.stringify(draft), at + 11 * 60_000), null, "expired");
+	assert.equal(decodeApiKeyOidcDraft("{not json", at), null);
+	assert.equal(decodeApiKeyOidcDraft(JSON.stringify({ ...draft, scopes: "mcp:read" }), at), null);
+	assert.deepEqual(decodeApiKeyOidcDraft(JSON.stringify({ kind: "approve_own_sends", keyId: "key-1", savedAt: at }), at), { kind: "approve_own_sends", keyId: "key-1", savedAt: at });
+	assert.equal(returnedOidcStepUpAction("?oidc_step_up=api_key.create"), "api_key.create");
+	assert.equal(returnedOidcStepUpAction("?oidc_step_up_error=wrong_account"), "error");
+	assert.equal(returnedOidcStepUpAction("?tab=1"), null);
+});
