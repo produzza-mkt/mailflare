@@ -14,8 +14,11 @@ const browser = (args, timeout = 240_000) => cxJson(["node", "/e2e/scripts/brows
 /** The SMTP reply code to RCPT TO for an address (port 25), from swaks' transcript. */
 function rcptCode(to) {
 	const r = cx(["swaks", "--server", "mx.e2e.test", "--port", "25", "--to", to, "--from", "x@sender.example", "--quit-after", "RCPT"], { allowFail: true });
-	const codes = [...r.stdout.matchAll(/^\s*<[~*-]*\s+(\d{3})[ -]/gm)].map((m) => Number(m[1]));
-	return codes.at(-1) ?? null;
+	// The reply right after the client's RCPT TO line (the last code in the transcript is QUIT's 221).
+	const lines = r.stdout.split(/\r?\n/);
+	const at = lines.findIndex((l) => /^\s*[~-]>\s*RCPT TO/i.test(l));
+	const reply = at >= 0 ? lines.slice(at + 1).find((l) => /^\s*<[~*-]*\s+\d{3}/.test(l)) : null;
+	return reply ? Number(reply.match(/(\d{3})/)[1]) : null;
 }
 function imapLogin(user, key) { return cxJson(["python3", "/e2e/scripts/imap_tool.py", "login", user, key], { allowFail: true }); }
 const envFileOf = (vars) => Object.entries(vars).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => `${k}=${v}`).join("\n");

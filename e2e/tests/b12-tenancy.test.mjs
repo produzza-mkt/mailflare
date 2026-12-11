@@ -3,16 +3,18 @@
 // listener (imaplib, swaks), crossed credentials, and mail from A to B through A's outbound (the sink), not short-circuited.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appHealth, cx, cxJson, docker, mailpitSearch, rawHttp, record, secrets, web } from "../lib/stack.mjs";
+import { appHealth, compose, cx, cxJson, docker, mailpitSearch, rawHttp, record, secrets, web } from "../lib/stack.mjs";
 import { TENANTS, bootTenancy, seedTenant, tcli, tenantAdmin } from "../lib/tenancy.mjs";
 import { appPassword, eventually, inbox } from "../lib/world.mjs";
 
 test("B12 tenants by CLI, setup links in a browser, health", { timeout: 900_000 }, async () => {
+	compose(["rm", "-sf", "app"], { allowFail: true }); // the volume cannot be removed while a container uses it
 	docker(["volume", "rm", "-f", "mfe2e-tenancy"], { allowFail: true });
 	const boot = await bootTenancy();
 	const healthWithTenants = appHealth();
 	const list = tcli(["list"]).out;
-	const unknown = await web({ host: "nobody.example", path: "/" });
+	// Caddy has no certificate for an unknown name, so ask the app directly (plain HTTP port) with that Host.
+	const unknown = await rawHttp({ host: "nobody.example", path: "/" });
 	const ip = await rawHttp({ host: "127.0.0.1", path: "/api/setup/status" });
 	const res = {};
 	for (const key of Object.keys(TENANTS)) {
@@ -95,7 +97,7 @@ test("B14 cross-tenant surfaces (partial)", { timeout: 900_000 }, async () => {
 	out.bGotOwnSecret = bSubjects.includes(`${wsubj} own`);
 	out.viaAlandedInB = bSubjects.includes(`${wsubj} via A`);
 	out.viaAlandedInA = aSubjects.includes(`${wsubj} via A`);
-	const ok = out.cookieOnOtherHost === 401 && out.cookieOnOwnHost === 200 && out.adminApiOnOtherHost === 401
+	const ok = out.cookieOnOtherHost === 401 && out.cookieOnOwnHost === 200 && [401, 403].includes(out.adminApiOnOtherHost)
 		&& out.jmapOwn === 200 && out.jmapOther === 401 && (!aDav || (out.davOwn === 207 && out.davOther === 401))
 		&& !out.bGotOtherSecret && out.bGotOwnSecret && !out.viaAlandedInB && !out.viaAlandedInA;
 	record("B14", ok ? "pass" : "fail", { partial: true, ...out });
