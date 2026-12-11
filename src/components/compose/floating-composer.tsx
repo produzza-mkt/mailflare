@@ -44,8 +44,10 @@ function ComposeNoticeToast({ notice }: { notice: ComposeNotice }) {
 				const response = await authFetch(`/api/messages/${poll.messageId}/send-status`);
 				if (cancelled) return;
 				if (response.ok) {
-					const data = await response.json() as { status?: string };
+					const data = await response.json() as { status?: string; delivery?: { state?: string; reason?: string | null } | null };
 					if (data.status === "sent") { poll.onStatus("sent"); return; }
+					// Fork (docs/outbound-delivery.md): a temporary provider failure; the server keeps retrying.
+					if (data.status === "queued" && data.delivery?.state === "retrying") { poll.onStatus("retrying", data.delivery.reason); return; }
 					if (data.status === "failed") { poll.onStatus("failed"); return; }
 					if (data.status === "draft") { poll.onStatus("cancelled"); return; }
 				}

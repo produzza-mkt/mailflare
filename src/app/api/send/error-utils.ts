@@ -1,5 +1,7 @@
 export function getSendErrorStatus(message: string): number {
 	if (message === "Mailbox is required") return 400;
+	// Fork (docs/outbound-delivery.md): the hourly sending ceiling.
+	if (message.startsWith("Sending limit reached")) return 429;
 	if (message.startsWith("Attachments exceed") || message.startsWith("Subject exceeds") || message.startsWith("Headers exceed") || message.startsWith("Message exceeds Cloudflare") || message.startsWith("A message can include at most")) return 400;
 	if (
 		message === "Mailbox not found" ||

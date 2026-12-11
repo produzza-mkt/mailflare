@@ -10,8 +10,8 @@ export type ComposeNoticeAction = { label: string; onClick: () => void | Promise
 
 export type ComposeNoticePoll = {
 	messageId: string;
-	/** Called once the message is sent, failed or returned to Drafts. */
-	onStatus: (status: "sent" | "failed" | "cancelled") => void;
+	/** Called once the message is sent, failed or returned to Drafts, or (fork) waits for an automatic retry. */
+	onStatus: (status: "sent" | "failed" | "cancelled" | "retrying", reason?: string | null) => void;
 };
 
 export type ComposeNoticeOptions = {

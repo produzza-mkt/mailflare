@@ -15,6 +15,7 @@ export const WEBHOOK_EVENTS: { value: WebhookEvent; labelKey: TranslationKey; hi
 	{ value: "message.inbound", labelKey: "webhooks.event.inbound", hintKey: "webhooks.event.inboundHint" },
 	{ value: "message.outbound", labelKey: "webhooks.event.outbound", hintKey: "webhooks.event.outboundHint" },
 	{ value: "message.failed", labelKey: "webhooks.event.failed", hintKey: "webhooks.event.failedHint" },
+	{ value: "outbound.quota", labelKey: "webhooks.event.quota", hintKey: "webhooks.event.quotaHint" },
 ];
 
 export const DELIVERY_STATUS_LABELS = {

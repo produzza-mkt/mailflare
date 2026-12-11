@@ -39,3 +39,4 @@ Guides for setting up and running Mailflare. Looking for how to use the app? See
 - [API and integrations](api.md)
 - [Interface languages](localization.md)
 - [Fork migrations](fork-migrations.md)
+- [Outbound delivery (retries, failover, quota alerts, sending ceiling)](outbound-delivery.md)

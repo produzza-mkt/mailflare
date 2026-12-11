@@ -39,6 +39,8 @@ export type AwsRequest = {
 	headers?: Record<string, string>;
 	/** Region used to sign; defaults to the config's. */
 	region?: string;
+	/** Fork: aborts the request (a per-attempt timeout for sends). */
+	signal?: AbortSignal;
 };
 
 export async function awsRequest(request: AwsRequest): Promise<Response> {
@@ -49,7 +51,7 @@ export async function awsRequest(request: AwsRequest): Promise<Response> {
 	const body = request.body ?? "";
 	const method = request.method ?? "GET";
 	const headers = await signAwsRequest({ method, url, headers: request.headers ?? {}, body, region, service, credentials: config, });
-	const response = await fetch(url, { method, headers, body: method === "GET" || method === "HEAD" ? undefined : body });
+	const response = await fetch(url, { method, headers, body: method === "GET" || method === "HEAD" ? undefined : body, signal: request.signal });
 	if (!response.ok) throw await parseError(response);
 	return response;
 }

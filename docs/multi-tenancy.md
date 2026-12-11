@@ -212,6 +212,8 @@ links issued before the upgrade stop working once. With tenancy off nothing chan
 | `AWS_SECRET_ACCESS_KEY` | tenant | Amazon SES |
 | `AWS_REGION` | tenant | Amazon SES |
 | `AWS_DEFAULT_REGION` | tenant | Amazon SES |
+| `SES_TENANT_NAME` | tenant | Amazon SES (tenant isolation, docs/outbound-delivery.md) |
+| `SES_CONFIGURATION_SET` | tenant | Amazon SES (tenant isolation, docs/outbound-delivery.md) |
 | `CF_TOKEN` | tenant | Cloudflare provider |
 | `CF_API_KEY` | tenant | Cloudflare provider |
 | `CF_EMAIL` | tenant | Cloudflare provider |
@@ -247,6 +249,11 @@ links issued before the upgrade stop working once. With tenancy off nothing chan
 | `OIDC_OFFBOARDING_PRIMARY_ADMIN` | tenant | Single sign-on (OIDC) |
 | `OIDC_BACKCHANNEL_LOGOUT` | tenant | Single sign-on (OIDC) |
 | `TURNSTILE_SECRET_KEY` | inherit | Bot check (Turnstile secret; the site key is baked into the image) |
+| `OUTBOUND_RETRY_HOURS` | inherit | Outbound delivery (retry window, docs/outbound-delivery.md) |
+| `OUTBOUND_QUOTA_ALERTS` | inherit | Outbound delivery (quota alert thresholds, docs/outbound-delivery.md) |
+| `OUTBOUND_MAX_PER_HOUR` | inherit | Outbound delivery (sending ceiling per account, docs/outbound-delivery.md) |
+| `OUTBOUND_MAX_RECIPIENTS_PER_HOUR` | inherit | Outbound delivery (sending ceiling per account, docs/outbound-delivery.md) |
+| `OUTBOUND_TENANT_MAX_PER_HOUR` | inherit | Outbound delivery (sending ceiling per tenant, docs/outbound-delivery.md) |
 
 ## Per-tenant backup and restore
 

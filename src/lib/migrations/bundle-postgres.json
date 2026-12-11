@@ -757,6 +757,41 @@
         "CREATE INDEX \"oidc_sessions_user_idx\" ON \"oidc_sessions\" USING btree (\"user_id\");",
         "CREATE INDEX \"oidc_logout_jtis_expires_idx\" ON \"oidc_logout_jtis\" USING btree (\"expires_at\");"
       ]
+    },
+    {
+      "name": "9010_outbound_delivery.sql",
+      "statements": [
+        "CREATE TABLE \"outbound_delivery\" (\n\t\"job_id\" text PRIMARY KEY NOT NULL,\n\t\"message_id\" text,\n\t\"state\" text DEFAULT 'pending' NOT NULL,\n\t\"attempts\" bigint DEFAULT 0 NOT NULL,\n\t\"first_attempt_at\" bigint,\n\t\"next_attempt_at\" bigint,\n\t\"deadline_at\" bigint,\n\t\"lease_owner\" text,\n\t\"lease_expires_at\" bigint,\n\t\"call_started_at\" bigint,\n\t\"ambiguous_since\" bigint,\n\t\"ambiguous_provider\" text,\n\t\"last_outcome\" text,\n\t\"last_error\" text,\n\t\"provider\" text,\n\t\"rfc_message_id\" text,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "ALTER TABLE \"outbound_delivery\" ADD CONSTRAINT \"outbound_delivery_job_id_outbound_jobs_id_fk\" FOREIGN KEY (\"job_id\") REFERENCES \"public\".\"outbound_jobs\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX \"outbound_delivery_due_idx\" ON \"outbound_delivery\" USING btree (\"state\",\"next_attempt_at\");",
+        "CREATE INDEX \"outbound_delivery_lease_idx\" ON \"outbound_delivery\" USING btree (\"state\",\"lease_expires_at\");"
+      ]
+    },
+    {
+      "name": "9011_outbound_usage.sql",
+      "statements": [
+        "CREATE TABLE \"outbound_usage\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"period\" text NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"messages\" bigint DEFAULT 0 NOT NULL,\n\t\"recipients\" bigint DEFAULT 0 NOT NULL,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_quota\" (\n\t\"provider\" text PRIMARY KEY NOT NULL,\n\t\"daily_limit\" bigint,\n\t\"daily_used\" bigint,\n\t\"monthly_limit\" bigint,\n\t\"monthly_used\" bigint,\n\t\"exhausted_until\" bigint,\n\t\"source\" text,\n\t\"observed_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_alerts\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"scope\" text NOT NULL,\n\t\"period\" text NOT NULL,\n\t\"threshold\" bigint NOT NULL,\n\t\"detail\" text NOT NULL,\n\t\"created_at\" bigint NOT NULL,\n\t\"acknowledged_at\" bigint\n);",
+        "CREATE INDEX \"outbound_alerts_open_idx\" ON \"outbound_alerts\" USING btree (\"acknowledged_at\",\"created_at\");"
+      ]
+    },
+    {
+      "name": "9012_outbound_failover.sql",
+      "statements": [
+        "CREATE TABLE \"domain_sending_fallback\" (\n\t\"domain_id\" text PRIMARY KEY NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"verified_at\" bigint NOT NULL,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"outbound_breaker\" (\n\t\"provider\" text PRIMARY KEY NOT NULL,\n\t\"failures\" bigint DEFAULT 0 NOT NULL,\n\t\"opens\" bigint DEFAULT 0 NOT NULL,\n\t\"open_until\" bigint,\n\t\"probe_until\" bigint,\n\t\"last_error\" text,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "ALTER TABLE \"domain_sending_fallback\" ADD CONSTRAINT \"domain_sending_fallback_domain_id_domains_id_fk\" FOREIGN KEY (\"domain_id\") REFERENCES \"public\".\"domains\"(\"id\") ON DELETE cascade ON UPDATE no action;"
+      ]
+    },
+    {
+      "name": "9013_outbound_ceiling.sql",
+      "statements": [
+        "CREATE TABLE \"outbound_sends\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"recipients\" bigint NOT NULL,\n\t\"created_at\" bigint NOT NULL\n);",
+        "ALTER TABLE \"outbound_sends\" ADD CONSTRAINT \"outbound_sends_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX \"outbound_sends_created_idx\" ON \"outbound_sends\" USING btree (\"created_at\");",
+        "CREATE INDEX \"outbound_sends_user_idx\" ON \"outbound_sends\" USING btree (\"user_id\",\"created_at\");"
+      ]
     }
   ]
 }

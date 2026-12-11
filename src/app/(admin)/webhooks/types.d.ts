@@ -1,4 +1,4 @@
-export type WebhookEvent = "message.inbound" | "message.outbound" | "message.failed";
+export type WebhookEvent = "message.inbound" | "message.outbound" | "message.failed" | "outbound.quota";
 
 export type WebhookDeliveryStats = {
 	total: number;

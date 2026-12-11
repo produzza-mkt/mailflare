@@ -13,7 +13,7 @@ import { createAuditLog } from "@/lib/mailboxes/audit";
 import { hydrateOutboundAttachmentContents, loadMessageAttachmentRefs, storeMessageAttachments, validateAttachments } from "@/lib/email/attachments";
 import type { AttachmentContent } from "@/lib/email/attachment-types";
 import { getOutboundAttachmentMaxMb } from "@/lib/email/attachment-policy";
-import { getOutboundProviderConfig, isFinalProviderRefusal, sendThroughProvider } from "@/lib/email/outbound-provider";
+import { getOutboundProviderConfig, sendThroughProvider } from "@/lib/email/outbound-provider";
 import { prepareOutboundAttachments } from "@/lib/email/cloud-attachment-utils";
 import { ensureTrackingToken, getTrackingHostForSender } from "@/lib/tracking/open-tracking";
 import { setFollowUp } from "@/lib/follow-ups/service";
@@ -21,6 +21,12 @@ import { buildTrackingPixelUrl, injectTrackingPixel, resolveTrackingOrigin } fro
 import { getComposePreferences } from "@/lib/compose/preferences";
 import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { assertNoSuppressedRecipients, dropSuppressedRecipients } from "@/lib/deliverability/suppression";
+import { classifyProviderError, type ProviderOutcome } from "@/lib/email/outbound-outcome";
+import { getSesTenantSettings } from "@/lib/aws/ses-tenant";
+import { takeSendingSlot } from "@/lib/email/outbound-ceiling";
+import { chooseProviders, getFallbackConfig, noteBreakerFailure, noteBreakerSuccess } from "@/lib/email/outbound-failover";
+import { noteAttemptOutcome, noteResendQuotaHeaders, recordUsage } from "@/lib/email/outbound-usage";
+import { claimDeliveryJob, finalizeDelivery, getDeliveryRow, noteProviderCall, recordAccepted, recordFailedAttempt, type Lease } from "@/lib/email/outbound-delivery";
 
 export type SendEmailInput = {
 	userId: string;
@@ -89,7 +95,7 @@ function toRecipientList(value: string | string[] | undefined): string[] {
 export async function sendEmail(
 	env: CloudflareEnv,
 	input: SendEmailInput,
-): Promise<{ messageId: string; scheduled?: boolean; undoSeconds?: number; undoRemainingMs?: number; scheduledAt?: string }> {
+): Promise<{ messageId: string; scheduled?: boolean; undoSeconds?: number; undoRemainingMs?: number; scheduledAt?: string } & DeliveryNote> {
 	const db = getDb(env);
 	const sender = await getAuthorizedSenderAddress(env, input);
 	const attachments = input.attachments ?? [];
@@ -106,6 +112,9 @@ export async function sendEmail(
 	}
 	// Before anything is stored: a refused send leaves no draft, contact or job behind.
 	await assertNoSuppressedRecipients(env, sender.fromAddr, [...to, ...cc, ...bcc]);
+	// Fork (docs/outbound-delivery.md): the hourly sending ceiling, per account and per tenant.
+	const jobId = newId("job");
+	await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length);
 	if (!input.automatic) await upsertContactsFromAddresses(env, input.userId, [...to, ...cc, ...bcc], "outbound");
 
 	const inReplyTo = normalizeMessageId(input.inReplyTo);
@@ -161,7 +170,6 @@ export async function sendEmail(
 		throw error;
 	}
 
-	const jobId = newId("job");
 	await db.insert(outboundJobs).values({
 		id: jobId,
 		userId: input.userId,
@@ -205,8 +213,37 @@ export async function sendEmail(
 		};
 	}
 
-	await deliverEmail(env, delivery);
-	return { messageId };
+	// Fork (docs/outbound-delivery.md): the immediate send claims its job with a lease like the queue does, so a crash
+	// mid-send is found by the delivery sweep. A temporary provider failure is not an error for the caller: the message
+	// is accepted for delivery and retried (a caller that sent it again would duplicate it).
+	const lease = await claimDeliveryJob(db, jobId, messageId, { from: ["queued"] });
+	if (!lease) return { messageId, retrying: true };
+	const result = await deliverEmail(env, delivery, lease);
+	return { messageId, ...noteOf(result) };
+}
+
+/** Fork: a send accepted for delivery that has not reached the provider yet, or whose outcome is unknown. */
+export type DeliveryNote = { retrying?: boolean; unconfirmed?: boolean; deliveryNote?: string };
+type DeliveryResult = { retrying?: boolean; unconfirmed?: boolean; reason?: string };
+const noteOf = (result: DeliveryResult): DeliveryNote => ({
+	...(result.retrying ? { retrying: true } : {}),
+	...(result.unconfirmed ? { unconfirmed: true } : {}),
+	...(result.reason ? { deliveryNote: result.reason } : {}),
+});
+
+/** A Message-ID for the first attempt; every retry sends the same one (stored in outbound_delivery). */
+function mintRfcMessageId(from: string): string {
+	const domain = getEmailAddress(from).split("@")[1] || "mailflare.local";
+	return `<${crypto.randomUUID()}@${domain}>`;
+}
+
+/**
+ * Where our own Message-ID goes: Resend (so a retry sends the same body under its idempotency key), an SMTP relay,
+ * and SES (which replaces it, but keeps it for the record). Cloudflare refuses a custom one.
+ */
+function sendsOwnMessageId(env: CloudflareEnv, provider: string): boolean {
+	if (provider === "resend" || provider === "ses") return true;
+	return provider === "cloudflare" && (env.EMAIL as unknown as { kind?: string } | undefined)?.kind === "smtp";
 }
 
 /** How far a failed send got: the provider took the message and something after it failed, or the provider refused it. */
@@ -222,12 +259,15 @@ function noteDeliveryFailure(error: unknown, failure: DeliveryFailure | null): v
 	if (failure && error && typeof error === "object") deliveryFailures.set(error, failure);
 }
 
-async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery): Promise<void> {
-	const { input, messageId, jobId, from, mailboxId, headers, attachments } = delivery;
+async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, lease: Lease): Promise<DeliveryResult> {
+	const { input, messageId, jobId, from, mailboxId, attachments } = delivery;
+	const { headers } = delivery;
 	const db = getDb(env);
+	const ctx = { userId: input.userId, messageId, jobId };
 	let { to, cc, bcc } = delivery;
 	let accepted = false;
 	let reached: DeliveryFailure | null = null;
+	let carrier: string | null = null;
 	try {
 		// The sender address was validated at queue time; recheck that the mailbox
 		// still owns it before delivery so a disabled or deleted alias — or a
@@ -263,49 +303,106 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery): Pro
 			if (to.length === 0) throw new Error("All recipients are on the suppression list");
 		}
 		const toAddr = joinEmailAddressList(to);
-		const provider = await getOutboundProviderConfig(env, from);
+		const primary = await getOutboundProviderConfig(env, from);
+		// Fork (docs/outbound-delivery.md): the primary, or the domain's secondary while the primary is kept out; a job
+		// that had an ambiguous attempt stays on that provider.
+		const pinned = (await getDeliveryRow(db, jobId))?.ambiguousProvider ?? null;
+		const candidates = await chooseProviders(env, primary, await getFallbackConfig(env, from, primary.provider), pinned);
 		// Files past the provider and Gmail-safe encoded budget go out as download cards; the admin's
 		// outgoing limit still applies. Only files that can still be attached are read into memory.
 		const hydrated = await hydrateOutboundAttachmentContents(env, attachments);
-		const prepared = await prepareOutboundAttachments(env, provider.provider, hydrated, {
-			subject: input.subject,
-			html: input.html,
-			text: input.text,
-			headers,
-			publicOrigin: input.publicOrigin,
-			locale: input.locale,
-		});
-		if (prepared.text !== input.text || prepared.html !== input.html) {
-			await db.update(messages).set({ textBody: prepared.text ?? null, htmlBody: prepared.html ?? null }).where(eq(messages.id, messageId));
-		}
-		const html = input.trackOpens && prepared.html ? await withTrackingPixel(env, messageId, from, prepared.html, input.publicOrigin) : prepared.html;
-		const response = await sendThroughProvider(
-			env,
-			provider,
-			{
-				from,
-				to,
-				cc,
-				bcc,
+		let outcome: ProviderOutcome = { kind: "ambiguous", reason: "No provider was tried" };
+		let providerError: unknown = null;
+		let response: { messageId: string } = { messageId: "" };
+		// The primary's temporary refusal, kept when the secondary then refuses for good (say its DNS broke): the
+		// message waits for the primary rather than failing.
+		let primaryRefusal: { outcome: ProviderOutcome; error: unknown; provider: string } | null = null;
+		for (const [index, provider] of candidates.entries()) {
+			const prepared = await prepareOutboundAttachments(env, provider.provider, hydrated, {
 				subject: input.subject,
+				html: input.html,
+				text: input.text,
 				headers,
-				html,
-				text: prepared.text,
-				attachments: prepared.attachments.map((attachment) => ({
-					filename: attachment.filename,
-					type: attachment.type,
-					content: attachment.content!,
-					disposition: attachment.disposition === "inline" && attachment.contentId ? "inline" : "attachment",
-					contentId: attachment.contentId,
-				})),
-			},
-			jobId,
-		).catch((error: unknown) => {
-			reached = { providerAccepted: false, final: isFinalProviderRefusal(error) };
-			throw error;
-		});
+				publicOrigin: input.publicOrigin,
+				locale: input.locale,
+			});
+			if (index === 0 && (prepared.text !== input.text || prepared.html !== input.html)) {
+				await db.update(messages).set({ textBody: prepared.text ?? null, htmlBody: prepared.html ?? null }).where(eq(messages.id, messageId));
+			}
+			const html = input.trackOpens && prepared.html ? await withTrackingPixel(env, messageId, from, prepared.html, input.publicOrigin) : prepared.html;
+			// Read before the call: a bad SES setting fails the message plainly rather than as a provider error.
+			const sesOptions = provider.provider === "ses" ? getSesTenantSettings(env) : undefined;
+			// Mark the call under our lease, then classify whatever the provider says.
+			const call = await noteProviderCall(env, lease, provider.provider, () => mintRfcMessageId(from));
+			if (!call) {
+				console.error(`Outbound job ${jobId}: lease lost before the provider call; another worker has it`);
+				return { retrying: true };
+			}
+			carrier = provider.provider;
+			const sendHeaders = sendsOwnMessageId(env, provider.provider) ? { ...headers, "Message-ID": call.rfcMessageId } : headers;
+			providerError = null;
+			try {
+				response = await sendThroughProvider(
+					env,
+					provider,
+					{
+						from,
+						to,
+						cc,
+						bcc,
+						subject: input.subject,
+						headers: sendHeaders,
+						html,
+						text: prepared.text,
+						attachments: prepared.attachments.map((attachment) => ({
+							filename: attachment.filename,
+							type: attachment.type,
+							content: attachment.content!,
+							disposition: attachment.disposition === "inline" && attachment.contentId ? "inline" : "attachment",
+							contentId: attachment.contentId,
+						})),
+					},
+					jobId,
+					{ onResendResponse: (responseHeaders) => void noteResendQuotaHeaders(env, responseHeaders), ses: sesOptions },
+				);
+				outcome = { kind: "accepted", messageId: response.messageId };
+			} catch (error) {
+				providerError = error;
+				outcome = classifyProviderError(error);
+			}
+			if (outcome.kind === "accepted") {
+				await noteBreakerSuccess(env, provider.provider).catch((error) => console.error("Breaker update failed", error));
+				break;
+			}
+			await noteAttemptOutcome(env, provider.provider, outcome);
+			// Only a certain non-acceptance moves on to the next provider.
+			if (outcome.kind === "permanent" && primaryRefusal) {
+				console.error(`Outbound job ${jobId}: secondary ${provider.provider} refused for good (${outcome.reason}); waiting for ${primaryRefusal.provider}`);
+				({ outcome, error: providerError, provider: carrier } = primaryRefusal);
+				break;
+			}
+			if (outcome.kind !== "temporary") break;
+			primaryRefusal ??= { outcome, error: providerError, provider: provider.provider };
+			await noteBreakerFailure(env, provider.provider, outcome).catch((error) => console.error("Breaker update failed", error));
+			if (index < candidates.length - 1) console.warn(`Outbound job ${jobId}: ${provider.provider} refused for now (${outcome.reason}); trying ${candidates[index + 1].provider}`);
+		}
+		if (outcome.kind !== "accepted") {
+			const result = await recordFailedAttempt(env, lease, ctx, outcome, carrier);
+			if (result.state === "retrying") {
+				console.warn(`Outbound job ${jobId}: ${outcome.kind} provider failure, retrying at ${result.nextAttemptAt.toISOString()}: ${result.reason}`);
+				return { retrying: true, reason: result.reason };
+			}
+			if (result.state === "lost") return { retrying: true };
+			if (result.state === "unconfirmed") return { unconfirmed: true, reason: result.reason };
+			const failure = providerError instanceof Error ? providerError : new Error(result.reason);
+			noteDeliveryFailure(failure, { providerAccepted: false, final: outcome.kind === "permanent" });
+			throw Object.assign(failure, { deliveryRecorded: true });
+		}
 		reached = { providerAccepted: true, messageId };
 		accepted = true;
+		const carried = carrier ?? primary.provider;
+		await recordAccepted(db, jobId, carried).catch((error) => console.error("Recording the accepted send failed", error));
+		await recordUsage(env, carried, to.length + cc.length + bcc.length);
 
 		// A fresh message starts its own conversation; Cloudflare's Message-ID is what
 		// any reply will name in In-Reply-To, so key the thread by it.
@@ -345,21 +442,22 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery): Pro
 			action: "email.send",
 			metadata: { to: toAddr, cc: cc.length ? joinEmailAddressList(cc) : undefined, subject: input.subject },
 		});
+		return {};
 	} catch (err) {
 		if (accepted) {
 			// The provider already took the message. A late bookkeeping error must not mark it failed or
 			// make the caller retry (a queue or JMAP retry would send it twice), so it is only logged.
 			console.error("Post-send bookkeeping failed", err);
-			return;
+			return {};
 		}
+		// A provider failure already went through recordFailedAttempt.
+		if (err && typeof err === "object" && (err as { deliveryRecorded?: boolean }).deliveryRecorded) throw err;
 		const error = err instanceof Error ? err.message : "Send failed";
 		try {
-			await db.update(messages).set({ status: "failed" }).where(eq(messages.id, messageId));
-			await db
-				.update(outboundJobs)
-				.set({ status: "failed", error, updatedAt: new Date() })
-				.where(eq(outboundJobs.id, jobId));
-			await dispatchWebhooks(env, input.userId, "message.failed", { messageId, error });
+			// Before the provider was called (sender gone, no provider set up): this attempt reached no one. An earlier
+			// attempt with an unknown outcome still may have, so such a job ends unconfirmed.
+			const earlier = await getDeliveryRow(db, jobId);
+			await finalizeDelivery(env, lease, ctx, earlier?.ambiguousSince ? "unconfirmed" : "failed", error);
 		} catch (later) {
 			noteDeliveryFailure(later, reached);
 			throw later;
@@ -451,20 +549,6 @@ function deliveryFromJob(jobId: string, messageId: string, payload: string): Pre
 	};
 }
 
-/** With `dueAt`, the claim also requires the job to still hold that send time, so a
- * reschedule that lands after the due check cannot be overtaken by the old time. */
-function claimJob(db: ReturnType<typeof getDb>, jobId: string, dueAt?: Date | null) {
-	return db
-		.update(outboundJobs)
-		.set({ status: "sending", updatedAt: new Date() })
-		.where(and(
-			eq(outboundJobs.id, jobId),
-			eq(outboundJobs.status, "queued"),
-			...(dueAt ? [eq(outboundJobs.scheduledAt, dueAt)] : []),
-		))
-		.returning({ id: outboundJobs.id });
-}
-
 /**
  * Sends a scheduled message before its due time. The job is claimed the same way
  * the queue consumer claims it, so send-now and the queued delivery cannot both send.
@@ -481,11 +565,14 @@ export async function sendScheduledMessageNow(env: CloudflareEnv, messageId: str
 	const delivery = deliveryFromJob(job.id, messageId, job.payload);
 	// Load first: a failure here must leave the job queued so the scheduled send can retry.
 	delivery.attachments = await hydrateOutboundAttachmentContents(env, await loadMessageAttachmentRefs(env, messageId));
-	const claimed = await claimJob(db, job.id);
-	if (!claimed.length) return false;
-	await deliverEmail(env, delivery);
+	const lease = await claimDeliveryJob(db, job.id, messageId, { from: ["queued"] });
+	if (!lease) return false;
+	await deliverEmail(env, delivery, lease);
 	return true;
 }
+
+/** Wake-ups name the instant they were queued for; one naming another instant is stale (a newer one exists). */
+const sameSecond = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) < 1000;
 
 export async function processOutboundQueue(
 	env: CloudflareEnv,
@@ -497,7 +584,23 @@ export async function processOutboundQueue(
 		.from(outboundJobs)
 		.where(eq(outboundJobs.id, payload.jobId))
 		.limit(1);
-	if (!job || job.status !== "queued") return;
+	if (!job) return;
+	// Fork (docs/outbound-delivery.md): a job waiting for its next retry. outbound_delivery holds the time.
+	if (job.status === "retrying") {
+		const row = await getDeliveryRow(db, payload.jobId);
+		const due = row?.nextAttemptAt ?? null;
+		if (due && due.getTime() > Date.now()) {
+			// This retry's own wake-up came early (queue delays are approximate): queue it again. Any other is stale.
+			if (sameSecond(due, new Date(payload.scheduledAt))) await enqueueOutboundJob(env, payload.jobId, payload.messageId, due);
+			return;
+		}
+		const delivery = deliveryFromJob(payload.jobId, payload.messageId, job.payload);
+		delivery.attachments = await hydrateOutboundAttachmentContents(env, await loadMessageAttachmentRefs(env, payload.messageId));
+		const lease = await claimDeliveryJob(db, payload.jobId, payload.messageId, { from: ["retrying"] });
+		if (lease) await deliverQueued(env, delivery, lease);
+		return;
+	}
+	if (job.status !== "queued") return;
 	// The job row is authoritative: rescheduling edits it while queued messages
 	// already in flight still carry the old time.
 	const scheduledAt = job.scheduledAt ?? new Date(payload.scheduledAt);
@@ -510,13 +613,26 @@ export async function processOutboundQueue(
 	delivery.attachments = await hydrateOutboundAttachmentContents(env, await loadMessageAttachmentRefs(env, payload.messageId));
 	// Claim the job before delivering. Cancelling deletes only a job that is still
 	// "queued", so exactly one of cancel and delivery wins.
-	const claimed = await claimJob(db, payload.jobId, job.scheduledAt);
-	if (!claimed.length) {
+	const lease = await claimDeliveryJob(db, payload.jobId, payload.messageId, { from: ["queued"], dueAt: job.scheduledAt });
+	if (!lease) {
 		// Lost to a cancel or another consumer, or the send time moved after we
 		// read it. In the last case the job is still queued: look again.
 		const [current] = await db.select({ status: outboundJobs.status }).from(outboundJobs).where(eq(outboundJobs.id, payload.jobId)).limit(1);
 		if (current?.status === "queued") await processOutboundQueue(env, payload);
 		return;
 	}
-	await deliverEmail(env, delivery);
+	await deliverQueued(env, delivery, lease);
+}
+
+/**
+ * Fork: a queued delivery does not throw once the job is claimed. Its outcome is recorded (sent, retrying, failed),
+ * and the queue's own retries would only find a job that is no longer waiting. When nothing could be recorded, the
+ * lease runs out and the delivery sweep takes the job over.
+ */
+async function deliverQueued(env: CloudflareEnv, delivery: PreparedDelivery, lease: Lease): Promise<void> {
+	try {
+		await deliverEmail(env, delivery, lease);
+	} catch (error) {
+		console.error(`Outbound job ${delivery.jobId} failed`, error instanceof Error ? error.message : error);
+	}
 }

@@ -1176,6 +1176,38 @@
         "CREATE TABLE `oidc_logout_jtis` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`expires_at` integer NOT NULL\n);",
         "CREATE INDEX `oidc_logout_jtis_expires_idx` ON `oidc_logout_jtis` (`expires_at`);"
       ]
+    },
+    {
+      "name": "9010_outbound_delivery.sql",
+      "statements": [
+        "CREATE TABLE `outbound_delivery` (\n\t`job_id` text PRIMARY KEY NOT NULL,\n\t`message_id` text,\n\t`state` text DEFAULT 'pending' NOT NULL,\n\t`attempts` integer DEFAULT 0 NOT NULL,\n\t`first_attempt_at` integer,\n\t`next_attempt_at` integer,\n\t`deadline_at` integer,\n\t`lease_owner` text,\n\t`lease_expires_at` integer,\n\t`call_started_at` integer,\n\t`ambiguous_since` integer,\n\t`ambiguous_provider` text,\n\t`last_outcome` text,\n\t`last_error` text,\n\t`provider` text,\n\t`rfc_message_id` text,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`job_id`) REFERENCES `outbound_jobs`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE INDEX `outbound_delivery_due_idx` ON `outbound_delivery` (`state`,`next_attempt_at`);",
+        "CREATE INDEX `outbound_delivery_lease_idx` ON `outbound_delivery` (`state`,`lease_expires_at`);"
+      ]
+    },
+    {
+      "name": "9011_outbound_usage.sql",
+      "statements": [
+        "CREATE TABLE `outbound_usage` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`period` text NOT NULL,\n\t`provider` text NOT NULL,\n\t`messages` integer DEFAULT 0 NOT NULL,\n\t`recipients` integer DEFAULT 0 NOT NULL,\n\t`updated_at` integer NOT NULL\n);",
+        "CREATE TABLE `outbound_quota` (\n\t`provider` text PRIMARY KEY NOT NULL,\n\t`daily_limit` integer,\n\t`daily_used` integer,\n\t`monthly_limit` integer,\n\t`monthly_used` integer,\n\t`exhausted_until` integer,\n\t`source` text,\n\t`observed_at` integer NOT NULL\n);",
+        "CREATE TABLE `outbound_alerts` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`provider` text NOT NULL,\n\t`scope` text NOT NULL,\n\t`period` text NOT NULL,\n\t`threshold` integer NOT NULL,\n\t`detail` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`acknowledged_at` integer\n);",
+        "CREATE INDEX `outbound_alerts_open_idx` ON `outbound_alerts` (`acknowledged_at`,`created_at`);"
+      ]
+    },
+    {
+      "name": "9012_outbound_failover.sql",
+      "statements": [
+        "CREATE TABLE `domain_sending_fallback` (\n\t`domain_id` text PRIMARY KEY NOT NULL,\n\t`provider` text NOT NULL,\n\t`verified_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE TABLE `outbound_breaker` (\n\t`provider` text PRIMARY KEY NOT NULL,\n\t`failures` integer DEFAULT 0 NOT NULL,\n\t`opens` integer DEFAULT 0 NOT NULL,\n\t`open_until` integer,\n\t`probe_until` integer,\n\t`last_error` text,\n\t`updated_at` integer NOT NULL\n);"
+      ]
+    },
+    {
+      "name": "9013_outbound_ceiling.sql",
+      "statements": [
+        "CREATE TABLE `outbound_sends` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`recipients` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "CREATE INDEX `outbound_sends_created_idx` ON `outbound_sends` (`created_at`);",
+        "CREATE INDEX `outbound_sends_user_idx` ON `outbound_sends` (`user_id`,`created_at`);"
+      ]
     }
   ]
 }

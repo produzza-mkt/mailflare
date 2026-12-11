@@ -292,8 +292,15 @@ test("the SIZE limit follows the outgoing attachment limit plus MIME overhead, n
 
 test("sending errors map to permanent or temporary answers, and provider details stay out of the reply", async (t) => {
 	const w = await sendWorld(t);
+	// Fork (docs/outbound-delivery.md): an unknown error from the provider may hide a delivered message. Mailflare
+	// owns that message now (it ends "unconfirmed", never sent again), so the client must not send it a second time.
 	w.fail = "Resend: secret-key-123 rejected";
-	await assert.rejects(w.submit(mail()), (error) => error.responseCode === 451 && !/secret|Resend/.test(error.message));
+	const unknown = await w.submit(mail({ messageId: "<u@x>" }));
+	assert.equal(typeof unknown.messageId, "string");
+	assert.equal(w.sqlite.prepare("SELECT state FROM outbound_delivery").get().state, "unconfirmed");
+	w.fail = Object.assign(new Error("Resend: secret-key-123 rejected"), { code: "E_RECIPIENT_SUPPRESSED" });
+	await assert.rejects(w.submit(mail()), (error) => error.responseCode === 554 && !/secret|Resend/.test(error.message));
+	w.fail = null;
 	w.sqlite.prepare("UPDATE domains SET sending_provider = 'none'").run();
 	await assert.rejects(w.submit(mail({ messageId: "<n@x>" })), (error) => error.responseCode === 554 && /not set up/i.test(error.message));
 	assert.equal(m.findSubmission("u1", "<client-1@mail.local>"), null, "a failed send is not remembered as a Sent copy");
@@ -329,19 +336,25 @@ test("a provider's permanent refusal is a final 554; a busy provider or a networ
 	await assert.rejects(w.submit(next()), (error) => error.responseCode === 554 && !/secret|Resend/.test(error.message));
 	answer = json(403, { message: "domain not verified" });
 	await assert.rejects(w.submit(next()), (error) => error.responseCode === 554);
+	// Fork (docs/outbound-delivery.md): a busy provider or a network failure no longer bounces back to the client as
+	// a 451: Mailflare keeps the message and retries it (Resend: under the same idempotency key), so the client gets
+	// 250 and must not send it again.
+	const retrying = () => w.sqlite.prepare("SELECT COUNT(*) AS n FROM outbound_jobs WHERE status = 'retrying'").get().n;
 	answer = json(503, { message: "unavailable" });
-	await assert.rejects(w.submit(next()), (error) => error.responseCode === 451);
+	assert.equal(typeof (await w.submit(next())).messageId, "string");
 	answer = json(429, { message: "slow down" });
-	await assert.rejects(w.submit(next()), (error) => error.responseCode === 451);
+	assert.equal(typeof (await w.submit(next())).messageId, "string");
 	answer = () => { throw new TypeError("fetch failed"); };
-	await assert.rejects(w.submit(next()), (error) => error.responseCode === 451);
+	assert.equal(typeof (await w.submit(next())).messageId, "string");
+	assert.equal(retrying(), 3);
 	assert.equal(calls.mock.calls.filter((call) => String(call.arguments[0]) === "http://resend.invalid/emails").length, 5, "every case reached the (stubbed) provider");
 	// The Cloudflare send binding names its refusals by code.
 	w.sqlite.prepare("UPDATE domains SET sending_provider = 'cloudflare'").run();
 	w.fail = Object.assign(new Error("recipient suppressed"), { code: "E_RECIPIENT_SUPPRESSED" });
 	await assert.rejects(w.submit(next()), (error) => error.responseCode === 554);
 	w.fail = Object.assign(new Error("rate limited"), { code: "E_RATE_LIMIT_EXCEEDED" });
-	await assert.rejects(w.submit(next()), (error) => error.responseCode === 451);
+	assert.equal(typeof (await w.submit(next())).messageId, "string");
+	assert.equal(retrying(), 4);
 });
 
 test("the hourly limits are per user, count messages and recipients, and slide", () => {

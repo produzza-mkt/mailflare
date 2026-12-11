@@ -9,6 +9,9 @@ import { isPublicHttps } from "@/lib/domains/resend-receiving";
 import type { AwsConfig } from "@/lib/aws/aws-types";
 
 const TOPIC_NAME = "mailflare-feedback";
+// Fork (docs/outbound-delivery.md): one topic per SES tenant, so tenants sharing an AWS account do not receive each
+// other's bounces (each would ignore them, as it owns none of the sender domains, but they need not see them).
+const topicName = (env: CloudflareEnv) => env.SES_TENANT_NAME?.trim() ? `${TOPIC_NAME}-${env.SES_TENANT_NAME.trim()}` : TOPIC_NAME;
 const NOTIFICATION_TYPES = ["Bounce", "Complaint"] as const;
 
 export type SesFeedState = { region: string; topicArn: string; token: string; endpoint: string; identities: string[] };
@@ -44,7 +47,7 @@ export async function setupSesFeed(env: CloudflareEnv, origin: string): Promise<
 	const previous = await getSesFeedState(env);
 	const token = previous?.token ?? crypto.randomUUID().replace(/-/g, "");
 	const endpoint = `${origin.replace(/\/$/, "")}/api/provider-events/ses?token=${token}`;
-	const topicArn = await createTopic(config, TOPIC_NAME);
+	const topicArn = await createTopic(config, topicName(env));
 	await setTopicPolicy(config, topicArn, {
 		Version: "2008-10-17",
 		Statement: [
