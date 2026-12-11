@@ -772,6 +772,13 @@
       ]
     },
     {
+      "name": "9006_oidc_step_up_logout.sql",
+      "statements": [
+        "ALTER TABLE \"oidc_sessions\" ADD COLUMN \"step_up_until\" bigint;",
+        "ALTER TABLE \"oidc_sessions\" ADD COLUMN \"logout_deferred_at\" bigint;"
+      ]
+    },
+    {
       "name": "9010_outbound_delivery.sql",
       "statements": [
         "CREATE TABLE \"outbound_delivery\" (\n\t\"job_id\" text PRIMARY KEY NOT NULL,\n\t\"message_id\" text,\n\t\"state\" text DEFAULT 'pending' NOT NULL,\n\t\"attempts\" bigint DEFAULT 0 NOT NULL,\n\t\"first_attempt_at\" bigint,\n\t\"next_attempt_at\" bigint,\n\t\"deadline_at\" bigint,\n\t\"lease_owner\" text,\n\t\"lease_expires_at\" bigint,\n\t\"call_started_at\" bigint,\n\t\"ambiguous_since\" bigint,\n\t\"ambiguous_provider\" text,\n\t\"last_outcome\" text,\n\t\"last_error\" text,\n\t\"provider\" text,\n\t\"rfc_message_id\" text,\n\t\"updated_at\" bigint NOT NULL\n);",
