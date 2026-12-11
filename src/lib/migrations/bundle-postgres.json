@@ -743,10 +743,10 @@
     {
       "name": "9004_oidc_offboarding.sql",
       "statements": [
-        "CREATE TABLE \"oidc_identities\" (\n\t\"user_id\" text PRIMARY KEY NOT NULL,\n\t\"issuer\" text NOT NULL,\n\t\"subject\" text NOT NULL,\n\t\"state\" text DEFAULT 'active' NOT NULL,\n\t\"bound_at\" bigint NOT NULL,\n\t\"last_sign_in_at\" bigint,\n\t\"last_checked_at\" bigint,\n\t\"last_ok_at\" bigint,\n\t\"check_due_at\" bigint,\n\t\"suspect_since\" bigint,\n\t\"suspect_count\" bigint DEFAULT 0 NOT NULL,\n\t\"suspect_ambiguous\" boolean DEFAULT false NOT NULL,\n\t\"indeterminate_at\" bigint,\n\t\"logout_at\" bigint,\n\t\"suspended_at\" bigint,\n\t\"suspended_reason\" text,\n\t\"disabled_by_offboarding\" boolean DEFAULT false NOT NULL,\n\t\"last_error\" text,\n\t\"lease_until\" bigint\n);",
-        "CREATE TABLE \"oidc_refresh_tokens\" (\n\t\"user_id\" text PRIMARY KEY NOT NULL,\n\t\"token\" text NOT NULL,\n\t\"version\" bigint DEFAULT 0 NOT NULL,\n\t\"obtained_at\" bigint NOT NULL,\n\t\"expires_at\" bigint\n);",
-        "CREATE TABLE \"oidc_sessions\" (\n\t\"session_id\" text PRIMARY KEY NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"sid\" text,\n\t\"created_at\" bigint NOT NULL\n);",
-        "CREATE TABLE \"oidc_logout_jtis\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"expires_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"oidc_identities\" (\r\n\t\"user_id\" text PRIMARY KEY NOT NULL,\r\n\t\"issuer\" text NOT NULL,\r\n\t\"subject\" text NOT NULL,\r\n\t\"state\" text DEFAULT 'active' NOT NULL,\r\n\t\"bound_at\" bigint NOT NULL,\r\n\t\"last_sign_in_at\" bigint,\r\n\t\"last_checked_at\" bigint,\r\n\t\"last_ok_at\" bigint,\r\n\t\"check_due_at\" bigint,\r\n\t\"suspect_since\" bigint,\r\n\t\"suspect_count\" bigint DEFAULT 0 NOT NULL,\r\n\t\"suspect_ambiguous\" boolean DEFAULT false NOT NULL,\r\n\t\"indeterminate_at\" bigint,\r\n\t\"logout_at\" bigint,\r\n\t\"suspended_at\" bigint,\r\n\t\"suspended_reason\" text,\r\n\t\"disabled_by_offboarding\" boolean DEFAULT false NOT NULL,\r\n\t\"last_error\" text,\r\n\t\"lease_until\" bigint\r\n);",
+        "CREATE TABLE \"oidc_refresh_tokens\" (\r\n\t\"user_id\" text PRIMARY KEY NOT NULL,\r\n\t\"token\" text NOT NULL,\r\n\t\"version\" bigint DEFAULT 0 NOT NULL,\r\n\t\"obtained_at\" bigint NOT NULL,\r\n\t\"expires_at\" bigint\r\n);",
+        "CREATE TABLE \"oidc_sessions\" (\r\n\t\"session_id\" text PRIMARY KEY NOT NULL,\r\n\t\"user_id\" text NOT NULL,\r\n\t\"sid\" text,\r\n\t\"created_at\" bigint NOT NULL\r\n);",
+        "CREATE TABLE \"oidc_logout_jtis\" (\r\n\t\"id\" text PRIMARY KEY NOT NULL,\r\n\t\"expires_at\" bigint NOT NULL\r\n);",
         "ALTER TABLE \"oidc_identities\" ADD CONSTRAINT \"oidc_identities_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
         "ALTER TABLE \"oidc_refresh_tokens\" ADD CONSTRAINT \"oidc_refresh_tokens_user_id_users_id_fk\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
         "ALTER TABLE \"oidc_sessions\" ADD CONSTRAINT \"oidc_sessions_session_id_sessions_id_fk\" FOREIGN KEY (\"session_id\") REFERENCES \"public\".\"sessions\"(\"id\") ON DELETE cascade ON UPDATE no action;",
@@ -756,6 +756,19 @@
         "CREATE INDEX \"oidc_sessions_sid_idx\" ON \"oidc_sessions\" USING btree (\"sid\");",
         "CREATE INDEX \"oidc_sessions_user_idx\" ON \"oidc_sessions\" USING btree (\"user_id\");",
         "CREATE INDEX \"oidc_logout_jtis_expires_idx\" ON \"oidc_logout_jtis\" USING btree (\"expires_at\");"
+      ]
+    },
+    {
+      "name": "9005_import_api.sql",
+      "statements": [
+        "CREATE TABLE \"import_credentials\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"prefix\" text NOT NULL,\n\t\"key_sha256\" text NOT NULL,\n\t\"scopes\" text NOT NULL,\n\t\"created_by_user_id\" text NOT NULL,\n\t\"created_at\" bigint NOT NULL,\n\t\"expires_at\" bigint NOT NULL,\n\t\"revoked_at\" bigint,\n\t\"last_used_at\" bigint,\n\t\"rate_per_minute\" bigint DEFAULT 1200 NOT NULL\n);",
+        "CREATE TABLE \"import_audit\" (\n\t\"id\" text PRIMARY KEY NOT NULL,\n\t\"credential_id\" text NOT NULL,\n\t\"action\" text NOT NULL,\n\t\"target_user_id\" text,\n\t\"outcome\" text NOT NULL,\n\t\"items\" bigint DEFAULT 0 NOT NULL,\n\t\"bytes\" bigint DEFAULT 0 NOT NULL,\n\t\"detail\" text,\n\t\"ip\" text,\n\t\"created_at\" bigint NOT NULL\n);",
+        "CREATE TABLE \"import_items\" (\n\t\"source_key\" text PRIMARY KEY NOT NULL,\n\t\"kind\" text NOT NULL,\n\t\"target_id\" text NOT NULL,\n\t\"user_id\" text,\n\t\"bytes\" bigint DEFAULT 0 NOT NULL,\n\t\"credential_id\" text NOT NULL,\n\t\"created_at\" bigint NOT NULL,\n\t\"updated_at\" bigint NOT NULL\n);",
+        "ALTER TABLE \"import_credentials\" ADD CONSTRAINT \"import_credentials_created_by_user_id_users_id_fk\" FOREIGN KEY (\"created_by_user_id\") REFERENCES \"public\".\"users\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+        "CREATE UNIQUE INDEX \"import_credentials_key_sha256_idx\" ON \"import_credentials\" USING btree (\"key_sha256\");",
+        "CREATE INDEX \"import_audit_credential_idx\" ON \"import_audit\" USING btree (\"credential_id\",\"created_at\");",
+        "CREATE INDEX \"import_items_user_kind_idx\" ON \"import_items\" USING btree (\"user_id\",\"kind\");",
+        "CREATE INDEX \"import_items_target_idx\" ON \"import_items\" USING btree (\"target_id\");"
       ]
     }
   ]

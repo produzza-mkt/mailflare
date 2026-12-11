@@ -120,6 +120,11 @@ export const INTERNAL_TABLES = [
 	"oidc_refresh_tokens",
 	"oidc_sessions",
 	"oidc_logout_jtis",
+	// Fork (docs/import-api.md): import credentials are bearer secrets for a migration window, the audit trail and the
+	// source-id map belong to that one migration. A restored install starts without them.
+	"import_credentials",
+	"import_audit",
+	"import_items",
 ];
 
 /**

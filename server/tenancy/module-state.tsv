@@ -91,6 +91,9 @@ src/hooks/utils.ts	messageListCache	browser	client UI helper (components/hooks),
 src/hooks/utils.ts	messageListRequests	browser	client UI helper (components/hooks), used by client components only
 src/lib/agent/docs-tool-utils.ts	STOP_WORDS	immutable	constant set, never changed
 src/lib/api/admin-key-revocation.ts	adminScopes	immutable	constant set, never changed
+src/lib/import-api/ops-accounts.ts	PERMISSIONS	immutable	constant set of mailbox access levels
+src/lib/import-api/ops-mail.ts	STATUSES	immutable	constant set of message states
+src/lib/import-api/credentials.ts	windows	tenant	per-credential request counts of the import API; TenantMap (credentials live in one tenant database)
 src/lib/api/find-api-key.ts	verifiedByDigest	tenant	verified API-key digests; TenantMap (a key verified in one tenant must not count in another)
 src/lib/api/key-auth.ts	ADMIN_SCOPES	immutable	constant set, never changed
 src/lib/auth/cookies.ts	MUTATING_METHODS	immutable	constant set, never changed

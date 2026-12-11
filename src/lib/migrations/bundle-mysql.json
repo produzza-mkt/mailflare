@@ -695,10 +695,10 @@
     {
       "name": "9004_oidc_offboarding.sql",
       "statements": [
-        "CREATE TABLE `oidc_identities` (\n\t`user_id` varchar(191) NOT NULL,\n\t`issuer` varchar(191) NOT NULL,\n\t`subject` varchar(191) NOT NULL,\n\t`state` varchar(191) NOT NULL DEFAULT 'active',\n\t`bound_at` bigint NOT NULL,\n\t`last_sign_in_at` bigint,\n\t`last_checked_at` bigint,\n\t`last_ok_at` bigint,\n\t`check_due_at` bigint,\n\t`suspect_since` bigint,\n\t`suspect_count` bigint NOT NULL DEFAULT 0,\n\t`suspect_ambiguous` boolean NOT NULL DEFAULT false,\n\t`indeterminate_at` bigint,\n\t`logout_at` bigint,\n\t`suspended_at` bigint,\n\t`suspended_reason` longtext,\n\t`disabled_by_offboarding` boolean NOT NULL DEFAULT false,\n\t`last_error` longtext,\n\t`lease_until` bigint,\n\tCONSTRAINT `oidc_identities_user_id` PRIMARY KEY(`user_id`),\n\tCONSTRAINT `oidc_identities_subject_idx` UNIQUE(`issuer`,`subject`)\n);",
-        "CREATE TABLE `oidc_refresh_tokens` (\n\t`user_id` varchar(191) NOT NULL,\n\t`token` longtext NOT NULL,\n\t`version` bigint NOT NULL DEFAULT 0,\n\t`obtained_at` bigint NOT NULL,\n\t`expires_at` bigint,\n\tCONSTRAINT `oidc_refresh_tokens_user_id` PRIMARY KEY(`user_id`)\n);",
-        "CREATE TABLE `oidc_sessions` (\n\t`session_id` varchar(191) NOT NULL,\n\t`user_id` varchar(191) NOT NULL,\n\t`sid` varchar(191),\n\t`created_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_sessions_session_id` PRIMARY KEY(`session_id`)\n);",
-        "CREATE TABLE `oidc_logout_jtis` (\n\t`id` varchar(191) NOT NULL,\n\t`expires_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_logout_jtis_id` PRIMARY KEY(`id`)\n);",
+        "CREATE TABLE `oidc_identities` (\r\n\t`user_id` varchar(191) NOT NULL,\r\n\t`issuer` varchar(191) NOT NULL,\r\n\t`subject` varchar(191) NOT NULL,\r\n\t`state` varchar(191) NOT NULL DEFAULT 'active',\r\n\t`bound_at` bigint NOT NULL,\r\n\t`last_sign_in_at` bigint,\r\n\t`last_checked_at` bigint,\r\n\t`last_ok_at` bigint,\r\n\t`check_due_at` bigint,\r\n\t`suspect_since` bigint,\r\n\t`suspect_count` bigint NOT NULL DEFAULT 0,\r\n\t`suspect_ambiguous` boolean NOT NULL DEFAULT false,\r\n\t`indeterminate_at` bigint,\r\n\t`logout_at` bigint,\r\n\t`suspended_at` bigint,\r\n\t`suspended_reason` longtext,\r\n\t`disabled_by_offboarding` boolean NOT NULL DEFAULT false,\r\n\t`last_error` longtext,\r\n\t`lease_until` bigint,\r\n\tCONSTRAINT `oidc_identities_user_id` PRIMARY KEY(`user_id`),\r\n\tCONSTRAINT `oidc_identities_subject_idx` UNIQUE(`issuer`,`subject`)\r\n);",
+        "CREATE TABLE `oidc_refresh_tokens` (\r\n\t`user_id` varchar(191) NOT NULL,\r\n\t`token` longtext NOT NULL,\r\n\t`version` bigint NOT NULL DEFAULT 0,\r\n\t`obtained_at` bigint NOT NULL,\r\n\t`expires_at` bigint,\r\n\tCONSTRAINT `oidc_refresh_tokens_user_id` PRIMARY KEY(`user_id`)\r\n);",
+        "CREATE TABLE `oidc_sessions` (\r\n\t`session_id` varchar(191) NOT NULL,\r\n\t`user_id` varchar(191) NOT NULL,\r\n\t`sid` varchar(191),\r\n\t`created_at` bigint NOT NULL,\r\n\tCONSTRAINT `oidc_sessions_session_id` PRIMARY KEY(`session_id`)\r\n);",
+        "CREATE TABLE `oidc_logout_jtis` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`expires_at` bigint NOT NULL,\r\n\tCONSTRAINT `oidc_logout_jtis_id` PRIMARY KEY(`id`)\r\n);",
         "ALTER TABLE `oidc_identities` ADD CONSTRAINT `oidc_identities_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
         "ALTER TABLE `oidc_refresh_tokens` ADD CONSTRAINT `oidc_refresh_tokens_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
         "ALTER TABLE `oidc_sessions` ADD CONSTRAINT `oidc_sessions_session_id_sessions_id_fk` FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON DELETE cascade ON UPDATE no action;",
@@ -707,6 +707,18 @@
         "CREATE INDEX `oidc_sessions_sid_idx` ON `oidc_sessions` (`sid`);",
         "CREATE INDEX `oidc_sessions_user_idx` ON `oidc_sessions` (`user_id`);",
         "CREATE INDEX `oidc_logout_jtis_expires_idx` ON `oidc_logout_jtis` (`expires_at`);"
+      ]
+    },
+    {
+      "name": "9005_import_api.sql",
+      "statements": [
+        "CREATE TABLE `import_credentials` (\n\t`id` varchar(191) NOT NULL,\n\t`name` longtext NOT NULL,\n\t`prefix` longtext NOT NULL,\n\t`key_sha256` varchar(191) NOT NULL,\n\t`scopes` longtext NOT NULL,\n\t`created_by_user_id` varchar(191) NOT NULL,\n\t`created_at` bigint NOT NULL,\n\t`expires_at` bigint NOT NULL,\n\t`revoked_at` bigint,\n\t`last_used_at` bigint,\n\t`rate_per_minute` bigint NOT NULL DEFAULT 1200,\n\tCONSTRAINT `import_credentials_id` PRIMARY KEY(`id`),\n\tCONSTRAINT `import_credentials_key_sha256_idx` UNIQUE(`key_sha256`)\n);",
+        "CREATE TABLE `import_audit` (\n\t`id` varchar(191) NOT NULL,\n\t`credential_id` varchar(191) NOT NULL,\n\t`action` longtext NOT NULL,\n\t`target_user_id` longtext,\n\t`outcome` longtext NOT NULL,\n\t`items` bigint NOT NULL DEFAULT 0,\n\t`bytes` bigint NOT NULL DEFAULT 0,\n\t`detail` longtext,\n\t`ip` longtext,\n\t`created_at` bigint NOT NULL,\n\tCONSTRAINT `import_audit_id` PRIMARY KEY(`id`)\n);",
+        "CREATE TABLE `import_items` (\n\t`source_key` varchar(191) NOT NULL,\n\t`kind` varchar(191) NOT NULL,\n\t`target_id` varchar(191) NOT NULL,\n\t`user_id` varchar(191),\n\t`bytes` bigint NOT NULL DEFAULT 0,\n\t`credential_id` longtext NOT NULL,\n\t`created_at` bigint NOT NULL,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `import_items_source_key` PRIMARY KEY(`source_key`)\n);",
+        "ALTER TABLE `import_credentials` ADD CONSTRAINT `import_credentials_created_by_user_id_users_id_fk` FOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX `import_audit_credential_idx` ON `import_audit` (`credential_id`,`created_at`);",
+        "CREATE INDEX `import_items_user_kind_idx` ON `import_items` (`user_id`,`kind`);",
+        "CREATE INDEX `import_items_target_idx` ON `import_items` (`target_id`);"
       ]
     }
   ]

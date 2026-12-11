@@ -1,0 +1,62 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSessionUser } from "@/lib/api/auth";
+import { isPrimaryAdmin } from "@/lib/auth/admin";
+import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
+import { getEnv } from "@/lib/cloudflare";
+import { readJsonBody } from "@/lib/http/request";
+import { issueImportCredential, listImportAudit, listImportCredentials, revokeImportCredential } from "@/lib/import-api/credentials";
+import { IMPORT_SCOPES, isImportApiEnabled, MAX_IMPORT_CREDENTIAL_DAYS } from "@/lib/import-api/scopes";
+import { createAuditLog } from "@/lib/mailboxes/audit";
+
+/**
+ * Fork (docs/import-api.md): the primary admin issues, lists and revokes the credentials of the operator import API.
+ * The secret is shown once, in the POST answer. `GET ?audit=<id>` lists that credential's audit trail.
+ */
+
+const NO_STORE = { "Cache-Control": "no-store" };
+const issueSchema = z.object({
+	name: z.string().trim().min(1).max(100),
+	scopes: z.array(z.enum(IMPORT_SCOPES)).min(1),
+	days: z.number().int().min(1).max(MAX_IMPORT_CREDENTIAL_DAYS).default(14),
+	ratePerMinute: z.number().int().min(60).max(6000).optional(),
+});
+const revokeSchema = z.object({ id: z.string().min(1).max(191) });
+
+async function primaryAdmin(request: Request) {
+	const env = getEnv();
+	const auth = await requireSessionUser(env, request);
+	if (auth.error) return { env, error: auth.error } as const;
+	if (!isPrimaryAdmin(auth.user)) return { env, error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) } as const;
+	return { env, user: auth.user, error: null } as const;
+}
+
+export async function GET(request: Request) {
+	const { env, error } = await primaryAdmin(request);
+	if (error) return error;
+	const auditFor = new URL(request.url).searchParams.get("audit");
+	if (auditFor) return NextResponse.json({ audit: await listImportAudit(env, auditFor) }, { headers: NO_STORE });
+	return NextResponse.json({ enabled: isImportApiEnabled(env as unknown as { MAILFLARE_IMPORT_API?: string }), credentials: await listImportCredentials(env) }, { headers: NO_STORE });
+}
+
+export async function POST(request: Request) {
+	const { env, user, error } = await primaryAdmin(request);
+	if (error) return error;
+	if (!hasValidSessionMutationOrigin(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+	const parsed = issueSchema.safeParse(await readJsonBody(request, 16_384).catch(() => null));
+	if (!parsed.success) return NextResponse.json({ error: "Invalid credential request" }, { status: 400 });
+	const issued = await issueImportCredential(env, { ...parsed.data, createdByUserId: user.id });
+	await createAuditLog(env, { actorUserId: user.id, action: "import.credential_issued", metadata: { credentialId: issued.credential.id, scopes: issued.credential.scopes, expiresAt: issued.credential.expiresAt } });
+	return NextResponse.json(issued, { status: 201, headers: NO_STORE });
+}
+
+export async function DELETE(request: Request) {
+	const { env, user, error } = await primaryAdmin(request);
+	if (error) return error;
+	if (!hasValidSessionMutationOrigin(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+	const parsed = revokeSchema.safeParse({ id: new URL(request.url).searchParams.get("id") });
+	if (!parsed.success) return NextResponse.json({ error: "id is required" }, { status: 400 });
+	const revoked = await revokeImportCredential(env, parsed.data.id);
+	if (revoked) await createAuditLog(env, { actorUserId: user.id, action: "import.credential_revoked", metadata: { credentialId: parsed.data.id } });
+	return NextResponse.json({ revoked }, { headers: NO_STORE });
+}

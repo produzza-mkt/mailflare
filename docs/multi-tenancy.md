@@ -246,6 +246,7 @@ links issued before the upgrade stop working once. With tenancy off nothing chan
 | `OIDC_OFFBOARDING_AUTO_REINSTATE` | tenant | Single sign-on (OIDC) |
 | `OIDC_OFFBOARDING_PRIMARY_ADMIN` | tenant | Single sign-on (OIDC) |
 | `OIDC_BACKCHANNEL_LOGOUT` | tenant | Single sign-on (OIDC) |
+| `MAILFLARE_IMPORT_API` | tenant | Operator import API |
 | `TURNSTILE_SECRET_KEY` | inherit | Bot check (Turnstile secret; the site key is baked into the image) |
 
 ## Per-tenant backup and restore

@@ -82,3 +82,4 @@
 /api/webhooks	tenant	webhooks of the tenant
 /api/webhooks/[id]	tenant	webhooks of the tenant
 /api/admin/oidc/accounts	tenant	provider identities and offboarding state of the tenant's accounts
+/api/admin/import-credentials	tenant	import API credentials stored in the tenant database
