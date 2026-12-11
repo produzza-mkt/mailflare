@@ -242,6 +242,7 @@
 	"compose.error.createReview": "Impossibile creare la revisione",
 	"compose.error.reviewDraft": "Impossibile rivedere la bozza",
 	"compose.error.sendFailed": "Invio non riuscito",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Impossibile eliminare la bozza",
 	"compose.error.removeAttachment": "Impossibile rimuovere l'allegato",
 	"compose.error.maxAttachments": "Un messaggio può contenere al massimo 10 allegati",

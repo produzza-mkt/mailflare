@@ -242,6 +242,7 @@
 	"compose.error.createReview": "No se pudo crear la revisión",
 	"compose.error.reviewDraft": "No se pudo revisar el borrador",
 	"compose.error.sendFailed": "Error al enviar",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "No se pudo eliminar el borrador",
 	"compose.error.removeAttachment": "No se pudo quitar el archivo adjunto",
 	"compose.error.maxAttachments": "Un mensaje puede incluir como máximo 10 archivos adjuntos",

@@ -237,6 +237,7 @@
 	"compose.error.createReview": "Ba a iya ƙirƙirar dubawa ba",
 	"compose.error.reviewDraft": "Ba a iya duba daftari ba",
 	"compose.error.sendFailed": "Aikawa ya gaza",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Ba a iya share daftari ba",
 	"compose.error.removeAttachment": "Ba a iya cire haɗe-haɗe ba",
 	"compose.error.maxAttachments": "Saƙo na iya ƙunsar haɗe-haɗe 10 a mafi yawa",

@@ -247,6 +247,7 @@
 	"compose.error.createReview": "Nie można utworzyć sprawdzenia",
 	"compose.error.reviewDraft": "Nie można sprawdzić wersji roboczej",
 	"compose.error.sendFailed": "Wysyłanie nie powiodło się",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Nie można usunąć wersji roboczej",
 	"compose.error.removeAttachment": "Nie można usunąć załącznika",
 	"compose.error.maxAttachments": "Wiadomość może zawierać maksymalnie 10 załączników",

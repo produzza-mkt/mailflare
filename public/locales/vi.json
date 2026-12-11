@@ -232,6 +232,7 @@
 	"compose.error.createReview": "Không thể tạo bản xem xét",
 	"compose.error.reviewDraft": "Không thể xem xét thư nháp",
 	"compose.error.sendFailed": "Gửi thất bại",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Không thể xóa thư nháp",
 	"compose.error.removeAttachment": "Không thể gỡ tệp đính kèm",
 	"compose.error.maxAttachments": "Một thư có thể có tối đa 10 tệp đính kèm",

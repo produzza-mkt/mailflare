@@ -1,6 +1,7 @@
 import { sweepOrphanedImapCache } from "@/lib/imap/cache-sweeper";
 import { pruneImapExpunged } from "@/lib/imap/expunge-prune";
 import { dailyJobs, frequentJobs, runScheduledJob } from "@/lib/scheduled/jobs";
+import { sweepOutboundDeliveries } from "@/lib/email/outbound-sweep";
 
 /** Jobs marked `everyFiveMinutes` assume the Worker cron's cadence; this loop ticks every minute. */
 const FIVE_MINUTES_MS = 5 * 60_000;
@@ -9,6 +10,9 @@ const FIVE_MINUTES_MS = 5 * 60_000;
 export function startScheduler(env: CloudflareEnv) {
 	let lastRunDay = "";
 	let lastSpacedRunAt = 0;
+	// Fork (docs/outbound-delivery.md): pick up interrupted and lost sends at start, not a minute later.
+	const startup = setTimeout(() => void runScheduledJob({ name: "Outbound delivery sweep", run: () => sweepOutboundDeliveries(env, new Date()) }), 1000);
+	startup.unref?.();
 	const timer = setInterval(() => {
 		const now = new Date();
 		const spacedDue = now.getTime() - lastSpacedRunAt >= FIVE_MINUTES_MS;
@@ -25,5 +29,8 @@ export function startScheduler(env: CloudflareEnv) {
 		// Weekly (Sunday), self-hosted only, and only when IMAP is on: with it off this adds no storage listing.
 		if (process.env.IMAP_ENABLED === "1" && now.getUTCDay() === 0) void runScheduledJob({ name: "IMAP cache sweep", run: () => sweepOrphanedImapCache(env, now) });
 	}, 60_000);
-	return () => clearInterval(timer);
+	return () => {
+		clearTimeout(startup);
+		clearInterval(timer);
+	};
 }

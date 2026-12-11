@@ -120,6 +120,9 @@ export const INTERNAL_TABLES = [
 	"oidc_refresh_tokens",
 	"oidc_sessions",
 	"oidc_logout_jtis",
+	// Fork (docs/outbound-delivery.md): leases and retry schedules of the jobs in flight. A restored job without its
+	// row is picked up afresh by the delivery sweep.
+	"outbound_delivery",
 ];
 
 /**

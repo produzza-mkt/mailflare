@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth/cookies";
 import { getEnv } from "@/lib/cloudflare";
 import { isOthersDraft } from "@/lib/email/draft-access";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
+import { getDeliveryView } from "@/lib/email/outbound-delivery";
 
 /**
  * Lightweight delivery status for the compose toast. It deliberately returns only
@@ -31,5 +32,7 @@ export async function GET(
 	const access = await getMailboxAccessLevel(db, user, message.mailboxId);
 	if (!access?.canRead) return NextResponse.json({ error: "Message not found" }, { status: 404 });
 
-	return NextResponse.json({ status: message.status }, { headers: { "Cache-Control": "no-store" } });
+	// Fork (docs/outbound-delivery.md): a queued message may be waiting for a retry, with the provider's reason.
+	const delivery = message.status === "queued" || message.status === "failed" ? await getDeliveryView(env, messageId).catch(() => null) : null;
+	return NextResponse.json({ status: message.status, ...(delivery ? { delivery } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -232,6 +232,7 @@
 	"compose.error.createReview": "无法创建审阅",
 	"compose.error.reviewDraft": "无法审阅草稿",
 	"compose.error.sendFailed": "发送失败",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "无法删除草稿",
 	"compose.error.removeAttachment": "无法移除附件",
 	"compose.error.maxAttachments": "一封邮件最多可包含 10 个附件",

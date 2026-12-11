@@ -43,7 +43,9 @@ export class Mailer {
 		if (config.kind === "smtp") {
 			// Self-signed relays are common on private networks; opt in explicitly.
 			const rejectUnauthorized = process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== "false";
-			this.transporter = nodemailer.createTransport({ url: config.url, tls: { rejectUnauthorized } });
+			// Fork (docs/outbound-delivery.md): a silent relay must give up well inside the delivery lease (nodemailer's
+			// default socket timeout is ten minutes).
+			this.transporter = nodemailer.createTransport({ url: config.url, tls: { rejectUnauthorized }, socketTimeout: 120_000 });
 		}
 	}
 
@@ -85,6 +87,7 @@ export class Mailer {
 		if (this.config.kind === "cloudflare") {
 			const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${this.config.accountId}/email/sending/send`, {
 				method: "POST",
+				signal: AbortSignal.timeout(120_000),
 				headers: { Authorization: `Bearer ${this.config.token}`, "Content-Type": "application/json" },
 				body: JSON.stringify({
 					from: addressString(message.from),
@@ -107,7 +110,11 @@ export class Mailer {
 			});
 			if (!response.ok) {
 				const detail = await response.text().catch(() => "");
-				throw new Error(`Cloudflare Email Sending failed (${response.status}): ${detail.slice(0, 300)}`);
+				// The status lets the delivery layer tell a refusal from a rate limit or an outage (outbound-outcome.ts).
+				throw Object.assign(new Error(`Cloudflare Email Sending failed (${response.status}): ${detail.slice(0, 300)}`), {
+					status: response.status,
+					retryAfterMs: Number(response.headers.get("retry-after")) * 1000 || undefined,
+				});
 			}
 			// The mail is already accepted here, so an unreadable body must not fail the send.
 			const sent = (await response.json().catch(() => null)) as { result?: { message_id?: string } } | null;

@@ -237,6 +237,7 @@
 	"compose.error.createReview": "جائزہ نہیں بن سکا",
 	"compose.error.reviewDraft": "مسودے کا جائزہ نہیں لیا جا سکا",
 	"compose.error.sendFailed": "بھیجنا ناکام رہا",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "مسودہ حذف نہیں ہو سکا",
 	"compose.error.removeAttachment": "منسلکہ ہٹایا نہیں جا سکا",
 	"compose.error.maxAttachments": "ایک پیغام میں زیادہ سے زیادہ 10 منسلکات ہو سکتے ہیں",

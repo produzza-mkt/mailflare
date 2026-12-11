@@ -599,7 +599,7 @@ export function ComposeForm({
 			durationMs: DELIVERY_WAIT_MS,
 			poll: {
 				messageId,
-				onStatus: (status) => {
+				onStatus: (status, reason) => {
 					if (status === "sent") {
 						// Delivered: refresh the lists even if a newer toast has taken over.
 						showSentNotice(messageId, subjectLabel, noticeId);
@@ -607,6 +607,7 @@ export function ComposeForm({
 					}
 					if (!isCurrentNotice(noticeId)) return;
 					if (status === "failed") showNotice(t("compose.error.sendFailed"), { tone: "error" });
+					else if (status === "retrying") showNotice(t("compose.notice.retrying", { reason: reason ?? "" }), { durationMs: 10_000 });
 					else showNotice(null);
 				},
 			},

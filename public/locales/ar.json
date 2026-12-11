@@ -257,6 +257,7 @@
 	"compose.error.createReview": "تعذّر إنشاء المراجعة",
 	"compose.error.reviewDraft": "تعذّرت مراجعة المسودة",
 	"compose.error.sendFailed": "فشل الإرسال",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "تعذّر حذف المسودة",
 	"compose.error.removeAttachment": "تعذّرت إزالة المرفق",
 	"compose.error.maxAttachments": "يمكن أن تتضمن الرسالة 10 مرفقات كحد أقصى",

@@ -247,6 +247,7 @@
 	"compose.error.createReview": "Не вдалося створити перевірку",
 	"compose.error.reviewDraft": "Не вдалося перевірити чернетку",
 	"compose.error.sendFailed": "Не вдалося надіслати",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Не вдалося видалити чернетку",
 	"compose.error.removeAttachment": "Не вдалося видалити вкладення",
 	"compose.error.maxAttachments": "Повідомлення може містити щонайбільше 10 вкладень",

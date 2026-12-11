@@ -237,6 +237,7 @@
 	"compose.error.createReview": "समीक्षा नहीं बनाई जा सकी",
 	"compose.error.reviewDraft": "ड्राफ़्ट की समीक्षा नहीं की जा सकी",
 	"compose.error.sendFailed": "भेजना विफल रहा",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "ड्राफ़्ट हटाया नहीं जा सका",
 	"compose.error.removeAttachment": "अटैचमेंट हटाया नहीं जा सका",
 	"compose.error.maxAttachments": "एक संदेश में अधिकतम 10 अटैचमेंट हो सकते हैं",

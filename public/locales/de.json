@@ -237,6 +237,7 @@
 	"compose.error.createReview": "Die Prüfung konnte nicht erstellt werden",
 	"compose.error.reviewDraft": "Der Entwurf konnte nicht geprüft werden",
 	"compose.error.sendFailed": "Senden fehlgeschlagen",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Der Entwurf konnte nicht gelöscht werden",
 	"compose.error.removeAttachment": "Der Anhang konnte nicht entfernt werden",
 	"compose.error.maxAttachments": "Eine Nachricht kann höchstens 10 Anhänge enthalten",

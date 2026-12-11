@@ -247,6 +247,7 @@
 	"compose.error.createReview": "Не удалось создать проверку",
 	"compose.error.reviewDraft": "Не удалось проверить черновик",
 	"compose.error.sendFailed": "Не удалось отправить",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Не удалось удалить черновик",
 	"compose.error.removeAttachment": "Не удалось удалить вложение",
 	"compose.error.maxAttachments": "В сообщение можно добавить не более 10 вложений",

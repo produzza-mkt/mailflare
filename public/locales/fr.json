@@ -242,6 +242,7 @@
 	"compose.error.createReview": "Impossible de créer la révision",
 	"compose.error.reviewDraft": "Impossible de réviser le brouillon",
 	"compose.error.sendFailed": "Échec de l'envoi",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Impossible de supprimer le brouillon",
 	"compose.error.removeAttachment": "Impossible de retirer la pièce jointe",
 	"compose.error.maxAttachments": "Un message peut contenir au maximum 10 pièces jointes",

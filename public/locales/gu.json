@@ -237,6 +237,7 @@
 	"compose.error.createReview": "સમીક્ષા બનાવી શકાઈ નથી",
 	"compose.error.reviewDraft": "ડ્રાફ્ટની સમીક્ષા કરી શકાઈ નથી",
 	"compose.error.sendFailed": "મોકલવામાં નિષ્ફળ",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "ડ્રાફ્ટ કાઢી શકાયો નથી",
 	"compose.error.removeAttachment": "જોડાણ દૂર કરી શકાયું નથી",
 	"compose.error.maxAttachments": "એક સંદેશામાં વધુમાં વધુ 10 જોડાણો હોઈ શકે",

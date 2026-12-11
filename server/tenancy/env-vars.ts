@@ -127,6 +127,8 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 
 	// Per tenant when set, else the process value: the Turnstile site key is baked into the image, so its secret is shared by default.
 	TURNSTILE_SECRET_KEY: "inherit",
+	// Outbound delivery (docs/outbound-delivery.md): an operator default every tenant may override.
+	OUTBOUND_RETRY_HOURS: "inherit",
 };
 
 export function envScope(name: string): EnvScope | undefined {

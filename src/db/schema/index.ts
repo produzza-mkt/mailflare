@@ -632,7 +632,8 @@ export const outboundJobs = sqliteTable("outbound_jobs", {
 		.notNull()
 		.references(() => users.id, { onDelete: "cascade" }),
 	messageId: text("message_id").references(() => messages.id, { onDelete: "set null" }),
-	status: text("status", { enum: ["queued", "sending", "sent", "failed"] }).notNull().default("queued"),
+	// "retrying" (fork, docs/outbound-delivery.md): a temporary provider failure; outbound_delivery holds the schedule.
+	status: text("status", { enum: ["queued", "sending", "retrying", "sent", "failed"] }).notNull().default("queued"),
 	payload: text("payload").notNull(),
 	error: text("error"),
 	scheduledAt: timestamp("scheduled_at"),
@@ -2078,6 +2079,43 @@ export const oidcLogoutJtis = sqliteTable("oidc_logout_jtis", {
 	expiresAt: timestamp("expires_at").notNull(),
 }, (t) => [index("oidc_logout_jtis_expires_idx").on(t.expiresAt)]);
 
+/**
+ * Fork (docs/outbound-delivery.md): the delivery state of one outbound job, beside the upstream `outbound_jobs` row.
+ * Holds the retry schedule, the lease that lets exactly one worker talk to the provider, and what the last attempt
+ * learned. Not backed up: a restored lease or schedule would be stale; a restored job without a row starts afresh.
+ */
+export const outboundDelivery = sqliteTable("outbound_delivery", {
+	jobId: text("job_id").primaryKey().references(() => outboundJobs.id, { onDelete: "cascade" }),
+	messageId: text("message_id"),
+	/** pending | sending | retrying | sent | failed | unconfirmed */
+	state: text("state").notNull().default("pending"),
+	attempts: integer("attempts").notNull().default(0),
+	firstAttemptAt: timestamp("first_attempt_at"),
+	nextAttemptAt: timestamp("next_attempt_at"),
+	/** Retrying stops here (the retry window). */
+	deadlineAt: timestamp("deadline_at"),
+	/** Who holds the job now, and until when. A worker writes results only while it still owns the lease. */
+	leaseOwner: text("lease_owner"),
+	leaseExpiresAt: timestamp("lease_expires_at"),
+	/** Set just before the provider is called under the current lease: a lease lost after it is an ambiguous outcome. */
+	callStartedAt: timestamp("call_started_at"),
+	/** First attempt whose outcome is unknown (request sent, no answer). */
+	ambiguousSince: timestamp("ambiguous_since"),
+	/** The provider the ambiguous attempt went to: retries stay on it (its idempotency key), never fail over. */
+	ambiguousProvider: text("ambiguous_provider"),
+	/** temporary | permanent | ambiguous | accepted */
+	lastOutcome: text("last_outcome"),
+	lastError: text("last_error"),
+	/** The provider that carried (or last tried) the message. */
+	provider: text("provider"),
+	/** The RFC 5322 Message-ID minted on the first attempt and sent on every retry (idempotent body). */
+	rfcMessageId: text("rfc_message_id"),
+	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+}, (t) => [
+	index("outbound_delivery_due_idx").on(t.state, t.nextAttemptAt),
+	index("outbound_delivery_lease_idx").on(t.state, t.leaseExpiresAt),
+]);
+
 export const schema = {
 	users,
 	domains,
@@ -2137,4 +2175,5 @@ export const schema = {
 	oidcRefreshTokens,
 	oidcSessions,
 	oidcLogoutJtis,
+	outboundDelivery,
 };

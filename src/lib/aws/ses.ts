@@ -1,4 +1,4 @@
-import { awsJson, awsQuery, AwsError } from "@/lib/aws/client";
+import { awsJson, awsQuery, awsRequest, AwsError } from "@/lib/aws/client";
 import { xmlBlocks, xmlTag, xmlTags } from "@/lib/aws/xml";
 import type { AwsConfig, SesIdentityStatus } from "@/lib/aws/aws-types";
 
@@ -77,12 +77,21 @@ function toBase64(buffer: ArrayBuffer): string {
 	return btoa(binary);
 }
 
-export async function sendSesEmail(config: AwsConfig, input: SesSendInput): Promise<{ messageId: string }> {
+/** Matches PROVIDER_TIMEOUT_MS in outbound-provider.ts (not imported, to keep this module free of the app). */
+const SES_SEND_TIMEOUT_MS = 120_000;
+
+export async function sendSesEmail(config: AwsConfig, input: SesSendInput, extra?: { configurationSetName?: string; tenantName?: string }): Promise<{ messageId: string }> {
 	const headers = Object.entries(input.headers ?? {}).filter(([name]) => name.toLowerCase() !== "message-id").map(([Name, Value]) => ({ Name, Value }));
-	const result = await awsJson<{ MessageId: string }>({
+	// Fork (docs/outbound-delivery.md): a per-attempt timeout, the SES tenant and configuration set, and a 2xx whose
+	// body cannot be read still counts as accepted (SES has no idempotency token, so a retry would send it twice).
+	const response = await awsRequest({
 		...sesV2(config, "/v2/email/outbound-emails"),
 		method: "POST",
-		json: {
+		signal: AbortSignal.timeout(SES_SEND_TIMEOUT_MS),
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			...(extra?.configurationSetName ? { ConfigurationSetName: extra.configurationSetName } : {}),
+			...(extra?.tenantName ? { TenantName: extra.tenantName } : {}),
 			FromEmailAddress: input.from,
 			Destination: { ToAddresses: input.to, ...(input.cc?.length ? { CcAddresses: input.cc } : {}), ...(input.bcc?.length ? { BccAddresses: input.bcc } : {}) },
 			Content: {
@@ -105,8 +114,13 @@ export async function sendSesEmail(config: AwsConfig, input: SesSendInput): Prom
 					} : {}),
 				},
 			},
-		},
+		}),
 	});
+	const result = (await response.text().then((text) => JSON.parse(text) as { MessageId?: string }).catch(() => null));
+	if (!result?.MessageId) {
+		console.error("SES accepted a send but its answer could not be read; the message id is unknown");
+		return { messageId: input.headers?.["Message-ID"] ?? `<unknown-${crypto.randomUUID()}@amazonses.com>` };
+	}
 	// SES rewrites Message-ID to <id@email.amazonses.com> (us-east-1) or <id@region.amazonses.com>.
 	const domain = config.region === "us-east-1" ? "email.amazonses.com" : `${config.region}.amazonses.com`;
 	return { messageId: `<${result.MessageId}@${domain}>` };

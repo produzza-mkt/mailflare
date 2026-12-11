@@ -237,6 +237,7 @@
 	"compose.error.createReview": "సమీక్షను సృష్టించలేకపోయాం",
 	"compose.error.reviewDraft": "డ్రాఫ్ట్‌ను సమీక్షించలేకపోయాం",
 	"compose.error.sendFailed": "పంపడం విఫలమైంది",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "డ్రాఫ్ట్‌ను తొలగించలేకపోయాం",
 	"compose.error.removeAttachment": "అటాచ్‌మెంట్‌ను తీసివేయలేకపోయాం",
 	"compose.error.maxAttachments": "ఒక సందేశంలో గరిష్టంగా 10 అటాచ్‌మెంట్‌లు ఉండవచ్చు",

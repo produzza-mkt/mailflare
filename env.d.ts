@@ -120,6 +120,8 @@ interface CloudflareEnv {
 	OIDC_OFFBOARDING_PRIMARY_ADMIN?: string;
 	/** "1" accepts OpenID Connect back-channel logout tokens at /api/auth/oidc/backchannel-logout. */
 	OIDC_BACKCHANNEL_LOGOUT?: string;
+	/** Fork: outbound retry window in hours (docs/outbound-delivery.md). */
+	OUTBOUND_RETRY_HOURS?: string;
 	/** VAPID public key (uncompressed P-256 point, URL-safe base64) for Web Push. */
 	VAPID_PUBLIC_KEY?: string;
 	/** VAPID private scalar (URL-safe base64). Keep this secret. */

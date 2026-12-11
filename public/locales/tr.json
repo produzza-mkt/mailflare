@@ -235,6 +235,7 @@
 	"compose.error.createReview": "İnceleme oluşturulamadı",
 	"compose.error.reviewDraft": "Taslak incelenemedi",
 	"compose.error.sendFailed": "Gönderim başarısız oldu",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Taslak silinemedi",
 	"compose.error.removeAttachment": "Ek kaldırılamadı",
 	"compose.error.maxAttachments": "Bir iletide en fazla 10 ek bulunabilir",

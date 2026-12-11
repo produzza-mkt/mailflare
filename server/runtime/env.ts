@@ -123,6 +123,8 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime
 		OIDC_OFFBOARDING_AUTO_REINSTATE: optional("OIDC_OFFBOARDING_AUTO_REINSTATE"),
 		OIDC_OFFBOARDING_PRIMARY_ADMIN: optional("OIDC_OFFBOARDING_PRIMARY_ADMIN"),
 		OIDC_BACKCHANNEL_LOGOUT: optional("OIDC_BACKCHANNEL_LOGOUT"),
+		// Outbound delivery (docs/outbound-delivery.md).
+		OUTBOUND_RETRY_HOURS: optional("OUTBOUND_RETRY_HOURS"),
 	} as unknown as CloudflareEnv;
 	const storageEnv = withDatabase(withStorage(env));
 	realtime.bindEnv(storageEnv);

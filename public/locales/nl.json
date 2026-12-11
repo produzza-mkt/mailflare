@@ -237,6 +237,7 @@
 	"compose.error.createReview": "Beoordeling kon niet worden gemaakt",
 	"compose.error.reviewDraft": "Concept kon niet worden beoordeeld",
 	"compose.error.sendFailed": "Verzenden mislukt",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Concept kan niet worden verwijderd",
 	"compose.error.removeAttachment": "Bijlage kan niet worden verwijderd",
 	"compose.error.maxAttachments": "Een bericht kan maximaal 10 bijlagen bevatten",

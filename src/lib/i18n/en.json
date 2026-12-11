@@ -247,6 +247,7 @@
 	"compose.error.createReview": "Could not create review",
 	"compose.error.reviewDraft": "Could not review draft",
 	"compose.error.sendFailed": "Send failed",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "Could not delete draft",
 	"compose.error.removeAttachment": "Could not remove attachment",
 	"compose.error.maxAttachments": "A message can include at most 10 attachments",

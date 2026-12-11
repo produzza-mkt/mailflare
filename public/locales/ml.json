@@ -237,6 +237,7 @@
 	"compose.error.createReview": "അവലോകനം സൃഷ്ടിക്കാൻ കഴിഞ്ഞില്ല",
 	"compose.error.reviewDraft": "കരട് അവലോകനം ചെയ്യാൻ കഴിഞ്ഞില്ല",
 	"compose.error.sendFailed": "അയയ്ക്കൽ പരാജയപ്പെട്ടു",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "കരട് ഇല്ലാതാക്കാൻ കഴിഞ്ഞില്ല",
 	"compose.error.removeAttachment": "അറ്റാച്ച്‌മെന്റ് നീക്കാൻ കഴിഞ്ഞില്ല",
 	"compose.error.maxAttachments": "ഒരു സന്ദേശത്തിൽ പരമാവധി 10 അറ്റാച്ച്‌മെന്റുകൾ ഉൾപ്പെടുത്താം",

@@ -237,6 +237,7 @@
 	"compose.error.createReview": "पुनरावलोकन तयार करता आले नाही",
 	"compose.error.reviewDraft": "मसुद्याचे पुनरावलोकन करता आले नाही",
 	"compose.error.sendFailed": "पाठवणे अयशस्वी झाले",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "मसुदा हटवता आला नाही",
 	"compose.error.removeAttachment": "संलग्नक काढता आले नाही",
 	"compose.error.maxAttachments": "एका संदेशात जास्तीत जास्त 10 संलग्नके असू शकतात",

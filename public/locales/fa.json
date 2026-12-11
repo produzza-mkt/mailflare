@@ -237,6 +237,7 @@
 	"compose.error.createReview": "ایجاد بازبینی ممکن نشد",
 	"compose.error.reviewDraft": "بازبینی پیش‌نویس ممکن نشد",
 	"compose.error.sendFailed": "ارسال ناموفق بود",
+	"compose.notice.retrying": "Not sent yet. Mailflare keeps trying automatically: {reason}",
 	"compose.error.deleteDraft": "حذف پیش‌نویس ممکن نشد",
 	"compose.error.removeAttachment": "حذف پیوست ممکن نشد",
 	"compose.error.maxAttachments": "یک پیام حداکثر می‌تواند ۱۰ پیوست داشته باشد",
