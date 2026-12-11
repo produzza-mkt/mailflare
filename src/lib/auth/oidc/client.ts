@@ -6,6 +6,7 @@ import type { OidcStepUpAvailability, SsoHandoverResponse } from "./client-types
 /** Translation keys for the callback's `sso_error` / `oidc_step_up_error` codes; unknown codes get the generic one. */
 const ERROR_KEYS: Record<string, TranslationKey> = {
 	unavailable: "sso.error.unavailable",
+	sso_unavailable: "sso.error.unavailable",
 	cancelled: "sso.error.cancelled",
 	expired: "sso.error.expired",
 	invalid: "sso.error.invalid",

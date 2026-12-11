@@ -85,7 +85,7 @@ export async function POST(request: Request) {
 		response.headers.append("Set-Cookie", cookie);
 		return response;
 	} catch (error) {
-		if (error instanceof OidcFlowError) return authError("passkey_unavailable", 503);
+		if (error instanceof OidcFlowError) return NextResponse.json({ error: "Single sign-on is unavailable", code: "sso_unavailable" }, { status: 503, headers: NO_STORE });
 		throw error;
 	}
 }

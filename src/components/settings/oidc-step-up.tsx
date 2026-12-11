@@ -5,7 +5,7 @@ import { Button, Input, Label } from "@/design-system";
 import { LogIn } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
 import { authErrorText } from "@/lib/auth/error-messages";
-import { loadOidcStepUp, startOidcStepUp } from "@/lib/auth/oidc/client";
+import { loadOidcStepUp, ssoErrorKey, startOidcStepUp } from "@/lib/auth/oidc/client";
 import type { OidcStepUpAvailability } from "@/lib/auth/oidc/client-types";
 import { ClientRequestError } from "@/lib/http/client-error";
 
@@ -61,7 +61,8 @@ export function OidcStepUpOption({ action, targetUserId, busy, primary, onAvaila
 			window.location.assign(url);
 		} catch (error) {
 			setLeaving(false);
-			onError(authErrorText(error instanceof ClientRequestError ? error.code : undefined, t, "passkey.verifyFailed"));
+			const code = error instanceof ClientRequestError ? error.code : undefined;
+			onError(code === "sso_unavailable" ? t(ssoErrorKey(code)) : authErrorText(code, t, "passkey.verifyFailed"));
 		}
 	}
 

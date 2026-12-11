@@ -4,6 +4,7 @@ import { domains, users } from "@/db/schema";
 import { createAccountResponse } from "@/app/api/accounts/create";
 import { countPasskeys } from "@/lib/auth/webauthn/credentials";
 import { countUnusedRecoveryCodes } from "@/lib/auth/recovery-codes";
+import { canManageUsers } from "@/lib/auth/admin";
 import { getLicenseEntitlements } from "@/lib/licenses/service";
 import { getAccountSeatError } from "@/lib/licenses/seats";
 import { createUserAccountSchema } from "@/lib/validators";
@@ -62,6 +63,8 @@ export async function provisionOidcAccount(env: CloudflareEnv, email: string, cl
 	if (!domain?.userId) return { ok: false, code: "provision_domain" };
 	const [owner] = await db.select().from(users).where(eq(users.id, domain.userId)).limit(1);
 	if (!owner || owner.role !== "admin" || owner.disabled || owner.deletedAt) return { ok: false, code: "provision_domain" };
+	// The same permission the admin create route asks of the acting admin.
+	if (!canManageUsers(owner)) return { ok: false, code: "provision_failed" };
 	if (!(await getLicenseEntitlements(env)).canManageAccounts || (await getAccountSeatError(env))) return { ok: false, code: "provision_seats" };
 	const parsed = createUserAccountSchema.safeParse({
 		username: localPart,

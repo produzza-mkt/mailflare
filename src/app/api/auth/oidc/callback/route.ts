@@ -53,6 +53,11 @@ async function finishLogin(env: CloudflareEnv, request: Request, config: OidcCon
 	// `completeLogin` is the one place a verified sign-in becomes a session; reuse its cookies on a redirect.
 	const login = await completeLogin(env, request, user.id);
 	const cookies = typeof login.headers.getSetCookie === "function" ? login.headers.getSetCookie() : [];
+	// Fail closed if the session cookie did not come through (a runtime without getSetCookie).
+	if (!cookies.some((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`))) {
+		console.error("OIDC sign-in could not carry the session cookie onto the redirect");
+		return loginErrorRedirect("unavailable", { add: flow.add });
+	}
 	const cookie = await resultCookie(env, { kind: "session", userId: user.id, next: flow.next });
 	return redirectTo("/login/sso", [clearFlowCookie(), ...cookies, cookie]);
 }

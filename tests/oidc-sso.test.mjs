@@ -45,7 +45,7 @@ const mocks = {
 	}`,
 };
 
-async function bundle(name, exportLines) {
+async function bundle(name, exportLines, moduleMocks = mocks) {
 	const directory = mkdtempSync(join(root, "node_modules", `${name}-test-`));
 	after(() => rmSync(directory, { recursive: true, force: true }));
 	await build({
@@ -56,11 +56,11 @@ async function bundle(name, exportLines) {
 		format: "esm",
 		target: "node24",
 		packages: "external",
-		alias: { "@": join(root, "src") },
+		alias: { "@": join(root, "src"), "next/server": "next/server.js" },
 		logLevel: "silent",
 		plugins: [{ name: `${name}-mocks`, setup(builder) {
-			builder.onResolve({ filter: /.*/ }, ({ path }) => (path in mocks ? { path, namespace: "mock" } : undefined));
-			builder.onLoad({ filter: /.*/, namespace: "mock" }, ({ path }) => ({ contents: mocks[path], loader: "js" }));
+			builder.onResolve({ filter: /.*/ }, ({ path }) => (path in moduleMocks ? { path, namespace: "mock" } : undefined));
+			builder.onLoad({ filter: /.*/, namespace: "mock" }, ({ path }) => ({ contents: moduleMocks[path], loader: "js" }));
 		} }],
 	});
 	return import(pathToFileURL(join(directory, "entry.mjs")).href);
@@ -78,6 +78,14 @@ const app = await bundle("oidc-sso", `
 	export { getOidcConfig, isPasswordLoginDisabled, oidcLoginOptions } from "./src/lib/auth/oidc/config.ts";
 	export { safeNextPath, signValue, verifyValue } from "./src/lib/auth/oidc/utils.ts";
 `);
+
+// The same callback with the real completeLogin, createSession and Next's NextResponse: the session row
+// and the ep_session cookie must reach the redirect.
+const { "next/server": _nextServer, "@/lib/auth/login-response": _completeLogin, "@/lib/auth/session": _session, ...realLoginMocks } = mocks;
+const realLogin = await bundle("oidc-sso-real-login", `
+	export { GET as start } from "./src/app/api/auth/oidc/start/route.ts";
+	export { GET as callback } from "./src/app/api/auth/oidc/callback/route.ts";
+`, { ...realLoginMocks, "@/lib/mailboxes/audit": "export async function createAuditLog(){}" });
 
 // ---- Provider simulation ----------------------------------------------------------------------
 
@@ -593,4 +601,20 @@ test("a step-up keeps the second-factor rules: a code where the password path ne
 	setup({ env: { OIDC_TRUST_MFA: "1" } });
 	sqlite.exec("UPDATE users SET passkey_count = 1, require_second_factor = 1 WHERE id = 'alice'");
 	assert.equal((await startStepUp()).response.status, 200, "OIDC_TRUST_MFA counts the provider as the second step");
+});
+
+test("with the real completeLogin, the callback creates a session row and carries its cookie on the redirect", async () => {
+	setup();
+	const started = await realLogin.start(new Request("https://mail.test/api/auth/oidc/start"));
+	const location = new URL(started.headers.get("Location"));
+	provider.lastNonce = location.searchParams.get("nonce");
+	const response = await realLogin.callback(new Request(`https://mail.test/api/auth/oidc/callback?code=good-code&state=${location.searchParams.get("state")}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow") }) } }));
+	assert.equal(response.headers.get("Location"), "/login/sso");
+	const token = cookieValue(response, "ep_session");
+	assert.match(token, /^sess_/);
+	const rows = sqlite.prepare("SELECT user_id, token_hash FROM sessions").all();
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0].user_id, "alice");
+	assert.notEqual(rows[0].token_hash, token, "only the hash is stored");
+	assert.ok(cookieValue(response, "ep_oidc_result"));
 });
