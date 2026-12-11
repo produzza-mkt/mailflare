@@ -53,14 +53,15 @@ docker compose exec mailflare node dist/tenancy-cli.mjs <command>
 | Command | What it does |
 | --- | --- |
 | `list` | Lists tenants with their status, hosts and mail domains. |
-| `create <id> --host <host> [--host ...] [--domain <d> ...] [--open-setup]` | Creates a tenant and prints a one-time setup link. With `--open-setup` there is no link, and the first visitor of a host can run `/setup`. |
-| `setup-link <id> --host <host>` | Issues a new setup link, which invalidates the previous one. Works only while the tenant has no admin. |
-| `host add\|remove <id> <host>` | Adds or removes an HTTP host name of the tenant. |
-| `domain add\|remove <id> <domain>` | Reserves a mail domain for the tenant, or releases one. |
+| `create <id> --host <host> [--host ...] [--domain <d> ...] [--setup-valid <hours>] [--open-setup] [--force]` | Creates a tenant and prints a one-time setup link, valid 72 hours unless `--setup-valid` says otherwise. With `--open-setup` there is no link, and the first visitor of a host can run `/setup`. |
+| `setup-link <id> --host <host> [--valid <hours>]` | Issues a new setup link (72 hours unless set), which invalidates the previous one. Works only while the tenant has no admin. |
+| `host add\|remove <id> <host> [--force]` | Adds or removes an HTTP host name of the tenant. |
+| `domain add\|remove <id> <domain> [--force]` | Reserves a mail domain for the tenant, or releases one. |
 | `suspend <id>` / `activate <id>` | Suspends or reactivates the tenant (see [suspended tenants](#suspended-tenants)). |
 | `config list <id>` | Lists the names of the tenant's settings. Values are never printed. |
 | `config set <id> NAME=value [...]` / `config unset <id> NAME [...]` | Changes per-tenant settings, in one transaction. |
-| `adopt <id> --host <host> [--import-env]` | Turns an existing single-tenant `DATA_DIR` into tenant `<id>` (see [adoption](#adopting-an-existing-install)). |
+| `config export <id> --out <file>` | Writes the tenant's settings, decrypted, to a new env file readable by its owner only (see [moving a tenant](#moving-a-tenant-to-its-own-server)). Never prints them. |
+| `adopt <id> --host <host> [--import-env] [--force]` | Turns an existing single-tenant `DATA_DIR` into tenant `<id>` (see [adoption](#adopting-an-existing-install)). |
 | `delete <id> --confirm <id> [--purge]` | Deletes a tenant. The tenant must be suspended first. Its data moves to `DATA_DIR/deleted/<id>-<time>/`, or is removed with `--purge`. |
 
 Tenant ids are 1 to 40 characters of lowercase letters, digits and dashes.
@@ -68,21 +69,33 @@ Tenant ids are 1 to 40 characters of lowercase letters, digits and dashes.
 - **Setup link.** A new tenant has no admin yet. Until it has one, every request to its hosts gets a plain 404, unless
   the request carries the tenant's setup token. The link looks like `https://<host>/?__mailflare_setup=<token>`.
   Opening it sets an HttpOnly cookie and redirects to `/setup`. Once the first admin exists, the gate is lifted for
-  good and the token is discarded. The token does not expire until then, so hand it over the way you would a password.
-  `setup-link` replaces it. `--open-setup` skips the gate, which matches single-tenant behaviour: whoever reaches
-  `/setup` first becomes the admin.
+  good and the token is discarded. Until then, hand the link over the way you would a password. It expires after 72
+  hours (`--setup-valid` / `--valid` change that, in hours); an expired or replaced link gets the same 404 as a wrong
+  one. `setup-link` issues a new one and the old one stops working at once. `--open-setup` skips the gate, which
+  matches single-tenant behaviour: whoever reaches `/setup` first becomes the admin.
 - **When changes apply.**
   - Host, domain and status changes apply to the next request or login.
-  - A suspended tenant's background jobs and runtime stop within about 15 seconds.
-  - A new or reactivated tenant starts within about 15 seconds, or on its first request.
+  - Suspending a tenant stops its new requests and logins at once, and closes its runtime within about 5 seconds (see
+    [suspended tenants](#suspended-tenants)).
+  - A new or reactivated tenant starts within about 5 seconds, or on its first request.
   - **Settings (`config set`) apply when the tenant's runtime starts:** restart the server, or run `suspend` then
-    `activate`.
-- **Mail domains.**
-  - Adding a domain in the app reserves it in the control store for that tenant. A domain another tenant already holds
-    is refused with "Domain is already registered".
-  - The reservation stays even if the app later fails to add the domain, or the tenant deletes it in the app. Release
-    it with `domain remove`.
-  - `create --domain` and `domain add` reserve a domain in advance.
+    `activate`. The two may follow each other at once: every status change counts (the control store keeps a
+    generation per tenant), so the old runtime is always closed and a new one opened with the current settings.
+- **Mail domains and hosts.** A name belongs to one tenant, and so does everything next to it:
+  - A mail domain another tenant holds is refused. So is a parent or subdomain of another tenant's mail domain, and a
+    mail domain equal to, above or below another tenant's HTTP host (`autoconfig.<domain>`, `mta-sts.<domain>` and
+    `autodiscover.<domain>` would otherwise answer for that host's tenant).
+  - An HTTP host equal to, above or below another tenant's mail domain is refused for the same reason.
+  - In the app the tenant sees the words a single install uses between accounts ("Domain is already registered", "A
+    parent domain or subdomain is already registered to another account"); nothing names the other tenant. The CLI
+    names it, and `--force` on `create`, `host add`, `domain add` or `adopt` overrides the parent/child rule (never
+    an exact name another tenant has). The app has no override.
+  - Adding a domain in the app reserves it for the tenant. The reservation is released when the add fails, and when
+    the tenant deletes the domain in the app (after the app's own deletion delay). When the tenant's runtime starts,
+    app reservations its database no longer lists are released too.
+  - `create --domain` and `domain add` reserve a domain in advance, as the operator's: the app never releases those
+    (an app reservation becomes the operator's when `domain add` names it). Release them with `domain remove`.
+  - Reservations made before this rule existed count as the operator's.
 
 ## Adopting an existing install
 
@@ -99,6 +112,9 @@ An existing single-tenant data directory becomes the first tenant without copyin
      and so on) are copied into the tenant's encrypted settings.
    - If any step fails, the move is undone.
    - The adopted tenant has its admin already, so it gets no setup gate.
+   - The tenant keeps signing with the install's secret (the first of `CF_TOKEN`, `CF_API_KEY` and
+     `INBOUND_WEBHOOK_SECRET` in this environment, or else the one the install generated into
+     `blobs/config/signing-secret`), so links and tokens it issued stay valid. The CLI says which it found.
 4. Set `MAILFLARE_TENANCY=1`, remove the per-tenant variables from the environment, and start the server.
 
 To go back, stop the server, move `DATA_DIR/tenants/main/*` back into `DATA_DIR`, delete `control.sqlite*`, and unset
@@ -116,6 +132,12 @@ Every variable the self-hosted app reads is classified in `server/tenancy/env-va
 - **inherit**: per tenant when set there, otherwise the process value.
 
 Settings are encrypted at rest. The license plan (`MAILFLARE_LICENSE_PLAN`) is a per-tenant setting.
+
+**Signing secret.** What a single install derives from `CF_TOKEN`, `CF_API_KEY` or `INBOUND_WEBHOOK_SECRET` (or
+generates into its storage) to sign undo links, sign-in state, calendar replies and the forwarding-loop marker is, in
+tenancy mode, a random secret per tenant kept encrypted in the control store. Two tenants never share it, even when the
+operator gives them the same values. A tenant created before this existed gets one on first use, so its short-lived
+links issued before the upgrade stop working once. With tenancy off nothing changes.
 
 | Variable | Class | Group |
 | --- | --- | --- |
@@ -223,31 +245,46 @@ Settings are encrypted at rest. The license plan (`MAILFLARE_LICENSE_PLAN`) is a
 
 A tenant's data is the directory `DATA_DIR/tenants/<id>/`. Its settings, hosts and domains live in `control.sqlite`.
 
-- **Backup.** Suspend the tenant (`suspend <id>`) and wait about 15 seconds for its runtime to close. Copy the
+- **Backup.** Suspend the tenant (`suspend <id>`) and wait about 5 seconds for its runtime to close (the server logs
+  `Tenant <id>: closed`). Copy the
   directory, then `activate <id>`. A copy taken while the tenant runs may catch the SQLite database mid-write.
 - **Settings are not in the tenant directory.** They live encrypted in `control.sqlite`, and the CLI never prints
-  their values. A full backup is the tenant directory **plus** `control.sqlite` **plus** `MAILFLARE_TENANCY_KEY`. Keep
-  your own record of the values you set (for example in your secrets manager) if you may need them outside this
-  server.
+  their values. A full backup is the tenant directory **plus** `control.sqlite` **plus** `MAILFLARE_TENANCY_KEY`, or
+  the tenant directory plus a `config export` file.
 - **Restore.** Suspend the tenant, replace the directory, then activate it. Migrations run at start.
 - The app's own backup feature (B2/S3) works per tenant, with the tenant's own bucket settings.
 
 ## Moving a tenant to its own server
 
-1. Suspend the tenant and copy `DATA_DIR/tenants/<id>/` to the new server's `DATA_DIR`. It is a complete
-   single-tenant data directory.
-2. Set the tenant's settings as ordinary environment variables there, from your own record of them: the CLI cannot
-   export the values.
-3. Start the new server without `MAILFLARE_TENANCY`, and point DNS (A/MX) at it.
-4. On the old server, `delete <id> --confirm <id>`.
+1. `suspend <id>`, and wait for `Tenant <id>: closed` in the server log (about 5 seconds).
+2. `config export <id> --out /data/<id>.env`. The file is created new (an existing file is never overwritten) with
+   mode 0600, and holds the decrypted settings as `NAME=value` lines, quoted so that Node's `--env-file`, Docker
+   Compose `env_file` and dotenv read the same values. A value no quoting can carry (a line break) is not written: the
+   CLI names it on standard error, set it by hand. The export also writes the tenant's signing secret to
+   `DATA_DIR/tenants/<id>/blobs/config/signing-secret`, where a single install keeps its own, so links the tenant
+   issued keep working; the CLI warns when an exported `CF_TOKEN`, `CF_API_KEY` or `INBOUND_WEBHOOK_SECRET` would take
+   precedence over it on the new server.
+3. Copy `DATA_DIR/tenants/<id>/` to the new server's `DATA_DIR` (it is a complete single-tenant data directory), and
+   the env file to the new server's environment (`env_file:` in Compose, or `node --env-file=<id>.env dist/server.mjs`).
+   Add the process variables (`PORT`, listeners, certificates) as for any install.
+4. Start the new server **without** `MAILFLARE_TENANCY`, check that the admin can sign in and the mail is there, then
+   point DNS (A/MX) at it.
+5. Delete the env file (it holds secrets). On the old server, `delete <id> --confirm <id>`.
+
+`tests/tenant-leak-lifecycle.test.mjs` does this end to end: export, copy, boot the same build with tenancy off and
+`--env-file`, sign in, read the plan and the mail.
 
 ## Suspended tenants
 
 - HTTP gets `503 Service unavailable`. Unknown hosts get `404`.
-- IMAP and submission logins fail exactly like a wrong password, and open IMAP sessions end at their next credential
-  check.
+- IMAP and submission logins fail exactly like a wrong password.
+- Open sessions are closed when the runtime closes, before its database does: IMAP sessions get `* BYE Service
+  unavailable` (a command racing the close gets `NO [UNAVAILABLE]`, never an internal error), submission sessions get
+  `421 4.3.2 Service not available`, realtime WebSockets close with code 1012, and open HTTP responses (JMAP event
+  streams, SSE) are ended.
 - Inbound SMTP answers `451` (try again later) for the tenant's recipients, so senders retry.
-- Queues and scheduled jobs stop. Data is kept.
+- Queues, scheduled jobs and the IMAP change poller stop. Data is kept.
+- `activate` opens a new runtime with the current settings; nothing of the old one is reused.
 
 ## What is NOT isolated (noisy neighbours)
 
@@ -273,6 +310,31 @@ Tenants share one process, so some limits and resources are shared:
   or an address on a domain no tenant owns, fails like a wrong password.
 - Settings changes need a runtime restart (see above).
 - There are no quotas, billing, tenant admin UI or per-tenant TLS.
+- Next's image optimizer (`/_next/image`) is off on Node (`images.unoptimized`), and the tenancy front answers it with
+  404 before Next: its disk cache (`.next/cache/images`) is keyed by URL, not by host, so one tenant's branding image
+  could be served to another. The app does not use `next/image`. No other Next cache holds tenant data: there is no
+  `unstable_cache`, `"use cache"`, `fetch` cache or ISR page in the app, and the only prerendered routes
+  (`/_global-error`, `/manifest.webmanifest`) are the same for every tenant.
+
+## What a tenant admin cannot do
+
+A tenant's admin has the app's admin role inside that tenant only. In tenancy mode they cannot:
+
+- Read or change another tenant's data, settings, sessions or mail, or learn whether another tenant or name exists
+  (refusals use the words of a single install).
+- Claim a mail domain another tenant holds, a parent or subdomain of one, or a name next to another tenant's HTTP host;
+  there is no override in the app.
+- Change process-wide settings. Every process or shared variable comes from the server's environment; the per-tenant
+  ones come only from `config set` by the operator, never from the app.
+- Use routes that act on the whole process. `server/tenancy/admin-routes.tsv` classifies every admin route (`process`,
+  `platform` or `tenant`, with a reason); `process` routes answer 404 in tenancy mode (today: `/api/admin/update`, the
+  self-update that would read the operator's `GITHUB_UPDATE_TOKEN` and replace the shared image), and
+  `tests/tenancy-admin-routes.test.mjs` fails when a new admin route is not classified or a process route lacks the
+  guard. `platform` routes (`/api/internal/cron`, `/api/internal/queue`, `/api/queues`) are Workers/Vercel entry
+  points that need the platform's own secret and run nothing on Node.
+- Suspend, reactivate, rename or delete their tenant, add HTTP hosts, read their settings' values, or issue setup
+  links: those are operator commands in the CLI.
+- Restore a backup or copy files into another tenant's directory, or reach the control store.
 
 ## Module-level state (for developers)
 
@@ -293,6 +355,20 @@ in `src/` and `server/`. Each entry has a class and a one-line reason:
 an entry is stale. After an upstream sync, classify the new entries. If one holds per-tenant data, change
 `new Map()` to `new TenantMap()` (or `TenantSet` / `TenantSlot`). With tenancy off, these behave as plain collections.
 
+## Leak test suite
+
+`tests/tenant-leak-*.test.mjs` boot the built server (`dist/server.mjs`) with two tenants and probe it from outside
+over HTTP, IMAP, submission and inbound SMTP. They take a few minutes, so plain `node --test tests/*.test.mjs` skips
+them. Run them after a build:
+
+```sh
+node scripts/generate-docs-bundle.mjs && MAILFLARE_RUNTIME=node npx next build && node scripts/build-server.mjs
+MAILFLARE_TENANT_LEAK=1 node --test tests/tenant-leak-*.test.mjs
+```
+
+`TENANT_LEAK_TMP=<dir>` puts the data directories there, `TENANT_LEAK_KEEP=1` keeps them, `TENANT_LEAK_LOG=<dir>`
+keeps each server's output. Each file ends by checking that no tenant code ran outside a tenant context.
+
 ## Public surface (for black-box testers)
 
 What an outside client can observe in tenancy mode:
@@ -312,11 +388,18 @@ What an outside client can observe in tenancy mode:
     loopback with an unregistered `Host` (the Docker HEALTHCHECK). Neither reveals any tenant. From other addresses
     they behave like any request.
   - Sessions, cookies and API keys are per tenant. A session from one tenant's host is not valid on another's (`401`).
+  - `/_next/image`: `404` on every host.
+  - `/api/admin/update` (any method): `404`, as if the route did not exist.
 - **IMAP / submission**
   - One listener for all tenants. The login address's domain picks the tenant.
+  - Suspension: `* BYE Service unavailable` (IMAP), `421 4.3.2` (submission).
   - Another tenant's credentials, an unknown domain and a suspended tenant all answer exactly like a wrong password
     (`NO [AUTHENTICATIONFAILED] Authentication failed` on IMAP, `535` on submission).
 - **Inbound SMTP**
-  - Each recipient is routed to the tenant owning its domain.
+  - Each recipient is routed to the tenant owning its domain. One transaction carries one tenant's recipients: the first
+    accepted recipient fixes the tenant, and a recipient of another tenant gets `452 4.5.3 Too many recipients for this
+    transaction, send the others separately`, which senders retry in a new transaction (RFC 5321 section 4.5.3.1.10).
+    A single `DATA` reply cannot report one tenant's acceptance and another's failure, and each tenant must see only
+    its own recipients in the message's envelope.
   - An unknown domain gets `550 Relay access denied`, the same as a single-tenant install that does not have it.
   - A suspended tenant gets `451`.
