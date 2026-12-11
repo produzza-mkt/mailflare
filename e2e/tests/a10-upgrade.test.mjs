@@ -48,7 +48,7 @@ test("A10 upgrade upstream -> fork, and the one-way property", { timeout: 1_200_
 	await startApp({ volume: "mfe2e-upgrade", image: UPSTREAM, wait: "none" });
 	await sleep(25_000);
 	const id = appContainerId();
-	const state = docker(["inspect", "-f", "{{.State.Status}} {{.State.ExitCode}} {{.RestartCount}}", id], { allowFail: true }).stdout.trim();
+	const state = docker(["inspect", "-f", "{{.State.Status}} {{.State.ExitCode}} {{.RestartCount}} {{.Config.Image}} {{.Image}}", id], { allowFail: true }).stdout.trim();
 	const logs = appLogs().split("\n").filter((l) => /migrat|not part|refus|error/i.test(l)).slice(-8);
 	const http = await rawHttp({ path: "/api/setup/status" }).then((r) => r.status).catch((e) => String(e.message).slice(0, 80));
 	// Back to the fork: data must be intact.

@@ -107,6 +107,8 @@ services:
     # Docker's embedded DNS still answers service names; everything else goes to the offline resolver (NXDOMAIN).
     dns: [10.231.77.30]
     mem_limit: ${APP_MEM_LIMIT:-1g}
+    # Same as mem_limit: no swap on top, so a memory limit means what it says (the Docker VM has 4 GB of swap).
+    memswap_limit: ${APP_MEM_LIMIT:-1g}
     stop_grace_period: ${APP_STOP_GRACE:-10s}
     volumes:
       - appdata:/data

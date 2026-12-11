@@ -262,12 +262,12 @@ export function spawnLive(cmd, args, options = {}) {
 
 /** Memory of the app container: cgroup current/peak/limit and the Node process RSS / peak RSS (VmHWM), in MiB. */
 export function appMemory() {
-	const r = ax(["sh", "-c", "if [ -f /sys/fs/cgroup/memory.current ]; then cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max; grep -E '^oom_kill ' /sys/fs/cgroup/memory.events; else d=/sys/fs/cgroup/memory; cat $d/memory.usage_in_bytes $d/memory.max_usage_in_bytes $d/memory.limit_in_bytes; grep -E '^oom_kill ' $d/memory.oom_control; fi; grep -E 'VmRSS|VmHWM' /proc/1/status"], { allowFail: true });
+	const r = ax(["sh", "-c", "if [ -f /sys/fs/cgroup/memory.current ]; then cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max; grep -E '^oom_kill ' /sys/fs/cgroup/memory.events; else d=/sys/fs/cgroup/memory; cat $d/memory.usage_in_bytes $d/memory.max_usage_in_bytes $d/memory.limit_in_bytes; grep -E '^oom_kill ' $d/memory.oom_control; fi; grep -E 'VmRSS|VmHWM|VmSwap' /proc/1/status"], { allowFail: true });
 	const lines = r.stdout.trim().split("\n");
 	const mib = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) / 1048576) : v);
 	const kb = (name) => { const l = lines.find((x) => x.startsWith(name)); return l ? Math.round(Number(l.split(/\s+/)[1]) / 1024) : null; };
 	const ev = (name) => { const l = lines.find((x) => x.startsWith(`${name} `)); return l ? Number(l.split(" ")[1]) : null; };
-	return { cgroupCurrent: mib(lines[0]), cgroupPeak: mib(lines[1]), cgroupMax: lines[2] === "max" || Number(lines[2]) > 2 ** 60 ? "max" : mib(lines[2]), rss: kb("VmRSS"), rssPeak: kb("VmHWM"), oomKills: ev("oom_kill") };
+	return { cgroupCurrent: mib(lines[0]), cgroupPeak: mib(lines[1]), cgroupMax: lines[2] === "max" || Number(lines[2]) > 2 ** 60 ? "max" : mib(lines[2]), rss: kb("VmRSS"), rssPeak: kb("VmHWM"), swap: kb("VmSwap"), oomKills: ev("oom_kill") };
 }
 
 /** Samples appMemory() every `everyMs` until stop(); returns samples and maxima. */
@@ -286,7 +286,7 @@ export function memSampler(everyMs = 3000) {
 			stopped = true;
 			await loop;
 			const max = (k) => Math.max(...samples.map((s) => (typeof s[k] === "number" ? s[k] : 0)));
-			return { n: samples.length, maxRss: max("rss"), maxRssPeak: max("rssPeak"), maxCgroup: max("cgroupCurrent"), maxCgroupPeak: max("cgroupPeak"), last: samples.at(-1) };
+			return { n: samples.length, maxRss: max("rss"), maxRssPeak: max("rssPeak"), maxCgroup: max("cgroupCurrent"), maxCgroupPeak: max("cgroupPeak"), maxSwap: max("swap"), last: samples.at(-1) };
 		},
 	};
 }
