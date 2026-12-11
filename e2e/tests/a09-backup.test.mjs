@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { appContainerId, compose, cxJson, docker, record, secrets, startApp, web } from "../lib/stack.mjs";
 import { DOMAIN, HOST, adminSession, appPassword, ensureSingle, runSetup, saveState, loadState, singleEnv, sql, userSession } from "../lib/world.mjs";
 
-const TABLES = ["users", "mailboxes", "messages", "message_attachments", "calendar_events", "contacts", "drive_items", "app_passwords", "oidc_identities", "oidc_refresh_tokens", "imap_message_flags", "audit_logs"];
+const TABLES = ["users", "mailboxes", "messages", "message_attachments", "calendar_events", "contacts", "drive_items", "api_keys", "oidc_identities", "oidc_refresh_tokens", "imap_message_flags", "audit_logs"];
 
 function snapshot() {
 	const out = {};
@@ -77,14 +77,15 @@ test("A9 backup/restore: product backup into a fresh container, and plain volume
 	} catch (e) {
 		carolLogin = String(e.message).slice(0, 200);
 	}
+	// An attachment download after the restore (attachments live in blob storage, outside the product backup).
 	const attachmentProbe = await (async () => {
 		try {
-			const c = await userSession("carol");
-			const m = (await c.json("GET", `/api/messages?mailboxId=${(await c.json("GET", "/api/mailboxes")).mailboxes[0].id}&limit=100`)).messages.find((x) => /seed .* #0 /.test(x.subject) || x.hasAttachments);
-			const full = m ? await c.req("GET", `/api/messages/${m.id}`) : null;
-			const att = full?.json()?.attachments?.[0] ?? full?.json()?.message?.attachments?.[0];
-			const res = att ? await c.req("GET", `/api/messages/${m.id}/attachments/${att.id}`) : null;
-			return { message: !!m, attachment: !!att, download: res?.status ?? null };
+			const row = sql("select a.id aid, a.message_id mid, u.email from message_attachments a join messages m on m.id = a.message_id join mailboxes b on b.id = m.mailbox_id join users u on u.id = b.user_id where u.role = 'user' limit 1")[0];
+			if (!row) return { noAttachmentRow: true };
+			const { login } = await import("../lib/stack.mjs");
+			const c = await login(HOST, row.email, secrets().USER_PASSWORD);
+			const res = await c.req("GET", `/api/messages/${row.mid}/attachments/${row.aid}`);
+			return { owner: row.email, download: res.status, bytes: res.body?.length ?? null };
 		} catch (e) { return { error: String(e.message).slice(0, 200) }; }
 	})();
 	record("A9", "observed", { part: "product backup -> fresh container", backupMeta: meta ? { status: meta.status, size: meta.size ?? meta.sizeBytes, groups: meta.tableGroups ?? meta.groups } : null, backupBytes: backupBytes.length, restoreStatus: restore.status, restoreBody: restore.text.slice(0, 300), source, restored, sourceImap, restoredImap, carolLogin, attachmentProbe });

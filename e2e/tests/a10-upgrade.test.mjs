@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appContainerId, appLogs, compose, cx, docker, record, sleep, startApp, waitFor, rawHttp } from "../lib/stack.mjs";
-import { DOMAIN, adminSession, eventually, runSetup, seedSingle, singleEnv, sql, userSession, loadState, saveState } from "../lib/world.mjs";
+import { DOMAIN, adminSession, eventually, runSetup, singleEnv, sql, loadState, saveState } from "../lib/world.mjs";
 
 const UPSTREAM = "ghcr.io/hieunc229/mailflare:sha-25f2bf3";
 const FORK = "mailflare-fork:e2e";
@@ -22,8 +22,11 @@ test("A10 upgrade upstream -> fork, and the one-way property", { timeout: 1_200_
 	docker(["volume", "rm", "-f", "mfe2e-upgrade"], { allowFail: true });
 	await startApp({ env: singleEnv(), volume: "mfe2e-upgrade", image: UPSTREAM, wait: "http" });
 	assert.equal((await runSetup()).status, 200, "upstream setup");
-	await seedSingle();
-	cx(["swaks", "--server", "mx.e2e.test", "--port", "25", "--to", `alice@${DOMAIN}`, "--from", "x@sender.example", "--header", "Subject: before upgrade", "--body", "kept?"], { allowFail: true });
+	// Upstream without a license refuses account management (403 "A Pro or Team license is required"): seed with the
+	// admin's own mailbox only.
+	const upAdmin = await adminSession();
+	const seedAccount = await upAdmin.req("POST", "/api/accounts", { body: { username: "alice", domainId: (await upAdmin.json("GET", "/api/domains")).domains[0].id, password: "x".repeat(16), role: "user" } });
+	cx(["swaks", "--server", "mx.e2e.test", "--port", "25", "--to", `admin@${DOMAIN}`, "--from", "x@sender.example", "--header", "Subject: before upgrade", "--body", "kept?"], { allowFail: true });
 	const admin = await adminSession();
 	await admin.json("POST", "/api/calendar/events", { title: "upstream event", startsAt: "2027-01-07T10:00:00.000Z", endsAt: "2027-01-07T11:00:00.000Z" });
 	await eventually(() => sql("select count(*) n from messages where subject = 'before upgrade'")[0].n === 1, 30_000);
@@ -35,9 +38,9 @@ test("A10 upgrade upstream -> fork, and the one-way property", { timeout: 1_200_
 	const after = counts();
 	const admin2 = await adminSession();
 	const licFork = (await admin2.json("GET", "/api/licenses")).license;
-	const alice = await userSession("alice");
+	const adminWeb = (await admin2.req("GET", "/api/auth/me")).status;
 	const ok = after.fork.join() === "9001,9002,9003,9004" && after.users === before.users && after.messages === before.messages && after.calendar_events === before.calendar_events;
-	record("A10", ok ? "pass" : "fail", { part: "upstream -> fork", before, after, licenseUpstream: { plan: licUp?.plan, status: licUp?.status }, licenseFork: { plan: licFork?.plan, status: licFork?.status, seats: licFork?.seats ?? licFork?.maxSeats }, aliceLogin: !!alice });
+	record("A10", ok ? "pass" : "fail", { part: "upstream -> fork", before, after, licenseUpstream: { plan: licUp?.plan, status: licUp?.status }, licenseFork: { plan: licFork?.plan, status: licFork?.status, seats: licFork?.seats ?? licFork?.maxSeats }, adminWebAfterUpgrade: adminWeb, upstreamAccountCreate: seedAccount.status });
 	assert.ok(ok, JSON.stringify({ before, after }));
 
 	// One-way: upstream image on the migrated volume.

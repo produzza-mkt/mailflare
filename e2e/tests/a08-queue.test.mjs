@@ -23,21 +23,30 @@ async function sinkCounts(prefix) {
 	return counts;
 }
 
-async function round(kind, { sends = 30, inbound = 60, killAfterMs = 6000 }) {
+async function round(kind, { sends = 30, inbound = 60, killAfterMs = 20000 }) {
 	const tag = `${kind}-${Date.now().toString(36)}`;
 	const alice = await userSession("alice");
 	const mb = (await alice.json("GET", "/api/mailboxes")).mailboxes[0];
-	await toxi("POST", "/proxies/sink/toxics", { name: "slow", type: "latency", stream: "downstream", attributes: { latency: 1500, jitter: 0 } });
+	await toxi("POST", "/proxies/sink/toxics", { name: "slow", type: "latency", stream: "downstream", attributes: { latency: 4000, jitter: 0 } });
 	const inboundRun = bg(["python3", "/e2e/scripts/seed_smtp.py", `bob@${DOMAIN}`, String(inbound), "0", "0", tag]);
 	const accepted = [];
-	const sendResults = await Promise.all(Array.from({ length: sends }, async (_, i) => {
+	// Immediate sends are delivered inside the request (no queue); scheduled sends go through OUTBOUND_QUEUE, the
+	// durable queue under test. Sends are not awaited: the kill must land while jobs are claimed ('sending').
+	const at = new Date(Date.now() + 6000).toISOString();
+	const sendsDone = Promise.all(Array.from({ length: sends }, async (_, i) => {
 		const subject = `a8 ${tag} #${i}`;
-		const r = await alice.req("POST", "/api/send", { body: { from: `alice@${DOMAIN}`, mailboxId: mb.id, to: `rcpt${i}@sink.example`, subject, text: `queue test ${i}` } });
+		const r = await alice.req("POST", "/api/send", { body: { from: `alice@${DOMAIN}`, mailboxId: mb.id, to: `rcpt${i}@sink.example`, subject, text: `queue test ${i}`, scheduledAt: at } }).catch((e) => ({ status: `error ${String(e.code ?? e.message).slice(0, 40)}` }));
 		if (r.status === 200) accepted.push(subject);
 		return r.status;
 	}));
-	await sleep(killAfterMs);
-	const before = sql("select status, count(*) n from outbound_jobs group by status");
+	let inFlight = [];
+	const deadline = Date.now() + killAfterMs;
+	while (Date.now() < deadline) {
+		inFlight = sql(`select j.status, count(*) n from outbound_jobs j join messages m on m.id = j.message_id where m.subject like 'a8 ${tag}%' group by j.status`);
+		if (inFlight.some((r) => r.status === "sending") && accepted.length > 0) break;
+		await sleep(300);
+	}
+	const before = { all: sql("select status, count(*) n from outbound_jobs group by status"), thisRound: inFlight, acceptedAtKill: accepted.length };
 	const t0 = Date.now();
 	let stop;
 	if (kind === "kill") {
@@ -50,6 +59,7 @@ async function round(kind, { sends = 30, inbound = 60, killAfterMs = 6000 }) {
 		const exitCode = docker(["inspect", "-f", "{{.State.ExitCode}}", id]).stdout.trim();
 		stop = { ms, exitCode, killedByTimeout: exitCode === "137" };
 	}
+	const sendResults = await sendsDone;
 	await inboundRun.done;
 	const seed = JSON.parse(inboundRun.output().trim().split("\n").at(-1) || "{}");
 	await toxi("DELETE", "/proxies/sink/toxics/slow");
