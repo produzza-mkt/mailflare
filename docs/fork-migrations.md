@@ -41,6 +41,10 @@ So:
 2. **A database that applied a fork migration stays consistent after a rebase.** The name is unchanged, so the migration is not re-run, and the bundle runner does not see an unknown name.
 3. **Later upstream migrations still apply.** On a fork database, upstream's `0120` runs *after* our `9001`. A fresh install runs it *before*. The two orders reach the same schema because neither side touches the other's tables (see the last rule above).
 
+### No way back to a stock upstream build
+
+Once a database has applied a `9xxx` migration, an upstream image without it refuses to migrate: the bundle runner sees ledger names it does not ship ("migrations that are not part of this release"). Going back to plain upstream means deleting the `9xxx` rows from the ledger and dropping the fork's tables by hand, after a backup.
+
 ### Table rebuilds
 
 A rebuild of an upstream table could cascade into ours: `DROP TABLE messages`, or the create, copy, drop, rename pattern. Our tables reference `messages` and `mailboxes` with `ON DELETE CASCADE`. `migrate.ts` runs each file inside `BEGIN` with `foreign_keys = ON`, and SQLite ignores `PRAGMA foreign_keys` inside a transaction. A drop would therefore cascade-delete our rows too.
