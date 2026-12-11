@@ -113,6 +113,15 @@ export async function ensureUser({ username, email, name = username, password, a
 }
 export async function setUserActive(pk, active) { return ak("PATCH", `/core/users/${pk}/`, { is_active: active }); }
 export async function deleteUser(pk) { return ak("DELETE", `/core/users/${pk}/`); }
-export async function userSessions(pk) { return (await ak("GET", `/core/authenticated_sessions/?user=${pk}`)).results ?? []; }
+/** A user's provider sessions. 2026.8 ignores `?user=` on this endpoint (returns everyone's), so filter here. */
+export async function userSessions(pk) {
+	const all = [];
+	for (let page = 1; page < 50; page += 1) {
+		const r = await ak("GET", `/core/authenticated_sessions/?page_size=100&page=${page}`);
+		all.push(...(r.results ?? []));
+		if (!r.pagination?.next) break;
+	}
+	return all.filter((s) => (s.user?.pk ?? s.user) === pk);
+}
 export async function events(query = {}) { return (await ak("GET", `/events/events/?${new URLSearchParams({ ordering: "-created", page_size: "50", ...query })}`)).results ?? []; }
 export async function refreshTokens(query = {}) { return (await ak("GET", `/oauth2/refresh_tokens/?${new URLSearchParams(query)}`)).results ?? []; }

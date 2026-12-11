@@ -12,7 +12,10 @@ import { join } from "node:path";
 
 const PW = () => secrets().USER_PASSWORD;
 const browser = (args, timeout = 240_000) => cxJson(["node", "/e2e/scripts/browser.mjs", JSON.stringify(args)], { timeout, allowFail: true });
-const VICTIMS = ["olga", "pete", "quinn", "rita"];
+// The deleted victim gets a new name each run: a re-created Authentik user has a new pk, so a new hashed `sub`, and
+// would be refused (wrong_account) by the account bound to the old one.
+const QUINN = `quinn${Date.now().toString(36).slice(-5)}`;
+const VICTIMS = ["olga", "pete", QUINN, "rita"];
 const BYSTANDERS = ["sam", "tina", "uma", "vic", "walt", "xena"];
 const Q4USERS = ["yuri", "zed"]; // back-channel delivery: zed with the app up (control), yuri with the app down
 const email = (u) => `${u}@${DOMAIN}`;
@@ -78,7 +81,7 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		const login = browser({ op: "login", appHost: HOST, user: "olga", pass: PW() });
 		ctx.creds.olga = { email: email("olga"), session: login.session, appKey: ap.key, apiKey: key.key };
 		const before = await probeAll(ctx.creds.olga);
-		record("A7", "observed", { part: "olga credentials", appPassword: ap.createStatus, apiKey: key.createStatus, probe: before });
+		record("A7", "observed", { part: "olga credentials", appPassword: ap.createStatus, apiKey: key.createStatus, apError: ap.createError ?? ap.error, apHandover: ap.handoverStatus, apSteps: (ap.steps ?? []).slice(-6), keyError: key.createError ?? key.error, probe: before });
 		assert.ok(ap.key && key.key, JSON.stringify({ ap: ap.createError ?? ap.error, key: key.createError ?? key.error }));
 		assert.ok(Object.entries(before).filter(([k]) => k !== "ms").every(([, v]) => v === true), `all access works before: ${JSON.stringify(before)}`);
 	});
@@ -93,7 +96,7 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		const sig = createHmac("sha256", s.OIDC.single.clientSecret).update(`${head}.${body}`).digest("base64url");
 		const res = await web({ host: HOST, method: "POST", path: "/api/auth/oidc/backchannel-logout", body: `logout_token=${head}.${body}.${sig}`, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
 		const tina = await web({ host: HOST, path: "/api/auth/me", headers: { Cookie: `ep_session=${ctx.creds.tina.session}` } });
-		record("A7", res.status === 400 && tina.status === 200 ? "pass" : "fail", { part: "Q8 HS256 logout token", status: res.status, body: res.text.slice(0, 200), tinaSessionStillValid: tina.status === 200 });
+		record("A7", res.status === 400 && tina.status === 200 ? "pass" : "fail", { part: "Q8 HS256 logout token", httpStatus: res.status, body: res.text.slice(0, 200), tinaSessionStillValid: tina.status === 200 });
 		assert.equal(res.status, 400);
 		assert.equal(tina.status, 200);
 	});
@@ -110,7 +113,7 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		const T0 = Date.now();
 		await setUserActive(ctx.ak.olga.pk, false);
 		await setUserActive(ctx.ak.pete.pk, false);
-		await deleteUser(ctx.ak.quinn.pk);
+		await deleteUser(ctx.ak[QUINN].pk);
 		await ak("POST", `/core/groups/${ctx.group.pk}/remove_user/`, { pk: ctx.ak.rita.pk });
 		record("A7", "observed", { part: "wave 1 start", at: new Date(T0).toISOString(), olgaLiveAuthentikSessions: olgaSessions, peteSessionsEndedBefore: peteSessions.length });
 		const lost = {};
@@ -130,7 +133,7 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 				await sleep(5000);
 				mailStoredWhileSuspended = sql(`select count(*) n from messages where subject = '${subject}'`)[0].n === 1;
 			}
-			const done = ["web", "apiKey", "jmap", "dav", "imapNew", "submission", "imapOpen"].every((k) => lost[k] !== undefined) && ["olga", "pete", "quinn"].every((u) => stateSeen[u]?.state === "suspended");
+			const done = ["web", "apiKey", "jmap", "dav", "imapNew", "submission", "imapOpen"].every((k) => lost[k] !== undefined) && ["olga", "pete", QUINN].every((u) => stateSeen[u]?.state === "suspended");
 			if (done) break;
 			await sleep(15_000);
 		}
