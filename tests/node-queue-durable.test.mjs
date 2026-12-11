@@ -230,7 +230,7 @@ test("stop() waits for running jobs and leaves pending ones on disk", async (t) 
 	assert.equal(rows(dir).length, 2, "a job sent while shutting down is kept for the next boot");
 });
 
-test("an IMAP password never reaches the log or the failed row's error", async (t) => {
+test("an IMAP password never reaches the log, and a failed row keeps neither it nor it in the error", async (t) => {
 	const logged = [];
 	t.mock.method(console, "error", (...args) => { logged.push(args); });
 	const dir = dataDir(t);
@@ -249,6 +249,7 @@ test("an IMAP password never reaches the log or the failed row's error", async (
 	assert.equal(row.state, "failed");
 	assert.ok(!row.error.includes(secret));
 	assert.match(row.error, /password \[redacted\]/);
+	assert.deepEqual(JSON.parse(row.body), { kind: "import.run", jobId: "j" }, "the kept row drops the password");
 });
 
 test("a consumer that sends synchronously does not get a due job twice", async (t) => {

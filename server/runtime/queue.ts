@@ -206,7 +206,11 @@ export class InProcessQueue {
 	}
 
 	private async fail(id: number, body: unknown, error: unknown) {
-		this.store.db.prepare("UPDATE jobs SET state = 'failed', error = ?, failed_at = ? WHERE id = ?").run(redactError(error, body), this.store.now(), id);
+		// A kept row loses the credential: a resumed IMAP import asks for the password again anyway.
+		const kept = body && typeof body === "object" && "imapPassword" in body ? JSON.stringify({ ...body, imapPassword: undefined }) : null;
+		this.store.db
+			.prepare("UPDATE jobs SET state = 'failed', error = ?, failed_at = ?, body = COALESCE(?, body) WHERE id = ?")
+			.run(redactError(error, body), this.store.now(), kept, id);
 		console.error(`Queue ${this.name}: giving up on job ${id} after ${this.maxRetries} retries; kept as failed in queue.sqlite`, redactSecrets(body));
 		this.pruneFailed();
 		await this.onExhausted?.(body, error).catch((hookError) => console.error(`Queue ${this.name}: exhausted-job handler failed for job ${id}`, redactError(hookError, body)));
