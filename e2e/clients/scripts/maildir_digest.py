@@ -24,7 +24,10 @@ for folder, dirs, files in os.walk(root):
         for part in msg.walk():
             if part.is_multipart():
                 continue
-            parts.append(hashlib.sha256(part.get_payload(decode=True) or b"").hexdigest())
+            payload = part.get_payload(decode=True) or b""
+            if part.get_content_maintype() == "text":
+                payload = payload.replace(b"\r\n", b"\n")  # IMAP serves CRLF, Maildir stores LF
+            parts.append(hashlib.sha256(payload).hexdigest())
         flags = f.split(":2,")[1] if ":2," in f else ""
         box[mid] = {"parts": parts, "flags": flags, "size": len(raw)}
 print(json.dumps({"folders": {k: len(v) for k, v in out.items()}, "messages": out}))

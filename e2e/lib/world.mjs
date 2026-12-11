@@ -142,11 +142,17 @@ export function rawMessage({ from, to, subject, body = "hello", messageId, extra
 }
 
 /** Lists the inbox of a session's mailbox through the web API. */
-export async function inbox(session, { folder = "inbox", limit = 500 } = {}) {
+export async function inbox(session, { limit = 100, extra = "" } = {}) {
 	const mailboxes = (await session.json("GET", "/api/mailboxes")).mailboxes;
 	const mb = mailboxes[0];
-	const res = await session.json("GET", `/api/messages?mailboxId=${mb.id}&folder=${folder}&limit=${limit}`);
-	return { mailbox: mb, messages: res.messages ?? [], raw: res };
+	const messages = [];
+	let raw;
+	for (let offset = 0; offset < limit; offset += 100) {
+		raw = await session.json("GET", `/api/messages?mailboxId=${mb.id}&limit=${Math.min(100, limit - offset)}&offset=${offset}${extra}`);
+		messages.push(...(raw.messages ?? []));
+		if ((raw.messages ?? []).length < 100) break;
+	}
+	return { mailbox: mb, messages, total: raw?.total, messageTotal: raw?.messageTotal, raw };
 }
 
 export async function eventually(fn, ms = 30_000, every = 500) {

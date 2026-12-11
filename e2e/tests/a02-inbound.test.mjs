@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { cx, cxJson, record } from "../lib/stack.mjs";
 import { DOMAIN, adminSession, appPassword, deliverWebhook, ensureSingle, eventually, inbox, rawMessage, sql, userSession } from "../lib/world.mjs";
 import { jmapSession, jmapSubjects } from "../lib/jmap.mjs";
+import { xfail } from "../lib/xfail.mjs";
 import { secrets } from "../lib/stack.mjs";
 
 function swaks(args) {
@@ -61,6 +62,8 @@ test("A2 inbound: webhook + SMTP, visible on web, JMAP, IMAP; unknown address; c
 	const storedUnknown = sql(`select count(*) as n from messages where subject like 'unknown%${tag}'`)[0].n;
 	const deadDir = cx(["sh", "-c", "true"]).status; // placeholder to keep exec warm
 	record("A2", "observed", { part: "unknown address (no catch-all)", smtpExit: unknownSmtp.exit, smtpServer: unknownSmtp.tail, webhookStatus: unknownWh.status, webhookBody: unknownWh.json() ?? unknownWh.text, storedRows: storedUnknown, deadDir });
+	// D-UNKNOWN: an unknown local part on a hosted domain is accepted (250) and then dropped; the sender never learns.
+	await xfail("D-UNKNOWN: unknown recipient accepted with 250 then silently dropped", "A2", () => assert.ok(unknownSmtp.serverLines.some((l) => /^<S*s+55d/.test(l)), unknownSmtp.tail.join(" | ")));
 
 	// 7. Catch-all: a domain rule that stores every recipient of the domain in admin's mailbox.
 	const admin = await adminSession();

@@ -1,0 +1,7 @@
+# Offline resolver for the app: every name outside Docker's own service names is NXDOMAIN, at once.
+# Keeps SPF/DKIM/DMARC lookups fast and guarantees the app makes no DNS queries to the Internet.
+. {
+    template ANY ANY {
+        rcode NXDOMAIN
+    }
+}

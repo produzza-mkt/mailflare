@@ -81,6 +81,14 @@ services:
       net:
         ipv4_address: 10.231.77.20
 
+  dns:
+    image: coredns/coredns:1.12.0
+    command: ["-conf", "/etc/coredns/Corefile"]
+    volumes: ["./dns/Corefile:/etc/coredns/Corefile:ro"]
+    networks:
+      net:
+        ipv4_address: 10.231.77.30
+
   mailpit:
     image: axllent/mailpit:v1.27
     environment:
@@ -96,6 +104,8 @@ services:
     environment:
       NODE_EXTRA_CA_CERTS: /certs/ca.pem
     extra_hosts: ["auth.e2e.test:10.231.77.20"]
+    # Docker's embedded DNS still answers service names; everything else goes to the offline resolver (NXDOMAIN).
+    dns: [10.231.77.30]
     mem_limit: ${APP_MEM_LIMIT:-1g}
     stop_grace_period: ${APP_STOP_GRACE:-10s}
     volumes:

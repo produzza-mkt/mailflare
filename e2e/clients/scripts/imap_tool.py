@@ -41,7 +41,15 @@ def digest_folder(m, folder):
     result = {}
     if exists == 0:
         return {"exists": 0, "messages": {}}
-    typ, data = m.uid("FETCH", "1:*", "(UID FLAGS RFC822.SIZE BODY.PEEK[])")
+    # Batches of 10 UIDs: Mailflare refuses one FETCH answer above 128 MB ("NO [LIMIT]"), as RFC 9051 allows.
+    typ, found = m.uid("SEARCH", None, "ALL")
+    uids = found[0].split()
+    data = []
+    for i in range(0, len(uids), 10):
+        typ, chunk = m.uid("FETCH", b",".join(uids[i:i + 10]).decode(), "(UID FLAGS RFC822.SIZE BODY.PEEK[])")
+        if typ != "OK":
+            return {"error": f"fetch: {typ} {chunk}"}
+        data.extend(chunk)
     for item in data:
         if not isinstance(item, tuple):
             continue
@@ -57,6 +65,8 @@ def digest_folder(m, folder):
             if part.is_multipart():
                 continue
             payload = part.get_payload(decode=True) or b""
+            if part.get_content_maintype() == "text":
+                payload = payload.replace(b"\r\n", b"\n")  # IMAP serves CRLF, Maildir stores LF
             parts.append(hashlib.sha256(payload).hexdigest())
         result[mid or f"uid:{uid}"] = {"uid": uid, "flags": flags, "size": len(body), "parts": parts, "subject": msg.get("Subject")}
     return {"exists": exists, "messages": result}

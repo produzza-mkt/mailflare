@@ -9,7 +9,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { E2E_DIR, RUN_DIR, compose, docker, caPem, secrets } from "./lib/stack.mjs";
+import { E2E_DIR, RUN_DIR, compose, docker, caPem, secrets, ensureProviderProxy } from "./lib/stack.mjs";
 import { configureAuthentik, waitForAuthentik } from "./lib/authentik.mjs";
 
 const [command = "help", ...rest] = process.argv.slice(2);
@@ -27,9 +27,10 @@ async function up() {
 	compose(["run", "--rm", "certs"]);
 	caPem();
 	docker(["volume", "create", "--label", "mfe2e=1", "mfe2e-single"]);
-	compose(["up", "-d", "authentik-db", "authentik-server", "authentik-worker", "caddy", "toxiproxy", "mailpit", "clients"]);
+	compose(["up", "-d", "authentik-db", "authentik-server", "authentik-worker", "caddy", "toxiproxy", "dns", "mailpit", "clients"]);
 	await waitForAuthentik();
 	await configureAuthentik();
+	await ensureProviderProxy();
 	console.log(`stack up; run dir ${RUN_DIR}`);
 }
 
