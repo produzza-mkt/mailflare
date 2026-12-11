@@ -56,8 +56,10 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		}
 		const logins = {};
 		for (const u of [...VICTIMS, ...BYSTANDERS, ...Q4USERS]) {
-			const r = browser({ op: "login", appHost: HOST, user: u, pass: PW() });
-			logins[u] = { ok: r.ok, consent: !!r.consentPrompt, alert: r.alert };
+			let r = browser({ op: "login", appHost: HOST, user: u, pass: PW() });
+			const firstError = r.ok ? undefined : (r.error ?? r.alert ?? "no ok");
+			if (!r.ok) r = browser({ op: "login", appHost: HOST, user: u, pass: PW() });
+			logins[u] = { ok: r.ok, consent: !!r.consentPrompt, alert: r.alert, retriedAfter: firstError };
 			ctx.creds[u] = { email: email(u), session: r.session };
 		}
 		const tokens = sql("select u.email, length(r.token) > 0 as has, r.expires_at from oidc_refresh_tokens r join users u on u.id = r.user_id");
