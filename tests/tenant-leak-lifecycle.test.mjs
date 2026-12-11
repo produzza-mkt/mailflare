@@ -14,13 +14,15 @@ let world;
 let A;
 let B;
 let realtimeAfterSuspend = null;
+let imapAfterSuspend = null;
 
 const addDomain = (t, hostname) => t.admin.post("/api/domains", { hostname, skipDns: true });
 
 describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout: 600_000 }, () => {
 	before(async () => {
 		// B also holds corp.beta.test, so A can try to claim its parent beta.test.
-		world = await bootWorld({ configure: (cli) => cli(["domain", "add", "beta", "corp.beta.test"]) });
+		// B also answers on an HTTP host that is not one of its mail domains, to test host-versus-domain collisions.
+		world = await bootWorld({ configure: (cli) => { cli(["domain", "add", "beta", "corp.beta.test"]); cli(["host", "add", "beta", "webmail.beta-corp.test"]); } });
 		A = world.a;
 		B = world.b;
 	}, { timeout: 300_000 });
@@ -41,7 +43,7 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			}
 		});
 
-		test("LEAK: A can claim a subdomain of B's mail domain and then A's app answers on autoconfig/autodiscover hosts under B's domain", async () => {
+		test("ISOLATION GAP: A can claim a subdomain of B's mail domain; A then answers its IMAP/submission logins and, where DNS points here, autoconfig/autodiscover/inbound mail under B's domain", async () => {
 			// Inside one install the app refuses a parent or subdomain of another account's domain
 			// ("A parent domain or subdomain is already registered to another account"); across tenants it must too.
 			const res = await addDomain(A, `sub.${B.domain}`);
@@ -60,9 +62,18 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			assert.equal(res.status, 400, `A claimed sub.${B.domain}: ${res.status} ${res.text.slice(0, 200)}${servedByA ? `; ${servedByA}` : ""}`);
 		});
 
-		test("LEAK: A can claim the parent domain of a domain B holds", async () => {
+		test("ISOLATION GAP (inferred from the in-install rule, no effect on B shown): A can claim the parent domain of a domain B holds", async () => {
 			const res = await addDomain(A, "beta.test");
 			assert.equal(res.status, 400, `A claimed beta.test while B holds corp.beta.test: ${res.status} ${res.text.slice(0, 200)}`);
+		});
+
+		test("A claiming B's web host name as a mail domain does not take over that host", async (t) => {
+			const claim = await addDomain(A, "webmail.beta-corp.test");
+			t.diagnostic(`A adds mail domain webmail.beta-corp.test (B's HTTP host): ${claim.status} ${claim.text.slice(0, 120)}`);
+			const res = await http(world.port, { host: "webmail.beta-corp.test", path: "/api/auth/me", headers: { Cookie: `ep_session=${B.admin.token}` } });
+			assert.equal(res.status, 200, "B's host no longer serves B");
+			const autoconfig = await http(world.port, { host: "autoconfig.webmail.beta-corp.test", path: "/api/auth/me", headers: { Cookie: `ep_session=${A.admin.token}` } });
+			t.diagnostic(`autoconfig.webmail.beta-corp.test with A's session: ${autoconfig.status} (200 means A's app answers there)`);
 		});
 	});
 
@@ -109,17 +120,25 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			assert.equal((await submission.cmd(`MAIL FROM:<admin@${A.domain}>`, 10_000)).code, 421, "A's open submission session still sends");
 			submission.end();
 
-			// The open IMAP session: leave IDLE and try to read.
+			// The open IMAP session: leave IDLE and keep reading until the server stops answering with A's data.
+			// Documented: "open IMAP sessions end at their next credential check"; measured here, not assumed.
 			imap.write("DONE\r\n");
-			let imapAfter = "closed";
-			try {
-				const res = await imap.cmd("UID FETCH 1:* (FLAGS)", { ms: 10_000 });
-				imapAfter = `${res.status} ${res.detail}`;
-				for (const needle of ["tenants", "TenantContext", "\\", "dist"]) assert.ok(!res.text.includes(needle), `post-suspend IMAP answer leaks ${needle}: ${res.text}`);
-			} catch {
-				// closed by the server
+			let lastOk = null;
+			let ending = "still answering OK after 40 s";
+			while (Date.now() - suspendedAt < 40_000) {
+				try {
+					const res = await imap.cmd("UID FETCH 1:* (BODY.PEEK[HEADER.FIELDS (SUBJECT)])", { ms: 10_000 });
+					for (const needle of ["tenants", "TenantContext", "dist\\", "server.mjs"]) assert.ok(!res.text.includes(needle), `post-suspend IMAP answer leaks ${needle}: ${res.text}`);
+					if (res.status !== "OK") { ending = `${res.status} ${res.detail}`; break; }
+					lastOk = Date.now() - suspendedAt;
+				} catch {
+					ending = "connection closed";
+					break;
+				}
+				await sleep(1000);
 			}
-			assert.ok(!imapAfter.startsWith("OK"), `A's open IMAP session still reads after suspension: ${imapAfter}`);
+			imapAfterSuspend = { lastOk, ending };
+			t.diagnostic(`open IMAP session of A after suspend: last OK read at ${lastOk ?? "never"} ms, then: ${ending}`);
 			imap.end();
 
 			// "A suspended tenant's background jobs and runtime stop within about 15 seconds": its realtime socket too.
@@ -130,6 +149,17 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			world.cli(["activate", A.id]);
 			assert.ok(await eventually(async () => (await http(world.port, { host: A.host, path: "/api/auth/me", headers: { Cookie: `ep_session=${A.admin.token}` } })).status === 200, { ms: 30_000 }));
 			ws.close();
+			// Right after activation, interleaved requests of both tenants each get their own.
+			const burst = await Promise.all(Array.from({ length: 60 }, (_, i) => {
+				const t = i % 2 ? B : A;
+				return http(world.port, { host: t.host, path: "/api/auth/me", headers: { Cookie: `ep_session=${t.admin.token}` } }).then((res) => (res.json()?.user?.email === `admin@${t.domain}` ? null : `${t.host}: ${res.status}`));
+			}));
+			assert.deepEqual(burst.filter(Boolean), []);
+		});
+
+		test("LIFECYCLE (not a leak): A's open IMAP session stops serving A's mail within 20 s of suspension (the runtime stops within about 15 s)", () => {
+			assert.notEqual(imapAfterSuspend, null, "the suspension test did not run");
+			assert.ok(imapAfterSuspend.lastOk === null || imapAfterSuspend.lastOk < 20_000, `last OK read ${imapAfterSuspend.lastOk} ms after suspend, then ${imapAfterSuspend.ending}`);
 		});
 
 		test("LIFECYCLE (not a leak): A's open realtime WebSocket is closed when A is suspended", () => {

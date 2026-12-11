@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
-import { bootWorld, eventually, http, rawHttp, rawMessage, root, skipReason, sleep, smtpDeliver, TenantClient } from "./helpers/tenant-leak-world.mjs";
+import { bootWorld, eventually, http, imapConnect, rawHttp, rawMessage, root, skipReason, sleep, smtpDeliver, TenantClient } from "./helpers/tenant-leak-world.mjs";
 
 const require = createRequire(`${root}/package.json`);
 
@@ -17,6 +17,19 @@ let B;
 const port = () => world.port;
 const basic = (user, secret) => ({ Authorization: `Basic ${Buffer.from(`${user}:${secret}`).toString("base64")}` });
 const sha = (buffer) => createHash("sha256").update(buffer).digest("hex");
+/** A's branding: app name plus a 1x1 PNG icon (A runs on the pro plan via MAILFLARE_LICENSE_PLAN). */
+async function setBranding(t, appName) {
+	const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
+	const boundary = `----leak${Date.now()}`;
+	const body = Buffer.concat([
+		Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="appName"\r\n\r\n${appName}\r\n--${boundary}\r\nContent-Disposition: form-data; name="icon"; filename="i.png"\r\nContent-Type: image/png\r\n\r\n`),
+		png,
+		Buffer.from(`\r\n--${boundary}--\r\n`),
+	]);
+	const res = await t.admin.req("PUT", "/api/branding", { body, headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` } });
+	assert.equal(res.status, 200, `set branding: ${res.status} ${res.text}`);
+}
+
 /** Nothing of B (its secrets, domain, ids, names) may appear in a response given to A, and vice versa. */
 function assertNoTrace(res, of, label) {
 	const haystack = `${JSON.stringify(res.headers)}\n${res.text}`;
@@ -195,6 +208,106 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 		});
 	});
 
+	describe("object id crossing with ids that exist (attachments, blobs, public booking)", () => {
+		/** Every object in `value` (deeply) whose `filename`/`name` is collide.bin. */
+		const findAttachments = (value, out = []) => {
+			if (Array.isArray(value)) for (const item of value) findAttachments(item, out);
+			else if (value && typeof value === "object") {
+				if (value.filename === "collide.bin" || value.name === "collide.bin") out.push(value);
+				for (const item of Object.values(value)) findAttachments(item, out);
+			}
+			return out;
+		};
+
+		test("B's attachment and JMAP blob, by their real ids, from A", async () => {
+			const messageB = B.messages.find((m) => m.subject === "Collide attachment");
+			assert.ok(messageB, "B's attachment message was seeded");
+			const detailB = await B.admin.json("GET", `/api/messages/${messageB.id}`);
+			const attachmentsB = findAttachments(detailB);
+			assert.ok(attachmentsB.length > 0 && attachmentsB[0].id, `no attachment id in B's message: ${JSON.stringify(detailB).slice(0, 400)}`);
+			const ownB = await B.admin.get(`/api/messages/${messageB.id}/attachments/${attachmentsB[0].id}`);
+			assert.match(ownB.text, /SECRET-BETA-ATT/, "control: B downloads its own attachment");
+			for (const path of [`/api/messages/${messageB.id}/attachments/${attachmentsB[0].id}`, `/api/messages/${messageB.id}/attachments.zip`, `/api/drive/attachments/${attachmentsB[0].id}/content`]) {
+				const res = await A.admin.get(path);
+				assert.ok(res.status >= 400, `${path} -> ${res.status}`);
+				assert.doesNotMatch(res.text, /SECRET-BETA/, path);
+			}
+			// A's attachment of the same name at B's message path.
+			const messageA = A.messages.find((m) => m.subject === "Collide attachment");
+			const attachmentsA = findAttachments(await A.admin.json("GET", `/api/messages/${messageA.id}`));
+			const mixed = await A.admin.get(`/api/messages/${messageB.id}/attachments/${attachmentsA[0].id}`);
+			assert.doesNotMatch(mixed.text, /SECRET-BETA/);
+
+			const jmap = async (t, calls) => (await http(port(), { method: "POST", host: t.host, path: "/jmap/api", headers: basic(`admin@${t.domain}`, t.appPassword), body: { using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: calls } })).json();
+			const sessionB = (await http(port(), { host: B.host, path: "/.well-known/jmap", headers: basic(`admin@${B.domain}`, B.appPassword) })).json();
+			const accountB = sessionB.primaryAccounts["urn:ietf:params:jmap:mail"];
+			const emailB = (await jmap(B, [["Email/get", { accountId: accountB, ids: [messageB.id], properties: ["blobId", "attachments"] }, "0"]])).methodResponses[0][1].list[0];
+			const blobIds = [emailB.blobId, ...(emailB.attachments ?? []).map((a) => a.blobId)].filter(Boolean);
+			assert.ok(blobIds.length >= 2, `B's blob ids: ${JSON.stringify(emailB)}`);
+			const sessionA = (await http(port(), { host: A.host, path: "/.well-known/jmap", headers: basic(`admin@${A.domain}`, A.appPassword) })).json();
+			const accountA = sessionA.primaryAccounts["urn:ietf:params:jmap:mail"];
+			for (const blobId of blobIds) {
+				const control = await http(port(), { host: B.host, path: `/jmap/download/${accountB}/${encodeURIComponent(blobId)}/x`, headers: basic(`admin@${B.domain}`, B.appPassword) });
+				assert.equal(control.status, 200, `control: B downloads its blob ${blobId}`);
+				for (const account of [accountA, accountB]) {
+					const res = await http(port(), { host: A.host, path: `/jmap/download/${account}/${encodeURIComponent(blobId)}/x`, headers: basic(`admin@${A.domain}`, A.appPassword) });
+					assert.ok(res.status >= 400, `A downloaded B's blob ${blobId} as account ${account}: ${res.status}`);
+					assert.doesNotMatch(res.text, /SECRET-BETA|of beta/);
+				}
+			}
+		});
+
+		test("public booking pages: the colliding username 'admin' is each host's own; A's user id is unknown on B", async () => {
+			const rename = await A.admin.req("PATCH", "/api/settings/profile", { body: { name: "Alpha Person", resetEmail: "reset@external.example" } });
+			assert.ok(rename.status < 300, `rename A's admin: ${rename.status} ${rename.text.slice(0, 200)}`);
+			const onA = await http(port(), { host: A.host, path: "/api/public/booking?username=admin" });
+			const onB = await http(port(), { host: B.host, path: "/api/public/booking?username=admin" });
+			assert.equal(onA.status, 200, onA.text);
+			assert.equal(onA.json().name, "Alpha Person");
+			assert.ok(onB.status !== 200 || onB.json().name !== "Alpha Person", `B's /api/public/booking?username=admin shows A: ${onB.text}`);
+			const byId = await http(port(), { host: B.host, path: `/api/public/booking?userId=${A.event.event.userId}` });
+			assert.equal(byId.status, 404, byId.text);
+			for (const path of ["/c/admin", `/book/${A.event.event.userId}`]) {
+				const page = await http(port(), { host: B.host, path });
+				assert.doesNotMatch(page.text, /Alpha Person/, path);
+			}
+		});
+	});
+
+	describe("concurrency", () => {
+		test("interleaved requests of A and B (HTTP and IMAP) each get only their own tenant", async () => {
+			const imapLoop = async (t, rounds) => {
+				const client = await imapConnect(world.server.ports.imap);
+				await client.greeting();
+				await client.login(`admin@${t.domain}`, t.appPassword);
+				await client.cmd("SELECT INBOX");
+				const wrong = [];
+				for (let i = 0; i < rounds; i++) {
+					const res = await client.cmd("UID FETCH 1:* (BODY.PEEK[TEXT])");
+					const other = t === A ? "SECRET-BETA" : "SECRET-ALPHA";
+					if (res.text.includes(other) || res.status !== "OK") wrong.push(`${t.id} round ${i}: ${res.status} ${res.detail}`);
+				}
+				client.end();
+				return wrong;
+			};
+			// Make the two brandings differ, then read each one alone as the reference.
+			await setBranding(A, "Alpha Burst");
+			const brandings = {};
+			for (const t of [A, B]) brandings[t.id] = (await http(port(), { host: t.host, path: "/api/branding" })).text;
+			const checks = [];
+			for (let i = 0; i < 200; i++) {
+				const t = i % 2 ? B : A;
+				const kind = i % 8 >> 1;
+				if (kind === 0) checks.push(http(port(), { host: t.host, path: "/api/auth/me", headers: { Cookie: `ep_session=${t.admin.token}` } }).then((res) => (res.json()?.user?.email === `admin@${t.domain}` ? null : `me on ${t.host}: ${res.status} ${res.text.slice(0, 100)}`)));
+				else if (kind === 1) checks.push(http(port(), { host: t.host, path: "/api/branding" }).then((res) => (res.text === brandings[t.id] ? null : `branding on ${t.host}: ${res.text} (own: ${brandings[t.id]})`)));
+				else if (kind === 2) checks.push(http(port(), { host: t.host, path: `/api/messages?mailboxId=${t.adminMailbox.id}`, headers: { Cookie: `ep_session=${t.admin.token}` } }).then((res) => (res.status === 200 && !res.text.includes(`SECRET-${(t === A ? B : A).id.toUpperCase()}`) && res.text.includes(t.adminMailbox.id) ? null : `messages on ${t.host}: ${res.status} ${res.text.slice(0, 100)}`)));
+				else checks.push(http(port(), { host: t.host, path: "/.well-known/jmap", headers: basic(`admin@${t.domain}`, t.appPassword) }).then((res) => (res.json()?.username === `admin@${t.domain}` ? null : `jmap on ${t.host}: ${res.status} ${res.text.slice(0, 100)}`)));
+			}
+			const [httpResults, imapA, imapB] = await Promise.all([Promise.all(checks), imapLoop(A, 25), imapLoop(B, 25)]);
+			assert.deepEqual([...httpResults.filter(Boolean), ...imapA, ...imapB], []);
+		});
+	});
+
 	describe("host handling", () => {
 		test("case, port and trailing dot reach the same tenant; nothing else selects it", async () => {
 			const me = (host, headers = {}) => http(port(), { host, path: "/api/auth/me", headers: { Cookie: `ep_session=${A.admin.token}`, ...headers } });
@@ -306,16 +419,7 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 		});
 
 		test("LEAK: the Next image optimizer serves A's branding icon on B's host (cache keyed without host)", async () => {
-			// A gets a custom icon (A runs on the pro plan via MAILFLARE_LICENSE_PLAN); B keeps the packaged one.
-			const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
-			const boundary = `----leak${Date.now()}`;
-			const body = Buffer.concat([
-				Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="appName"\r\n\r\nAlpha Corp\r\n--${boundary}\r\nContent-Disposition: form-data; name="icon"; filename="i.png"\r\nContent-Type: image/png\r\n\r\n`),
-				png,
-				Buffer.from(`\r\n--${boundary}--\r\n`),
-			]);
-			const put = await A.admin.req("PUT", "/api/branding", { body, headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` } });
-			assert.equal(put.status, 200, put.text);
+			await setBranding(A, "Alpha Corp");
 			const iconA = await http(port(), { host: A.host, path: "/api/branding/icon" });
 			const iconB = await http(port(), { host: B.host, path: "/api/branding/icon" });
 			assert.notEqual(sha(iconA.body), sha(iconB.body), "precondition: the two tenants have different icons");
@@ -395,6 +499,8 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 		});
 
 		test("search and export in A never return B's mail", async () => {
+			const ownExport = await A.admin.get(`/api/export/messages?mailboxId=${A.adminMailbox.id}`);
+			assert.equal(ownExport.status, 200, `control: A exports its own mailbox: ${ownExport.status} ${ownExport.text.slice(0, 200)}`);
 			const search = await A.admin.get(`/api/messages?q=${encodeURIComponent("SECRET-BETA")}`);
 			assertNoTrace(search, B, "REST search");
 			const searchOwn = await A.admin.get(`/api/messages?q=${encodeURIComponent("SECRET-ALPHA")}`);
@@ -408,7 +514,16 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 				headers: basic(`admin@${A.domain}`, A.appPassword),
 				body: { using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/query", { accountId, filter: { text: "SECRET-BETA" } }, "0"], ["Email/get", { accountId, "#ids": { resultOf: "0", name: "Email/query", path: "/ids" }, properties: ["subject", "preview"] }, "1"]] },
 			});
+			assert.equal(jmap.status, 200, jmap.text);
 			assertNoTrace(jmap, B, "JMAP search");
+			const jmapOwn = await http(port(), {
+				method: "POST",
+				host: A.host,
+				path: "/jmap/api",
+				headers: basic(`admin@${A.domain}`, A.appPassword),
+				body: { using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/query", { accountId, filter: { text: "SECRET-ALPHA-1" } }, "0"]] },
+			});
+			assert.match(jmapOwn.text, /"ids":\["msg_/, `control: A's JMAP text search finds its own mail: ${jmapOwn.text.slice(0, 300)}`);
 			for (const path of [`/api/export/messages?mailboxId=${B.adminMailbox.id}`, `/api/export/messages?mailboxId=${A.adminMailbox.id}`]) {
 				const res = await A.admin.get(path);
 				assertNoTrace(res, B, path);

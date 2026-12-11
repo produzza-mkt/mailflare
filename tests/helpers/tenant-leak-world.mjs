@@ -429,12 +429,40 @@ export async function bootWorld({ extraEnv = {}, configure } = {}) {
 			const replies = await smtpDeliver(server.ports.smtp, { from: "sender@sender.example", to: `admin@${t.domain}`, raw });
 			if (replies.end?.code !== 250) throw new Error(`seed delivery to ${t.domain} failed: ${JSON.stringify(replies)}`);
 		})));
+		// One message with an attachment per tenant, so attachment and blob ids exist.
+		await Promise.all(["a", "b"].map(async (key) => {
+			const t = world[key];
+			const raw = [
+				"From: sender@sender.example",
+				`To: admin@${t.domain}`,
+				"Subject: Collide attachment",
+				`Message-ID: <att-${t.id}-${Date.now()}@sender.example>`,
+				`Date: ${new Date().toUTCString()}`,
+				"MIME-Version: 1.0",
+				'Content-Type: multipart/mixed; boundary="b1"',
+				"",
+				"--b1",
+				"Content-Type: text/plain; charset=utf-8",
+				"",
+				`See attached, ${t.id}.`,
+				"--b1",
+				'Content-Type: application/octet-stream; name="collide.bin"',
+				'Content-Disposition: attachment; filename="collide.bin"',
+				"Content-Transfer-Encoding: base64",
+				"",
+				Buffer.from(`ATTACHMENT SECRET-${t.id.toUpperCase()}-ATT`).toString("base64"),
+				"--b1--",
+				"",
+			].join("\r\n");
+			const replies = await smtpDeliver(server.ports.smtp, { from: "sender@sender.example", to: `admin@${t.domain}`, raw });
+			if (replies.end?.code !== 250) throw new Error(`seed attachment delivery to ${t.domain} failed: ${JSON.stringify(replies)}`);
+		}));
 		for (const key of ["a", "b"]) {
 			const t = world[key];
 			const messages = await eventually(async () => {
 				const res = await t.admin.get(`/api/messages?mailboxId=${t.adminMailbox.id}&folder=inbox`);
 				const list = res.json()?.messages ?? [];
-				return list.length >= 3 ? list : null;
+				return list.length >= 4 ? list : null;
 			}, { ms: 30_000 });
 			if (!messages) throw new Error(`messages never arrived in ${t.id}: ${server.log().slice(-2000)}`);
 			t.messages = messages;

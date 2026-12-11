@@ -112,7 +112,7 @@ describe("tenant leak: mail protocols", { skip: skipReason, timeout: 600_000 }, 
 				assert.ok(!/beta|b\.test/i.test(list.text), list.text);
 				const select = await client.cmd("SELECT INBOX");
 				assert.equal(select.status, "OK");
-				const fetched = await client.cmd("UID FETCH 1:3 (BODY.PEEK[TEXT])");
+				const fetched = await client.cmd("UID FETCH 1:* (BODY.PEEK[TEXT])");
 				assert.match(fetched.text, /SECRET-ALPHA/);
 				assert.doesNotMatch(fetched.text, /SECRET-BETA/);
 				const search = await client.cmd('SEARCH TEXT "SECRET-BETA"');
@@ -159,16 +159,26 @@ describe("tenant leak: mail protocols", { skip: skipReason, timeout: 600_000 }, 
 			assert.equal((await inbox(B)).length, before, "A's APPEND changed B's inbox");
 		});
 
-		test("FUNCTIONAL, not a leak: APPEND after SELECT works with tenancy on (it fails closed with TenantContextError at HEAD)", async () => {
+		test("FUNCTIONAL, not a leak: IMAP writes after SELECT work with tenancy on (APPEND fails closed with TenantContextError at HEAD)", async (t) => {
 			const { client } = await imapLogin(`admin@${A.domain}`, A.appPassword);
+			const outcome = {};
 			try {
 				await client.cmd("SELECT INBOX");
-				const plus = await append(client, "APPEND functional literal+", true);
-				const sync = await append(client, "APPEND functional sync", false);
-				assert.deepEqual([plus.status, sync.status], ["OK", "OK"], `${plus.text} | ${sync.text}`);
+				outcome.appendPlus = (await append(client, "APPEND functional literal+", true)).status;
+				outcome.appendSync = (await append(client, "APPEND functional sync", false)).status;
+				outcome.create = (await client.cmd('CREATE "Probe folder"')).status;
+				outcome.store = (await client.cmd("UID STORE 1 +FLAGS (\\Flagged)")).status;
+				outcome.copy = (await client.cmd('UID COPY 1 "Probe folder"')).status;
+				outcome.move = (await client.cmd('UID MOVE 2 "Probe folder"')).status;
+				outcome.storeDeleted = (await client.cmd("UID STORE 3 +FLAGS (\\Deleted)")).status;
+				outcome.expunge = (await client.cmd("EXPUNGE")).status;
 			} finally {
 				client.end();
 			}
+			await sleep(1000);
+			const stored = (await inbox(A)).filter((m) => m.subject?.startsWith("APPEND functional")).length;
+			t.diagnostic(`IMAP write outcomes in A: ${JSON.stringify(outcome)}; APPENDed messages found in A's inbox afterwards: ${stored}`);
+			assert.deepEqual(Object.entries(outcome).filter(([, status]) => status !== "OK"), []);
 		});
 
 		test("IDLE in B hears nothing about A's new mail", async () => {
