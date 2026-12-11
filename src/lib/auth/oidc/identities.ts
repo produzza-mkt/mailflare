@@ -156,11 +156,18 @@ export const STEP_UP_LOGOUT_WINDOW_MS = 10 * 60_000;
  * for a short window, so `applyBackchannelLogout` holds such a logout back (docs/sso-oidc.md, "Step-up and
  * back-channel logout"). A session without an `oidc_sessions` row is not a provider session: nothing to do.
  */
-export async function markStepUpPending(env: CloudflareEnv, sessionHash: string, now = new Date()): Promise<void> {
+export async function markStepUpPending(env: CloudflareEnv, sessionHash: string, now = new Date()): Promise<boolean> {
 	const db = getDb(env);
-	const [session] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.tokenHash, sessionHash)).limit(1);
-	if (!session) return;
-	await db.update(oidcSessions).set({ stepUpUntil: new Date(now.getTime() + STEP_UP_LOGOUT_WINDOW_MS), logoutDeferredAt: null }).where(eq(oidcSessions.sessionId, session.id));
+	const [session] = await db.select({ id: sessions.id, deferred: oidcSessions.logoutDeferredAt }).from(sessions).leftJoin(oidcSessions, eq(oidcSessions.sessionId, sessions.id)).where(eq(sessions.tokenHash, sessionHash)).limit(1);
+	if (!session) return true;
+	// A logout already held back for this session is applied, never cleared or pushed out by a new step-up: otherwise a
+	// session the provider ended could stay alive by starting step-up after step-up.
+	if (session.deferred) {
+		await db.delete(sessions).where(eq(sessions.id, session.id));
+		return false;
+	}
+	await db.update(oidcSessions).set({ stepUpUntil: new Date(now.getTime() + STEP_UP_LOGOUT_WINDOW_MS) }).where(eq(oidcSessions.sessionId, session.id));
+	return true;
 }
 
 /**

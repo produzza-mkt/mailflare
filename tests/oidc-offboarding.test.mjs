@@ -377,6 +377,19 @@ test("a logout by sid during a pending step-up keeps the session and holds the l
 	assert.ok(await app.getUserFromSession(tenant.env, token));
 });
 
+test("starting another step-up applies a held-back logout instead of clearing or extending it", async () => {
+	const tenant = await setup();
+	const sub = await signInAt(tenant, "alice");
+	const { token, hash } = await providerSession(tenant, "alice", "old-sid", { hold: true });
+	// Without a held-back logout, a new step-up just renews the window.
+	assert.equal(await app.markStepUpPending(tenant.env, hash), true);
+	assert.ok(await app.getUserFromSession(tenant.env, token));
+	await logout(tenant, { sub, sid: "old-sid" });
+	assert.ok(oidcSession(tenant, hash).logout_deferred_at);
+	assert.equal(await app.markStepUpPending(tenant.env, hash), false, "the new step-up is refused");
+	assert.equal(await app.getUserFromSession(tenant.env, token), null, "the held-back logout is applied");
+});
+
 test("a finished step-up re-binds the session to the new sid; a later logout of that sid ends it", async () => {
 	const tenant = await setup();
 	const sub = await signInAt(tenant, "alice");

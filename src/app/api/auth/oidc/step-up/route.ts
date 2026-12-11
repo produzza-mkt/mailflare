@@ -69,6 +69,9 @@ export async function POST(request: Request) {
 	returnUrl.searchParams.delete("oidc_step_up_error");
 	try {
 		const sessionHash = await hashSessionToken(sessionToken);
+		// Fork: the provider ends its old session when it re-authenticates; hold that session's back-channel logout back.
+		// A session whose logout is already held back is ended here instead.
+		if (!(await markStepUpPending(env, sessionHash))) return authError("session_expired", 401);
 		const { authorizationUrl, cookie } = await startOidcFlow(env, config, {
 			mode: "step_up",
 			next: returnTo,
@@ -83,8 +86,6 @@ export async function POST(request: Request) {
 				returnTo: `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`,
 			},
 		});
-		// Fork: the provider ends its old session when it re-authenticates; hold that session's back-channel logout back.
-		await markStepUpPending(env, sessionHash);
 		const response = NextResponse.json({ url: authorizationUrl }, { headers: NO_STORE });
 		response.headers.append("Set-Cookie", cookie);
 		return response;
