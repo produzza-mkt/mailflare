@@ -141,10 +141,6 @@ async function main() {
 
 	const wss = new WebSocketServer({ noServer: true });
 	const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer, env: CloudflareEnv, realtime: NodeRuntime["realtime"]) => {
-		if (isMtaStsHost(hostnameOf(request.headers.host ?? ""))) {
-			socket.destroy();
-			return;
-		}
 		const { pathname } = parse(request.url ?? "/");
 		if (pathname !== "/api/realtime") {
 			// Next's own dev-mode HMR socket, or anything else, is not ours.
@@ -174,6 +170,10 @@ async function main() {
 		});
 	};
 	server.on("upgrade", (request, socket, head) => {
+		if (isMtaStsHost(hostnameOf(request.headers.host ?? ""))) {
+			socket.destroy();
+			return;
+		}
 		if (!tenancy) return upgrade(request, socket, head, env, runtime!.realtime);
 		// The realtime socket follows the same routing as a request: its Host picks the tenant, nothing else.
 		const resolved = tenancy.manager.resolveHost(request.headers.host);
