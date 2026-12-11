@@ -510,9 +510,9 @@ test("submission is not offered when no listener could start: plain AUTH needs a
 
 test("the submission settings read from the environment with safe fallbacks", () => {
 	const defaults = readSubmissionConfig({});
-	assert.deepEqual({ ...defaults }, { enabled: false, port: 587, tlsPort: 465, host: undefined, hostname: undefined, maxPerHour: 200, maxRecipientsPerHour: 1000, maxSize: 36 * 1024 * 1024, allowPlaintext: false, hasCertificate: false });
-	const on = readSubmissionConfig({ SUBMISSION_ENABLED: "1", SUBMISSION_PORT: "2587", SUBMISSIONS_PORT: "0", SUBMISSION_HOST: " 127.0.0.1 ", MAIL_HOSTNAME: "mail.x", SUBMISSION_MAX_PER_HOUR: "20", SUBMISSION_MAX_RECIPIENTS_PER_HOUR: "70", SMTP_MAX_SIZE: "1000", SUBMISSION_ALLOW_PLAINTEXT: "1", SMTP_TLS_KEY: "k", SMTP_TLS_CERT: "c" });
-	assert.deepEqual({ ...on }, { enabled: true, port: 2587, tlsPort: 0, host: "127.0.0.1", hostname: "mail.x", maxPerHour: 20, maxRecipientsPerHour: 70, maxSize: 1000, allowPlaintext: true, hasCertificate: true });
+	assert.deepEqual({ ...defaults }, { enabled: false, port: 587, tlsPort: 465, host: undefined, hostname: undefined, maxPerIp: 10, maxPerHour: 200, maxRecipientsPerHour: 1000, maxSize: 36 * 1024 * 1024, allowPlaintext: false, hasCertificate: false });
+	const on = readSubmissionConfig({ SUBMISSION_ENABLED: "1", SUBMISSION_PORT: "2587", SUBMISSIONS_PORT: "0", SUBMISSION_HOST: " 127.0.0.1 ", MAIL_HOSTNAME: "mail.x", SUBMISSION_MAX_PER_HOUR: "20", SUBMISSION_MAX_CONNECTIONS_PER_IP: "40", SUBMISSION_MAX_RECIPIENTS_PER_HOUR: "70", SMTP_MAX_SIZE: "1000", SUBMISSION_ALLOW_PLAINTEXT: "1", SMTP_TLS_KEY: "k", SMTP_TLS_CERT: "c" });
+	assert.deepEqual({ ...on }, { enabled: true, port: 2587, tlsPort: 0, host: "127.0.0.1", hostname: "mail.x", maxPerIp: 40, maxPerHour: 20, maxRecipientsPerHour: 70, maxSize: 1000, allowPlaintext: true, hasCertificate: true });
 	for (const bad of ["abc", "-1", "70000", "1.5"]) assert.equal(readSubmissionConfig({ SUBMISSION_PORT: bad }).port, 587, bad);
 	for (const bad of ["0", "-3", "x", ""]) assert.equal(readSubmissionConfig({ SUBMISSION_MAX_PER_HOUR: bad }).maxPerHour, 200, bad);
 	assert.equal(readSubmissionConfig({ SMTP_MAX_SIZE: "999999999999" }).maxSize, 36 * 1024 * 1024, "never above the 36 MiB cap");

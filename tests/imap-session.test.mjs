@@ -320,11 +320,12 @@ test("a renewed certificate is picked up when either file changes, and a bad one
 // ---- Configuration ----
 
 test("IMAP settings: off by default, ports, limits, and the loopback-only plain mode", () => {
-	assert.deepEqual({ ...m.readImapConfig({}), hasCertificate: undefined }, { enabled: false, port: 993, starttlsPort: 0, host: undefined, hostname: undefined, maxConnections: 500, maxMessageSize: 36 * 1024 * 1024, allowPlaintext: false, hasCertificate: undefined });
-	const on = m.readImapConfig({ IMAP_ENABLED: "1", IMAP_PORT: "0", IMAP_STARTTLS_PORT: "143", IMAP_HOST: " 127.0.0.1 ", MAIL_HOSTNAME: "mail.x", IMAP_MAX_CONNECTIONS: "50", IMAP_ALLOW_PLAINTEXT: "1", SMTP_TLS_KEY: "k", SMTP_TLS_CERT: "c" });
-	assert.deepEqual(on, { enabled: true, port: 0, starttlsPort: 143, host: "127.0.0.1", hostname: "mail.x", maxConnections: 50, maxMessageSize: 36 * 1024 * 1024, allowPlaintext: true, hasCertificate: true });
+	assert.deepEqual({ ...m.readImapConfig({}), hasCertificate: undefined }, { enabled: false, port: 993, starttlsPort: 0, host: undefined, hostname: undefined, maxConnections: 500, maxPerIp: 30, maxMessageSize: 36 * 1024 * 1024, allowPlaintext: false, hasCertificate: undefined });
+	const on = m.readImapConfig({ IMAP_ENABLED: "1", IMAP_PORT: "0", IMAP_STARTTLS_PORT: "143", IMAP_HOST: " 127.0.0.1 ", MAIL_HOSTNAME: "mail.x", IMAP_MAX_CONNECTIONS: "50", IMAP_MAX_CONNECTIONS_PER_IP: "120", IMAP_ALLOW_PLAINTEXT: "1", SMTP_TLS_KEY: "k", SMTP_TLS_CERT: "c" });
+	assert.deepEqual(on, { enabled: true, port: 0, starttlsPort: 143, host: "127.0.0.1", hostname: "mail.x", maxConnections: 50, maxPerIp: 120, maxMessageSize: 36 * 1024 * 1024, allowPlaintext: true, hasCertificate: true });
 	for (const bad of ["abc", "-1", "70000", "1.5"]) assert.equal(m.readImapConfig({ IMAP_PORT: bad }).port, 993, bad);
 	for (const bad of ["0", "-3", "x", ""]) assert.equal(m.readImapConfig({ IMAP_MAX_CONNECTIONS: bad }).maxConnections, 500, bad);
+	for (const bad of ["0", "-3", "x", "", "2.5"]) assert.equal(m.readImapConfig({ IMAP_MAX_CONNECTIONS_PER_IP: bad }).maxPerIp, 30, bad);
 	// The APPEND limit follows IMAP_MAX_MESSAGE_SIZE, then SMTP_MAX_SIZE, and is never above the budget divided by the memory one octet costs (6).
 	assert.equal(m.readImapConfig({ SMTP_MAX_SIZE: "1000" }).maxMessageSize, 1000);
 	assert.equal(m.readImapConfig({ SMTP_MAX_SIZE: "1000", IMAP_MAX_MESSAGE_SIZE: "2000" }).maxMessageSize, 2000);

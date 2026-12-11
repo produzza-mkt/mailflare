@@ -12,6 +12,8 @@ export type ImapConfig = {
 	host: string | undefined;
 	hostname: string | undefined;
 	maxConnections: number;
+	/** Open connections one client address (an IPv6 client by its /64) may hold; an office behind one NAT address shares it. */
+	maxPerIp: number;
 	/** The largest message an APPEND may carry, in octets; advertised as APPENDLIMIT. */
 	maxMessageSize: number;
 	/** LOGIN without TLS, honoured only when the listener is bound to a loopback address. */
@@ -43,6 +45,11 @@ const positive = (value: string | undefined, fallback: number) => {
 	return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 };
 
+/** Connections per client address when IMAP_MAX_CONNECTIONS_PER_IP is not set. */
+export const DEFAULT_IMAP_MAX_PER_IP = 30;
+/** Connections per client address when SUBMISSION_MAX_CONNECTIONS_PER_IP is not set. */
+export const DEFAULT_SUBMISSION_MAX_PER_IP = 10;
+
 export function readImapConfig(source: Source): ImapConfig {
 	const maxConnections = Number(source.IMAP_MAX_CONNECTIONS);
 	return {
@@ -52,6 +59,7 @@ export function readImapConfig(source: Source): ImapConfig {
 		host: source.IMAP_HOST?.trim() || undefined,
 		hostname: source.MAIL_HOSTNAME?.trim() || undefined,
 		maxConnections: Number.isInteger(maxConnections) && maxConnections > 0 ? maxConnections : 500,
+		maxPerIp: positive(source.IMAP_MAX_CONNECTIONS_PER_IP, DEFAULT_IMAP_MAX_PER_IP),
 		maxMessageSize: Math.min(positive(source.IMAP_MAX_MESSAGE_SIZE, positive(source.SMTP_MAX_SIZE, DEFAULT_MAX_MESSAGE_SIZE)), MAX_APPEND_MESSAGE),
 		allowPlaintext: source.IMAP_ALLOW_PLAINTEXT?.trim() === "1",
 		hasCertificate: !!(source.SMTP_TLS_KEY?.trim() && source.SMTP_TLS_CERT?.trim()),
@@ -85,6 +93,8 @@ export type SubmissionConfig = {
 	tlsPort: number;
 	host: string | undefined;
 	hostname: string | undefined;
+	/** Open connections one client address may hold. */
+	maxPerIp: number;
 	/** Messages one account may submit per hour. */
 	maxPerHour: number;
 	/** Recipients (To, Cc and Bcc together) one account may submit per hour. */
@@ -106,6 +116,7 @@ export function readSubmissionConfig(source: Source): SubmissionConfig {
 		tlsPort: port(source.SUBMISSIONS_PORT, 465),
 		host: source.SUBMISSION_HOST?.trim() || undefined,
 		hostname: source.MAIL_HOSTNAME?.trim() || undefined,
+		maxPerIp: positive(source.SUBMISSION_MAX_CONNECTIONS_PER_IP, DEFAULT_SUBMISSION_MAX_PER_IP),
 		maxPerHour,
 		maxRecipientsPerHour: positive(source.SUBMISSION_MAX_RECIPIENTS_PER_HOUR, maxPerHour * 5),
 		maxSize: Math.min(positive(source.SMTP_MAX_SIZE, DEFAULT_MAX_MESSAGE_SIZE), DEFAULT_MAX_MESSAGE_SIZE),

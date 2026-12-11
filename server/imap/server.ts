@@ -1,7 +1,7 @@
 import { createServer as createPlainServer, type Server as PlainServer, type Socket } from "node:net";
 import { createSecureContext, createServer as createTlsServer, type SecureContext, type Server as TlsServer, type TLSSocket } from "node:tls";
 import { ipBucket } from "@/lib/auth/app-passwords";
-import { APPEND_MEMORY_FACTOR, DEFAULT_MAX_MESSAGE_SIZE, MAX_APPEND_BUDGET, isLoopbackHost } from "@/lib/imap/config";
+import { APPEND_MEMORY_FACTOR, DEFAULT_IMAP_MAX_PER_IP, DEFAULT_MAX_MESSAGE_SIZE, MAX_APPEND_BUDGET, isLoopbackHost } from "@/lib/imap/config";
 import type { CertificateMaterial } from "../runtime/tls-files";
 import { ImapConnection, type ConnectionContext } from "./connection";
 import { Notifier, type RealtimeSource } from "./notifier";
@@ -41,7 +41,7 @@ export type ImapServerOptions = {
 	realtime?: RealtimeSource;
 };
 
-export const DEFAULT_MAX_PER_IP = 30;
+export const DEFAULT_MAX_PER_IP = DEFAULT_IMAP_MAX_PER_IP;
 export const DEFAULT_MAX_PER_USER = 20;
 export const DEFAULT_MAX_FETCH_BYTES = 128 * 1024 * 1024;
 const TLS_HANDSHAKE_TIMEOUT_MS = 10_000;

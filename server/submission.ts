@@ -5,7 +5,7 @@ import type { Readable } from "node:stream";
 import { ipBucket } from "@/lib/auth/app-passwords";
 import { getOutboundAttachmentMaxMb } from "@/lib/email/attachment-policy";
 import { authenticateSubmission, revalidateIdentity, type ImapIdentity, type LoginFailure } from "@/lib/imap/auth";
-import { DEFAULT_SUBMISSION_PER_HOUR, isLoopbackHost } from "@/lib/imap/config";
+import { DEFAULT_SUBMISSION_MAX_PER_IP, DEFAULT_SUBMISSION_PER_HOUR, isLoopbackHost } from "@/lib/imap/config";
 import { SubmissionLimiter, SubmissionError, authorizeMailFrom, normalizeAddress, submissionSizeLimit, submitMessage, MAX_RECIPIENTS } from "@/lib/imap/submission";
 import type { CertificateMaterial } from "./runtime/tls-files";
 
@@ -50,7 +50,7 @@ export type SubmissionServerOptions = {
 };
 
 export const DEFAULT_MAX_CONNECTIONS = 100;
-export const DEFAULT_MAX_PER_IP = 10;
+export const DEFAULT_MAX_PER_IP = DEFAULT_SUBMISSION_MAX_PER_IP;
 const DEFAULT_DATA_BUDGET = 256 * 1024 * 1024;
 const MAX_FAILED_LOGINS = 3;
 /** The pause before a failed login is answered, as on IMAP (spec 9.1). */

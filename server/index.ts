@@ -175,6 +175,7 @@ async function main() {
 					certificate: certificateFiles ? readCertificate(certificateFiles) : null,
 					allowPlaintext: imapConfig.allowPlaintext,
 					maxConnections: imapConfig.maxConnections,
+					maxPerIp: imapConfig.maxPerIp,
 					maxMessageSize: imapConfig.maxMessageSize,
 					realtime: runtime.realtime,
 				});
@@ -204,6 +205,7 @@ async function main() {
 					host: submissionConfig.host,
 					certificate: certificateFiles ? readCertificate(certificateFiles) : null,
 					allowPlaintext: submissionConfig.allowPlaintext,
+					maxPerIp: submissionConfig.maxPerIp,
 					maxPerHour: submissionConfig.maxPerHour,
 					maxRecipientsPerHour: submissionConfig.maxRecipientsPerHour,
 					maxSize: submissionConfig.maxSize,
