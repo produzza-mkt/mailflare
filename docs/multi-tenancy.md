@@ -88,7 +88,8 @@ Tenant ids are 1 to 40 characters of lowercase letters, digits and dashes.
 
 An existing single-tenant data directory becomes the first tenant without copying mailboxes by hand:
 
-1. Stop the server. The CLI checks that the database is not in use and refuses otherwise.
+1. Stop the server. The CLI tries to take an exclusive lock on the database and refuses if it cannot, but that check
+   is best effort: make sure no server runs on this `DATA_DIR`.
 2. Back up `DATA_DIR`.
 3. Set `MAILFLARE_TENANCY_KEY`, then run:
    `node dist/tenancy-cli.mjs adopt main --host mail.example.com --import-env`
@@ -223,8 +224,11 @@ Settings are encrypted at rest. The license plan (`MAILFLARE_LICENSE_PLAN`) is a
 A tenant's data is the directory `DATA_DIR/tenants/<id>/`. Its settings, hosts and domains live in `control.sqlite`.
 
 - **Backup.** Suspend the tenant (`suspend <id>`) and wait about 15 seconds for its runtime to close. Copy the
-  directory, then `activate <id>`. Record its settings separately; `config list` shows the names. A copy taken while
-  the tenant runs may catch the SQLite database mid-write.
+  directory, then `activate <id>`. A copy taken while the tenant runs may catch the SQLite database mid-write.
+- **Settings are not in the tenant directory.** They live encrypted in `control.sqlite`, and the CLI never prints
+  their values. A full backup is the tenant directory **plus** `control.sqlite` **plus** `MAILFLARE_TENANCY_KEY`. Keep
+  your own record of the values you set (for example in your secrets manager) if you may need them outside this
+  server.
 - **Restore.** Suspend the tenant, replace the directory, then activate it. Migrations run at start.
 - The app's own backup feature (B2/S3) works per tenant, with the tenant's own bucket settings.
 
@@ -232,7 +236,8 @@ A tenant's data is the directory `DATA_DIR/tenants/<id>/`. Its settings, hosts a
 
 1. Suspend the tenant and copy `DATA_DIR/tenants/<id>/` to the new server's `DATA_DIR`. It is a complete
    single-tenant data directory.
-2. Set the tenant's settings as ordinary environment variables there.
+2. Set the tenant's settings as ordinary environment variables there, from your own record of them: the CLI cannot
+   export the values.
 3. Start the new server without `MAILFLARE_TENANCY`, and point DNS (A/MX) at it.
 4. On the old server, `delete <id> --confirm <id>`.
 

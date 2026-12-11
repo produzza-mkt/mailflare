@@ -39,7 +39,7 @@ function readVariables() {
 		for (const path of sourceFiles(join(root, dir))) {
 			const text = readFileSync(path, "utf8");
 			for (const match of text.matchAll(/process\.env(?:\.([A-Z][A-Z0-9_]+)|\[\s*["']([A-Z][A-Z0-9_]+)["']\s*\])/g)) add(match[1] ?? match[2], path);
-			if (dir === "server") for (const match of text.matchAll(/\bsource\.([A-Z][A-Z0-9_]+)/g)) add(match[1], path);
+			for (const match of text.matchAll(/\bsource\.([A-Z][A-Z0-9_]+)/g)) add(match[1], path);
 		}
 	}
 	// The Node runtime reads its variables through small helpers taking the name as a string.
@@ -69,4 +69,26 @@ test("the operator table in docs/multi-tenancy.md lists every classified variabl
 	assert.deepEqual(wrong, []);
 	const stale = [...rows.keys()].filter((name) => !(name in ENV_VARS));
 	assert.deepEqual(stale, [], "the docs table lists variables the code does not classify");
+});
+
+test("no code outside the runtime bootstrap reads a per-tenant variable straight from process.env", () => {
+	// In tenancy mode process.env holds the operator's values, shared by every tenant; per-tenant names must be read
+	// from the tenant's env object (getEnv()), which the runtime builds from the tenant's own settings.
+	const allowed = new Set([
+		"server/runtime/env.ts", // builds each runtime's env from the source it is given (process.env only when tenancy is off)
+		"server/runtime/mailer.ts", // same: mailerConfigFromEnv(source)
+	]);
+	const offenders = [];
+	for (const dir of ["src", "server"]) {
+		for (const path of sourceFiles(join(root, dir))) {
+			const file = relative(root, path).replaceAll("\\", "/");
+			if (allowed.has(file) || file.startsWith("server/tenancy/")) continue;
+			const text = readFileSync(path, "utf8");
+			for (const match of text.matchAll(/process\.env(?:\.([A-Z][A-Z0-9_]+)|\[\s*["']([A-Z][A-Z0-9_]+)["']\s*\])/g)) {
+				const name = match[1] ?? match[2];
+				if (ENV_VARS[name] === "tenant" || ENV_VARS[name] === "inherit") offenders.push(`${name} (${file})`);
+			}
+		}
+	}
+	assert.deepEqual(offenders, []);
 });
