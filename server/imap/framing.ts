@@ -31,7 +31,7 @@ export type FrameLimits = {
 export const PRE_AUTH_LIMITS: FrameLimits = { maxLine: 8 * 1024, maxLiteral: 4 * 1024, maxCommand: 16 * 1024 };
 /** After login: RFC 3501 only asks for 8 KiB lines, search strings and header lists can be longer; an APPEND's message literal has its own, larger limit (`maxAppend`, set at login). */
 export const AUTH_LIMITS: FrameLimits = { maxLine: 64 * 1024, maxLiteral: 64 * 1024, maxCommand: 256 * 1024 };
-/** Complete lines the client may have sent ahead of the one being run. */
+/** Complete lines the client may have sent ahead of the one being run; past this the connection stops reading the socket (backpressure) until the queue drains. */
 export const MAX_PENDING_LINES = 1000;
 
 export type FrameEvent =
@@ -74,8 +74,10 @@ export class Framer {
 	private total = 0;
 	private literalNeed = 0;
 	private literalChunks: Buffer[] = [];
-	/** Set when more complete lines wait than `MAX_PENDING_LINES`; the connection is then closed. */
-	overflowed = false;
+	/** Complete lines received and not yet consumed. Fork: the connection pauses the socket at `MAX_PENDING_LINES` instead of closing with BYE. */
+	get pendingLines(): number {
+		return this.lines;
+	}
 	/** Takes `bytes` from the process-wide budget of in-flight APPEND data; false when it is spent. */
 	reserve: ((bytes: number) => boolean) | null = null;
 	/** Gives back what `reserve` took, for an APPEND that never reached the connection as a command. */
@@ -159,7 +161,6 @@ export class Framer {
 		this.buffer.set(data, this.end);
 		this.end += data.length;
 		for (const byte of data) if (byte === LF) this.lines += 1;
-		if (this.state === "line" && this.lines > MAX_PENDING_LINES) this.overflowed = true;
 	}
 
 	private consume(length: number): Buffer {
