@@ -15,7 +15,7 @@ import { runCreate, runDelete, runRename, runSubscribe } from "./commands/folder
 import { runStore } from "./commands/store";
 import { closeExpunge, runCopy, runExpunge, runMove } from "./commands/transfer";
 import { runSearch } from "./commands/search";
-import { AUTH_LIMITS, Framer, PRE_AUTH_LIMITS, tagOf } from "./framing";
+import { AUTH_LIMITS, Framer, MAX_PENDING_LINES, PRE_AUTH_LIMITS, tagOf } from "./framing";
 import type { Notifier } from "./notifier";
 import type { MailTenantResolver, MailTenantScope } from "../tenancy/mail-scope";
 
@@ -184,7 +184,8 @@ export class ImapConnection {
 			if (this.closed) return;
 			this.armIdle();
 			this.framer.push(chunk);
-			if (this.framer.buffered > this.framer.backlogLimit && !this.paused) {
+			// Fork: a pipelining client (mbsync) is held back by backpressure, not cut off: pause on too many queued lines as well as too many bytes.
+			if ((this.framer.buffered > this.framer.backlogLimit || this.framer.pendingLines >= MAX_PENDING_LINES) && !this.paused) {
 				this.paused = true;
 				socket.pause();
 			}
@@ -345,9 +346,8 @@ export class ImapConnection {
 		this.send(this.greeting());
 		try {
 			while (!this.closed) {
-				if (this.framer.overflowed) return void (await this.bye("Too many commands queued"));
 				const event = this.framer.next();
-				if (this.paused && this.framer.buffered < this.framer.backlogLimit / 4) {
+				if (this.paused && this.framer.buffered < this.framer.backlogLimit / 4 && this.framer.pendingLines < MAX_PENDING_LINES / 2) {
 					this.paused = false;
 					this.socket.resume();
 				}

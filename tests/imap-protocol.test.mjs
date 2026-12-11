@@ -810,7 +810,7 @@ test("a connection refused on the STARTTLS port is closed without a greeting", a
 	assert.equal(second.buffer, "", "nothing is sent to a client that is over the limit");
 });
 
-test("limits before login: long lines, big literals, too many queued commands and silence all end the connection", async (t) => {
+test("limits before login: long lines, big literals, and silence all end the connection", async (t) => {
 	const w = await world(t, { timeouts: { preAuthIdleMs: 300, loginDeadlineMs: 600 } });
 	const longLine = await w.open();
 	t.after(() => longLine.end());
@@ -829,13 +829,6 @@ test("limits before login: long lines, big literals, too many queued commands an
 	literal.write("a2 LOGIN {4294967295+}\r\n");
 	await literal.expect("a2 BAD [TOOBIG] Literal too large\r\n");
 	await literal.closedPromise;
-
-	const queue = await w.open();
-	t.after(() => queue.end());
-	await queue.greeting();
-	queue.write("a NOOP\r\n".repeat(1500));
-	await queue.expect("* BYE Too many commands queued\r\n");
-	await queue.closedPromise;
 
 	const silent = await w.open();
 	t.after(() => silent.end());
@@ -865,6 +858,22 @@ test("limits after login: a literal over 64 KiB is refused, 64 KiB is fine", asy
 	assert.equal((await client.cmd("")).status, "BAD");
 	client.write("c1 NOOP \"unterminated\r\n");
 	await client.expect("c1 BAD Could not parse the command\r\n");
+});
+
+test("a client that pipelines more commands than the queue holds is slowed by backpressure, never cut off", async (t) => {
+	const w = await world(t, { commandsPerSecond: 1_000_000 });
+	const client = await w.open();
+	t.after(() => client.end());
+	await client.greeting();
+	const total = 5000;
+	let batch = "";
+	for (let index = 0; index < total; index += 1) batch += `p${index} NOOP\r\n`;
+	client.write(batch);
+	await client.waitFor((buffer) => (buffer.includes(`p${total - 1} OK`) ? buffer.length : undefined), 30000);
+	const tagged = client.buffer.match(/^p\d+ OK /gm) ?? [];
+	assert.equal(tagged.length, total, "every pipelined command is answered");
+	assert.doesNotMatch(client.buffer, /\* BYE/);
+	assert.equal((await client.cmd("NOOP")).status, "OK", "the connection is still usable");
 });
 
 test("a client that stops reading cannot make the server queue output without bound; it is dropped after the stall limit", async (t) => {

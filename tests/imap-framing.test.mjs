@@ -126,17 +126,16 @@ test("limits can be raised after login and apply to the next line", () => {
 	assert.ok(PRE_AUTH_LIMITS.maxLine < AUTH_LIMITS.maxLine && PRE_AUTH_LIMITS.maxLiteral < AUTH_LIMITS.maxLiteral);
 });
 
-test("more pipelined lines than the queue allows is refused", () => {
+test("the framer counts pending lines so the connection can pause the socket at the limit", () => {
 	const framer = new Framer({ maxLine: 64, maxLiteral: 16, maxCommand: 100 });
 	framer.push(Buffer.from("a NOOP\r\n".repeat(MAX_PENDING_LINES)));
-	assert.equal(framer.overflowed, false);
+	assert.equal(framer.pendingLines, MAX_PENDING_LINES);
 	framer.push(Buffer.from("a NOOP\r\n"));
-	assert.equal(framer.overflowed, true);
+	assert.equal(framer.pendingLines, MAX_PENDING_LINES + 1, "nothing is dropped; the caller applies backpressure");
 	const consumed = new Framer(limits);
 	consumed.push(Buffer.from("a NOOP\r\n".repeat(MAX_PENDING_LINES)));
 	drain(consumed);
-	consumed.push(Buffer.from("a NOOP\r\n".repeat(MAX_PENDING_LINES)));
-	assert.equal(consumed.overflowed, false, "processed lines no longer count");
+	assert.equal(consumed.pendingLines, 0, "processed lines no longer count");
 });
 
 test("buffered input stays small for a slow consumer: only what has not been read counts", () => {
