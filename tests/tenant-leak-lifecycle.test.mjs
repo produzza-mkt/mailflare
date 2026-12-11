@@ -9,7 +9,7 @@ import { after, before, describe, test } from "node:test";
 import { domainToASCII } from "node:url";
 import { cpSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PASSWORD, bootServer, bootWorld, contextErrors, eventually, http, imapConnect, login, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
+import { PASSWORD, bootServer, dockerImage, bootWorld, contextErrors, eventually, http, imapConnect, login, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
 
 const require = createRequire(`${root}/package.json`);
 
@@ -250,7 +250,7 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			assert.equal((await B.admin.json("GET", "/api/licenses")).license.plan, "pro");
 		});
 
-		test("moving A to its own server: config export plus A's directory boot a single-tenant install with A's data and settings", async () => {
+		test("moving A to its own server: config export plus A's directory boot a single-tenant install with A's data and settings", { skip: dockerImage ? "container mode: the CLI inside the container cannot write to a host path (covered by e2e B17)" : false }, async () => {
 			const mark = world.server.log().length;
 			world.cli(["suspend", A.id]);
 			assert.ok(await eventually(() => /Tenant alpha: closed/.test(world.server.since(mark)), { ms: 30_000 }), "A's runtime never closed");

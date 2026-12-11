@@ -2,3 +2,6 @@
 drizzle/migrations/meta/*_snapshot.json linguist-generated=true
 drizzle/migrations-pg/meta/*_snapshot.json linguist-generated=true
 drizzle/migrations-mysql/meta/*_snapshot.json linguist-generated=true
+
+# e2e harness files run inside Linux containers
+e2e/** text eol=lf
