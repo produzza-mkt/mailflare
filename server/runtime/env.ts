@@ -10,24 +10,27 @@ import { RealtimeHubRegistry } from "./realtime";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite-database";
 import type { NodeRuntime } from "./types";
 
-function optional(name: string): string | undefined {
-	const value = process.env[name]?.trim();
-	return value || undefined;
-}
+/**
+ * Where a runtime's variables and files come from. The defaults are the process environment and `DATA_DIR`; with
+ * multi-tenancy on (server/tenancy/) each tenant gets its own runtime from its own directory and variables.
+ */
+export type NodeRuntimeOptions = { source?: Record<string, string | undefined>; dataDir?: string };
 
 /**
  * Assemble a `CloudflareEnv` for the Node runtime from environment variables
  * and local resources. Everything the app reaches through `getEnv()` is here,
  * so application code does not know which platform it runs on.
  */
-export function createNodeRuntime(): NodeRuntime {
-	const dataDir = resolve(optional("DATA_DIR") ?? "./data");
+export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime {
+	const source = options.source ?? process.env;
+	const optional = (name: string): string | undefined => source[name]?.trim() || undefined;
+	const dataDir = options.dataDir ?? resolve(optional("DATA_DIR") ?? "./data");
 	mkdirSync(join(dataDir, "blobs"), { recursive: true });
 
 	// DATABASE_URL moves the data to PostgreSQL, MySQL or libSQL; otherwise it lives in a local SQLite file.
 	const database = getDatabaseConfig({}).driver === "d1" ? openSqliteDatabase(join(dataDir, "mailflare.sqlite")) : undefined;
 	const bucket = openFileBucket(join(dataDir, "blobs"));
-	const mailer = openMailer(mailerConfigFromEnv());
+	const mailer = openMailer(mailerConfigFromEnv(source));
 	// Jobs survive restarts in their own file, apart from the app database (server/runtime/queue.ts).
 	const queueStore = openQueueStore(dataDir);
 	const inboundQueue = openQueue("mailflare-inbound", queueStore);
