@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { appContainerId, appMemory, docker, memSampler, record, secrets, spawnLive, startApp, PROJECT, COMPOSE_FILE, RUN_DIR } from "../lib/stack.mjs";
 import { appPassword, ensureSingle, singleEnv, sql } from "../lib/world.mjs";
 import { login } from "../lib/stack.mjs";
+import { xfail } from "../lib/xfail.mjs";
 
 function background(args) {
 	const child = spawnLive("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "--env-file", join(RUN_DIR, "stack.env"), "exec", "-T", "clients", ...args]);
@@ -36,4 +37,11 @@ test("A11 memory under 512 MB and 384 MB limits", { timeout: 2_400_000 }, async 
 	}
 	await startApp({ env: singleEnv(), volume: "mfe2e-single", wait: "http" });
 	record("A11", "observed", { part: "8 parallel full fetches under lower limits", mailbox: { messages: big.n }, results });
+	// 384 MB is below any limit we would deploy with: observed only. 512 MB without swap is a plausible small deploy, and
+	// one user with 8 IMAP connections should not be able to kill the process there.
+	const r512 = results["512m"];
+	await xfail("D-OOM: 8 parallel full IMAP fetches by one user OOM-kill the app at 512 MB (no swap)", "A11", () => {
+		assert.ok(!r512.inspect.startsWith("true"), `OOMKilled: ${r512.inspect}`);
+		assert.ok(r512.allSameCount, JSON.stringify(r512.exists.slice(0, 2)));
+	});
 });
