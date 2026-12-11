@@ -26,6 +26,28 @@ function prefixConsole(): void {
 	}
 }
 
+/**
+ * How the app's domain code reaches the control store: claims are taken as the app's (released again when the app
+ * deletes the domain or the add fails), and refusals are told in the words one install uses between accounts, so a
+ * tenant learns nothing about other tenants. Exported for tests.
+ */
+export function domainHooks(registry: TenantRegistry): Parameters<typeof installTenancy> {
+	return [
+		(tenantId, hostname) => {
+			try {
+				return registry.claimDomainDetailed(tenantId, hostname, { source: "app" }).created;
+			} catch (error) {
+				if (error instanceof RegistryError && error.refusal === "taken") throw new Error("Domain is already registered");
+				if (error instanceof RegistryError && error.refusal) throw new Error("A parent domain or subdomain is already registered to another account");
+				throw error;
+			}
+		},
+		(tenantId, hostname) => {
+			registry.releaseDomain(tenantId, hostname, { onlyApp: true });
+		},
+	];
+}
+
 export type Tenancy = Awaited<ReturnType<typeof startTenancy>>;
 
 export async function startTenancy(options: { processEnv?: EnvSource; dataDir?: string; migrationsDir: string; start: TenantStarter; trustProxy: boolean; imapNotifier?: { pollMs?: number } | null }) {
@@ -35,9 +57,7 @@ export async function startTenancy(options: { processEnv?: EnvSource; dataDir?: 
 	}
 	const root = options.dataDir ?? resolve(processEnv.DATA_DIR?.trim() || "./data");
 	const registry = new TenantRegistry(root, processEnv.MAILFLARE_TENANCY_KEY);
-	installTenancy((tenantId, hostname) => {
-		registry.claimDomain(tenantId, hostname);
-	});
+	installTenancy(...domainHooks(registry));
 	prefixConsole();
 	const ignored = ignoredProcessVariables(processEnv);
 	if (ignored.length) console.warn(`Tenancy: these variables are per tenant and their process values are ignored: ${ignored.join(", ")}. Set them per tenant (node dist/tenancy-cli.mjs config set).`);

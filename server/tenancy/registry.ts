@@ -22,7 +22,18 @@ export type TenantRecord = {
 	createdAt: number;
 	/** True until the tenant's first admin account exists, when created with a setup token. */
 	setupPending: boolean;
+	/**
+	 * Moves on every status change. A runtime opened at another generation is stale: the server closes it and opens a
+	 * new one (with the current settings), even when `suspend` and `activate` ran back to back between two checks.
+	 */
+	generation: number;
 };
+
+/** Who reserved a mail domain: the operator (CLI, adoption) or the tenant's own app. Only app reservations are released by the app. */
+export type DomainSource = "operator" | "app";
+
+/** Why a claim was refused; the app maps these to its own neutral messages. */
+export type ClaimRefusal = "taken" | "related-domain" | "related-host";
 
 export type RegistrySnapshot = {
 	tenants: Map<string, TenantRecord>;
@@ -31,11 +42,19 @@ export type RegistrySnapshot = {
 };
 
 export class RegistryError extends Error {
-	constructor(message: string) {
+	constructor(message: string, readonly refusal?: ClaimRefusal) {
 		super(message);
 		this.name = "RegistryError";
 	}
 }
+
+/** Equal, or one is a subdomain of the other: such names share a zone, so they must belong to one tenant. */
+export function relatedNames(a: string, b: string): boolean {
+	return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+}
+
+/** Default validity of a new setup link, in hours. */
+export const DEFAULT_SETUP_VALID_HOURS = 72;
 
 const TENANT_ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
@@ -71,6 +90,13 @@ export function normalizeHostName(value: string | null | undefined): string | nu
 
 function deriveKey(secret: string): Buffer {
 	return createHash("sha256").update(`mailflare-tenancy\0${secret}`).digest();
+}
+
+/** The associated-data name of a tenant's signing secret; not a variable name, so no setting can collide with it. */
+const SIGNING_SECRET_NAME = "\0signing-secret";
+
+function newSigningSecret(): string {
+	return Buffer.from(randomBytes(32)).toString("hex");
 }
 
 export function hashSetupToken(token: string): string {
@@ -115,7 +141,22 @@ export class TenantRegistry {
 			);
 			CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 		`);
+		if (!this.db.readonly) this.upgradeSchema();
 		this.checkKey();
+	}
+
+	/**
+	 * Columns added after the first release of the control store. `CREATE TABLE IF NOT EXISTS` leaves an existing
+	 * table as it was, so each one is added here when missing; existing rows get the defaults (no setup-link expiry,
+	 * generation 0, operator-made domain reservations, a signing secret created on first use).
+	 */
+	private upgradeSchema(): void {
+		const columns = (table: string) => new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name));
+		const tenants = columns("tenants");
+		if (!tenants.has("generation")) this.db.exec("ALTER TABLE tenants ADD COLUMN generation INTEGER NOT NULL DEFAULT 0");
+		if (!tenants.has("setup_expires_at")) this.db.exec("ALTER TABLE tenants ADD COLUMN setup_expires_at INTEGER");
+		if (!tenants.has("signing_secret")) this.db.exec("ALTER TABLE tenants ADD COLUMN signing_secret TEXT");
+		if (!columns("tenant_domains").has("source")) this.db.exec("ALTER TABLE tenant_domains ADD COLUMN source TEXT NOT NULL DEFAULT 'operator'");
 	}
 
 	close(): void {
@@ -178,8 +219,8 @@ export class TenantRegistry {
 
 	snapshot(): RegistrySnapshot {
 		const tenants = new Map<string, TenantRecord>();
-		for (const row of this.db.prepare("SELECT id, status, created_at, setup_token_hash FROM tenants").all() as Array<{ id: string; status: TenantStatus; created_at: number; setup_token_hash: string | null }>) {
-			tenants.set(row.id, { id: row.id, status: row.status, createdAt: row.created_at, setupPending: !!row.setup_token_hash });
+		for (const row of this.db.prepare("SELECT id, status, created_at, setup_token_hash, generation FROM tenants").all() as Array<{ id: string; status: TenantStatus; created_at: number; setup_token_hash: string | null; generation: number }>) {
+			tenants.set(row.id, { id: row.id, status: row.status, createdAt: row.created_at, setupPending: !!row.setup_token_hash, generation: row.generation });
 		}
 		const hosts = new Map((this.db.prepare("SELECT host, tenant_id FROM tenant_hosts").all() as Array<{ host: string; tenant_id: string }>).map((row) => [row.host, row.tenant_id]));
 		const domains = new Map((this.db.prepare("SELECT domain, tenant_id FROM tenant_domains").all() as Array<{ domain: string; tenant_id: string }>).map((row) => [row.domain, row.tenant_id]));
@@ -203,23 +244,50 @@ export class TenantRegistry {
 		if (!this.db.prepare("SELECT 1 FROM tenants WHERE id = ?").get(id)) throw new RegistryError(`No tenant "${id}"`);
 	}
 
-	/** Creates a tenant. With `setupToken`, its first-run setup is reachable only through that token until an admin exists. */
-	create(id: string, options?: { setupToken?: string | null }): void {
+	/**
+	 * Creates a tenant with its own random signing secret. With `setupToken`, its first-run setup is reachable only
+	 * through that token until an admin exists, and only until `setupExpiresAt` (epoch ms; null: no expiry).
+	 */
+	create(id: string, options?: { setupToken?: string | null; setupExpiresAt?: number | null; signingSecret?: string }): void {
 		if (!isValidTenantId(id)) throw new RegistryError(`Invalid tenant id "${id}": lower-case letters, digits and dashes, 1 to 40 characters`);
 		if (this.db.prepare("SELECT 1 FROM tenants WHERE id = ?").get(id)) throw new RegistryError(`Tenant "${id}" already exists`);
-		this.db.prepare("INSERT INTO tenants (id, status, created_at, setup_token_hash) VALUES (?, 'active', ?, ?)").run(id, Date.now(), options?.setupToken ? hashSetupToken(options.setupToken) : null);
+		const secret = options?.signingSecret ?? newSigningSecret();
+		this.db.prepare("INSERT INTO tenants (id, status, created_at, setup_token_hash, setup_expires_at, signing_secret) VALUES (?, 'active', ?, ?, ?, ?)").run(
+			id,
+			Date.now(),
+			options?.setupToken ? hashSetupToken(options.setupToken) : null,
+			options?.setupToken ? (options.setupExpiresAt ?? null) : null,
+			this.encrypt(id, SIGNING_SECRET_NAME, secret),
+		);
 		this.wrote();
 	}
 
-	addHost(id: string, value: string): string {
-		this.require(id);
-		const host = normalizeHostName(value);
-		if (!host) throw new RegistryError(`"${value}" is not a host name`);
-		const owner = this.db.prepare("SELECT tenant_id FROM tenant_hosts WHERE host = ?").get(host) as { tenant_id: string } | undefined;
-		if (owner && owner.tenant_id !== id) throw new RegistryError(`Host ${host} belongs to another tenant`);
-		if (!owner) this.db.prepare("INSERT INTO tenant_hosts (host, tenant_id) VALUES (?, ?)").run(host, id);
-		this.wrote();
-		return host;
+	/** Other tenants' mail domains (and, with `hosts`, HTTP hosts) that are equal to `name`, its parent or its subdomain. */
+	private relatedOfOthers(id: string, name: string, table: "tenant_domains" | "tenant_hosts"): string[] {
+		const column = table === "tenant_domains" ? "domain" : "host";
+		const rows = this.db.prepare(`SELECT ${column} AS name FROM ${table} WHERE tenant_id <> ?`).all(id) as Array<{ name: string }>;
+		return rows.map((row) => row.name).filter((other) => relatedNames(other, name));
+	}
+
+	/**
+	 * Adds an HTTP host. A host another tenant has is refused; so is one equal to, under or above another tenant's
+	 * mail domain (`mail.<their domain>` or `mta-sts.<their domain>` would answer for them), unless `force`.
+	 */
+	addHost(id: string, value: string, options?: { force?: boolean }): string {
+		return this.db.transaction(() => {
+			this.require(id);
+			const host = normalizeHostName(value);
+			if (!host) throw new RegistryError(`"${value}" is not a host name`);
+			const owner = this.db.prepare("SELECT tenant_id FROM tenant_hosts WHERE host = ?").get(host) as { tenant_id: string } | undefined;
+			if (owner && owner.tenant_id !== id) throw new RegistryError(`Host ${host} belongs to another tenant`);
+			if (!options?.force) {
+				const related = this.relatedOfOthers(id, host, "tenant_domains");
+				if (related.length) throw new RegistryError(`Host ${host} is, or is under or above, a mail domain of another tenant (${related.join(", ")}); use --force to add it anyway`, "related-domain");
+			}
+			if (!owner) this.db.prepare("INSERT INTO tenant_hosts (host, tenant_id) VALUES (?, ?)").run(host, id);
+			this.wrote();
+			return host;
+		}).immediate();
 	}
 
 	removeHost(id: string, value: string): boolean {
@@ -229,52 +297,108 @@ export class TenantRegistry {
 		return removed;
 	}
 
-	/** A mail domain belongs to exactly one tenant: the primary key enforces it, and this says which tenant holds it. */
-	claimDomain(id: string, value: string): string {
-		this.require(id);
-		const domain = normalizeHostName(value);
-		if (!domain) throw new RegistryError(`"${value}" is not a domain name`);
-		const result = this.db.prepare("INSERT INTO tenant_domains (domain, tenant_id) VALUES (?, ?) ON CONFLICT (domain) DO NOTHING").run(domain, id);
-		if (result.changes === 0) {
-			const owner = this.db.prepare("SELECT tenant_id FROM tenant_domains WHERE domain = ?").get(domain) as { tenant_id: string };
-			if (owner.tenant_id !== id) throw new RegistryError("Domain is already registered");
-		}
-		this.wrote();
-		return domain;
+	/**
+	 * Reserves a mail domain for a tenant. A domain belongs to exactly one tenant (the primary key), and, as inside one
+	 * install, a parent or subdomain of another tenant's domain is refused (they share a zone, and the subdomain's
+	 * owner would answer logins, autoconfig and mail for it). So is a name equal to, under or above another tenant's
+	 * HTTP host: `autoconfig.<domain>` routes to the domain's owner. Only the operator may `force` the last two.
+	 * Returns whether this call created the reservation (so a failed app-side add can undo exactly what it did).
+	 */
+	claimDomainDetailed(id: string, value: string, options?: { source?: DomainSource; force?: boolean }): { domain: string; created: boolean } {
+		const source = options?.source ?? "operator";
+		return this.db.transaction(() => {
+			this.require(id);
+			const domain = normalizeHostName(value);
+			if (!domain) throw new RegistryError(`"${value}" is not a domain name`);
+			const owner = this.db.prepare("SELECT tenant_id, source FROM tenant_domains WHERE domain = ?").get(domain) as { tenant_id: string; source: DomainSource } | undefined;
+			if (owner && owner.tenant_id !== id) throw new RegistryError("Domain is already registered", "taken");
+			if (owner) {
+				// An operator's `domain add` over the tenant's own reservation makes it the operator's (the app no longer releases it).
+				if (source === "operator" && owner.source !== "operator") this.db.prepare("UPDATE tenant_domains SET source = 'operator' WHERE domain = ?").run(domain);
+				this.wrote();
+				return { domain, created: false };
+			}
+			if (!options?.force) {
+				const domains = this.relatedOfOthers(id, domain, "tenant_domains");
+				if (domains.length) throw new RegistryError(`Mail domain ${domain} is the parent or a subdomain of a mail domain of another tenant (${domains.join(", ")})`, "related-domain");
+				const hosts = this.relatedOfOthers(id, domain, "tenant_hosts");
+				if (hosts.length) throw new RegistryError(`Mail domain ${domain} is, or is under or above, an HTTP host of another tenant (${hosts.join(", ")})`, "related-host");
+			}
+			this.db.prepare("INSERT INTO tenant_domains (domain, tenant_id, source) VALUES (?, ?, ?)").run(domain, id, source);
+			this.wrote();
+			return { domain, created: true };
+		}).immediate();
 	}
 
-	releaseDomain(id: string, value: string): boolean {
+	/** `claimDomainDetailed`, returning the normalized domain. */
+	claimDomain(id: string, value: string, options?: { source?: DomainSource; force?: boolean }): string {
+		return this.claimDomainDetailed(id, value, options).domain;
+	}
+
+	/**
+	 * Releases a tenant's reservation. With `onlyApp`, only one the tenant's app made: the app releasing a domain it
+	 * deleted, or undoing a failed add, never drops a reservation the operator made with `create --domain` or `domain add`.
+	 */
+	releaseDomain(id: string, value: string, options?: { onlyApp?: boolean }): boolean {
 		const domain = normalizeHostName(value);
-		const removed = !!domain && this.db.prepare("DELETE FROM tenant_domains WHERE domain = ? AND tenant_id = ?").run(domain, id).changes > 0;
+		const removed = !!domain && this.db.prepare(`DELETE FROM tenant_domains WHERE domain = ? AND tenant_id = ?${options?.onlyApp ? " AND source = 'app'" : ""}`).run(domain, id).changes > 0;
 		this.wrote();
 		return removed;
 	}
 
+	/** The tenant's reservations that its app made (for reconciling them against the domains its database lists). */
+	appDomains(id: string): string[] {
+		return (this.db.prepare("SELECT domain FROM tenant_domains WHERE tenant_id = ? AND source = 'app'").all(id) as Array<{ domain: string }>).map((row) => row.domain);
+	}
+
+	/** Changes the status; a change moves the generation, so the server replaces a runtime opened before it. */
 	setStatus(id: string, status: TenantStatus): void {
 		this.require(id);
-		this.db.prepare("UPDATE tenants SET status = ? WHERE id = ?").run(status, id);
+		this.db.prepare("UPDATE tenants SET status = ?, generation = generation + 1 WHERE id = ? AND status <> ?").run(status, id, status);
 		this.wrote();
 	}
 
-	/** Checks a setup token in constant time; true only while the tenant's setup is pending. */
-	checkSetupToken(id: string, token: string): boolean {
-		const row = this.db.prepare("SELECT setup_token_hash FROM tenants WHERE id = ?").get(id) as { setup_token_hash: string | null } | undefined;
+	/** Checks a setup token in constant time; true only while the tenant's setup is pending and the token has not expired. */
+	checkSetupToken(id: string, token: string, now = Date.now()): boolean {
+		const row = this.db.prepare("SELECT setup_token_hash, setup_expires_at FROM tenants WHERE id = ?").get(id) as { setup_token_hash: string | null; setup_expires_at: number | null } | undefined;
 		if (!row?.setup_token_hash || !token) return false;
 		const expected = Buffer.from(row.setup_token_hash, "hex");
 		const given = Buffer.from(hashSetupToken(token), "hex");
-		return expected.length === given.length && timingSafeEqual(expected, given);
+		const matches = expected.length === given.length && timingSafeEqual(expected, given);
+		return matches && (row.setup_expires_at === null || now < row.setup_expires_at);
 	}
 
-	/** Replaces the setup token of a tenant whose setup is not finished (a lost link). */
-	resetSetupToken(id: string, token: string): void {
+	/** Replaces the setup token of a tenant whose setup is not finished (a lost or expired link); the old token stops working. */
+	resetSetupToken(id: string, token: string, expiresAt: number | null = null): void {
 		this.require(id);
-		this.db.prepare("UPDATE tenants SET setup_token_hash = ? WHERE id = ?").run(hashSetupToken(token), id);
+		this.db.prepare("UPDATE tenants SET setup_token_hash = ?, setup_expires_at = ? WHERE id = ?").run(hashSetupToken(token), expiresAt, id);
 		this.wrote();
 	}
 
 	/** The setup token stops working once the tenant has an admin (the server calls this when it sees one). */
 	finishSetup(id: string): void {
-		this.db.prepare("UPDATE tenants SET setup_token_hash = NULL WHERE id = ?").run(id);
+		this.db.prepare("UPDATE tenants SET setup_token_hash = NULL, setup_expires_at = NULL WHERE id = ?").run(id);
+		this.wrote();
+	}
+
+	/**
+	 * The tenant's signing secret: what `getServerSecret` returns for it in tenancy mode (OIDC state, undo tokens,
+	 * calendar confirmations, the forwarding-loop marker). Random per tenant, encrypted at rest, never shown by the
+	 * CLI. A tenant created before secrets existed gets one on first use.
+	 */
+	signingSecret(id: string): string {
+		const row = this.db.prepare("SELECT signing_secret FROM tenants WHERE id = ?").get(id) as { signing_secret: string | null } | undefined;
+		if (!row) throw new RegistryError(`No tenant "${id}"`);
+		if (row.signing_secret) return this.decrypt(id, SIGNING_SECRET_NAME, row.signing_secret);
+		const secret = newSigningSecret();
+		this.setSigningSecret(id, secret);
+		return secret;
+	}
+
+	/** Sets the signing secret (adoption keeps the install's own, so tokens it issued stay valid). */
+	setSigningSecret(id: string, secret: string): void {
+		this.require(id);
+		this.db.prepare("UPDATE tenants SET signing_secret = ? WHERE id = ?").run(this.encrypt(id, SIGNING_SECRET_NAME, secret), id);
 		this.wrote();
 	}
 

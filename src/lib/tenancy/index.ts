@@ -15,14 +15,21 @@
 export type TenantScope = {
 	readonly id: string;
 	readonly env: CloudflareEnv;
+	/** The tenant's own random signing secret (control store), which `getServerSecret` returns in tenancy mode. */
+	readonly signingSecret?: string;
 };
 
 /** The surface `server/tenancy/context.ts` installs. */
 export type TenancyHost = {
 	/** The tenant of the running request/job, or undefined outside any tenant. */
 	current(): TenantScope | undefined;
-	/** Records that the current tenant owns a mail domain; throws when another tenant already does. */
-	claimMailDomain(tenantId: string, hostname: string): void;
+	/**
+	 * Records that the tenant owns a mail domain; throws when another tenant holds it, its parent, a subdomain of it, or
+	 * a related HTTP host. Returns true when this call made the reservation (false: the tenant already had it).
+	 */
+	claimMailDomain(tenantId: string, hostname: string): boolean | void;
+	/** Releases a reservation the tenant's app made (never one the operator made). */
+	releaseMailDomain?(tenantId: string, hostname: string): void;
 };
 
 declare global {
@@ -34,6 +41,8 @@ export class TenantContextError extends Error {
 	constructor(what = "tenant data") {
 		super(`No tenant in context: ${what} was touched outside a tenant (multi-tenancy is on, so there is no default tenant)`);
 		this.name = "TenantContextError";
+		// Logged where it is made: a caller that catches and swallows it still leaves a trace (it is always a bug).
+		console.error(`[tenancy] TenantContextError: ${this.stack ?? this.message}`);
 	}
 }
 
@@ -54,11 +63,45 @@ export function currentTenant(what?: string): TenantScope | undefined {
  * Called where a tenant adds a mail domain (src/lib/domains/service.ts). Enforces that a domain belongs to exactly one
  * tenant: the claim lands in the control store before the domain row is written, and fails when another tenant holds it.
  */
-export function claimMailDomain(hostname: string): void {
+export function claimMailDomain(hostname: string): boolean {
+	const host = globalThis.__mailflareTenancy;
+	if (!host) return false;
+	const scope = currentTenant("a mail domain");
+	return host.claimMailDomain(scope!.id, hostname) === true;
+}
+
+/**
+ * Called where a tenant's domain goes away (src/lib/domains/service.ts), and where an add fails after
+ * `claimMailDomain` reserved the name: the reservation is released so another tenant can use the name. A reservation
+ * the operator made (CLI) stays. No-op with tenancy off.
+ */
+export function releaseMailDomain(hostname: string): void {
 	const host = globalThis.__mailflareTenancy;
 	if (!host) return;
 	const scope = currentTenant("a mail domain");
-	host.claimMailDomain(scope!.id, hostname);
+	host.releaseMailDomain?.(scope!.id, hostname);
+}
+
+/**
+ * The current tenant's signing secret in tenancy mode, or undefined with tenancy off (and on Workers and Vercel),
+ * where the install's own derivation applies unchanged. Two tenants never share it, whatever values the operator
+ * gave their `CF_TOKEN` or `INBOUND_WEBHOOK_SECRET`.
+ */
+export function tenantSigningSecret(): string | undefined {
+	if (!isTenancyEnabled()) return undefined;
+	const secret = currentTenant("the signing secret")!.signingSecret;
+	if (!secret) throw new TenantContextError("the signing secret");
+	return secret;
+}
+
+/**
+ * For handlers of routes that act on the whole process, not on one install (docs/multi-tenancy.md, "What a tenant
+ * admin cannot do"): a plain 404 in tenancy mode, as if the route did not exist; null otherwise. Listed in
+ * `server/tenancy/admin-routes.tsv`; `tests/tenancy-admin-routes.test.mjs` makes every admin route be classified.
+ */
+export function refuseInTenancy(): Response | null {
+	if (!isTenancyEnabled()) return null;
+	return new Response(JSON.stringify({ error: "Not found" }), { status: 404, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
 
 const SINGLE = "";

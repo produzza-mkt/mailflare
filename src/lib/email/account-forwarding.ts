@@ -4,11 +4,15 @@ import { users } from "@/db/schema";
 import { getEmailAddress } from "@/lib/email/address";
 import { resolveInboundAddress } from "@/lib/email/routing";
 import { getLicenseEntitlements } from "@/lib/licenses/service";
+import { tenantSigningSecret } from "@/lib/tenancy";
 
 export const MAILFLARE_FORWARDED_HEADER = "X-Mailflare-Forwarded";
 
 /** Server-only secrets the loop-guard marker can be keyed with, in order of preference. */
 function markerSecret(env: CloudflareEnv): string | null {
+	// Multi-tenancy: the tenant's own signing secret (see getServerSecret); undefined with tenancy off.
+	const tenantSecret = tenantSigningSecret();
+	if (tenantSecret) return tenantSecret;
 	return env.CF_TOKEN || env.CF_API_KEY || env.INBOUND_WEBHOOK_SECRET || null;
 }
 

@@ -15,19 +15,23 @@ declare global {
 	var __mailflareTenancyStorage: AsyncLocalStorage<TenantScope> | undefined;
 }
 
-export type DomainClaimer = (tenantId: string, hostname: string) => void;
+/** Reserves a mail domain for a tenant; true when this call made the reservation. Throws when the name is not free. */
+export type DomainClaimer = (tenantId: string, hostname: string) => boolean | void;
+/** Releases a reservation the tenant's app made. */
+export type DomainReleaser = (tenantId: string, hostname: string) => void;
 
 /**
  * Turns tenancy on for this process: publishes the host object `src/lib/tenancy` reads, and replaces
  * `globalThis.__mailflareNodeEnv` (what `getEnv()` returns on Node) with a getter that yields the current
  * tenant's env and throws when there is none. Nothing ever falls back to a default tenant.
  */
-export function installTenancy(claimMailDomain: DomainClaimer): Installed {
+export function installTenancy(claimMailDomain: DomainClaimer, releaseMailDomain?: DomainReleaser): Installed {
 	const storage = globalThis.__mailflareTenancyStorage ?? new AsyncLocalStorage<TenantScope>();
 	globalThis.__mailflareTenancyStorage = storage;
 	const host: TenancyHost = {
 		current: () => storage.getStore(),
 		claimMailDomain,
+		releaseMailDomain,
 	};
 	globalThis.__mailflareTenancy = host;
 	Object.defineProperty(globalThis, "__mailflareNodeEnv", {

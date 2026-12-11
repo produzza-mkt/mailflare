@@ -1,3 +1,5 @@
+import { tenantSigningSecret } from "@/lib/tenancy";
+
 const OBJECT_KEY = "config/signing-secret";
 
 function hex(bytes: Uint8Array): string {
@@ -9,6 +11,10 @@ function hex(bytes: Uint8Array): string {
  * preferred; otherwise one is generated once and kept in the bucket, so no setup is required.
  */
 export async function getServerSecret(env: CloudflareEnv): Promise<string> {
+	// Multi-tenancy (Node only): each tenant's own random secret, so tenants given the same CF_TOKEN or
+	// INBOUND_WEBHOOK_SECRET never share a signing key. Undefined with tenancy off: the derivation below is unchanged.
+	const tenantSecret = tenantSigningSecret();
+	if (tenantSecret) return tenantSecret;
 	const configured = env.CF_TOKEN || env.CF_API_KEY || env.INBOUND_WEBHOOK_SECRET;
 	if (configured) return configured;
 	const existing = await env.BUCKET.get(OBJECT_KEY);

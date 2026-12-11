@@ -25,7 +25,7 @@ import { assertNoRelatedDomain } from "@/lib/domains/adopt-zone";
 import { normalizeHostname } from "@/lib/domains/utils";
 import { hasCloudflareCredentials } from "@/lib/runtime";
 import { createAuditLog } from "@/lib/mailboxes/audit";
-import { claimMailDomain } from "@/lib/tenancy";
+import { claimMailDomain, releaseMailDomain } from "@/lib/tenancy";
 import { assertDomainRemovable, assertMxChangeAllowed, ForceDeleteConfirmError, forceCleanupMtaSts, type ForceCleanup, republishMtaStsAfterMxChange } from "@/lib/deliverability/mta-sts-guard";
 
 export type DomainDnsView = {
@@ -44,24 +44,45 @@ export async function listUserDomains(env: CloudflareEnv, userIds: string | stri
 	return db.select().from(domains).where(ids.length === 1 ? eq(domains.userId, ids[0]) : inArray(domains.userId, ids));
 }
 
+type AddDomainOptions = { enableRouting?: boolean; enableSending?: boolean; replaceMxRecords?: boolean; skipDns?: boolean; receivingProvider?: "none" | "cloudflare" | "resend" | "ses"; sendingProvider?: "none" | "cloudflare" | "resend" | "ses" };
+type AddedDomain = {
+	domain: typeof domains.$inferSelect;
+	dns: DomainDnsView;
+	changes: DomainProvisioningChanges;
+};
+
 export async function addDomainForUser(
 	env: CloudflareEnv,
 	userId: string,
 	hostname: string,
-	options?: { enableRouting?: boolean; enableSending?: boolean; replaceMxRecords?: boolean; skipDns?: boolean; receivingProvider?: "none" | "cloudflare" | "resend" | "ses"; sendingProvider?: "none" | "cloudflare" | "resend" | "ses" },
-): Promise<{
-	domain: typeof domains.$inferSelect;
-	dns: DomainDnsView;
-	changes: DomainProvisioningChanges;
-}> {
+	options?: AddDomainOptions,
+): Promise<AddedDomain> {
 	const db = getDb(env);
 	const normalizedHostname = normalizeHostname(hostname);
 	const [claimedHostname] = await db.select({ id: domains.id, userId: domains.userId }).from(domains).where(eq(domains.hostname, normalizedHostname)).limit(1);
 	if (claimedHostname && claimedHostname.userId !== userId) {
 		throw new Error("Domain is already registered");
 	}
-	// Multi-tenancy: a domain belongs to one tenant only (no-op otherwise; throws "Domain is already registered").
-	claimMailDomain(normalizedHostname);
+	// Multi-tenancy: a domain belongs to one tenant only, and a parent or subdomain of another tenant's domain is refused
+	// as it is between accounts (no-op otherwise). A reservation this call made is released again if the add fails.
+	const reserved = claimMailDomain(normalizedHostname);
+	try {
+		return await addClaimedDomain(env, db, userId, hostname, normalizedHostname, claimedHostname, options);
+	} catch (error) {
+		if (reserved) releaseMailDomain(normalizedHostname);
+		throw error;
+	}
+}
+
+async function addClaimedDomain(
+	env: CloudflareEnv,
+	db: ReturnType<typeof getDb>,
+	userId: string,
+	hostname: string,
+	normalizedHostname: string,
+	claimedHostname: { id: string; userId: string } | undefined,
+	options?: AddDomainOptions,
+): Promise<AddedDomain> {
 	// A re-add provisions the zone again (MX records, Email Routing, receiving provider), so it is an MX change like any other.
 	if (claimedHostname) await assertMxChangeAllowed(env, claimedHostname);
 	else await assertNoRelatedDomain(db, userId, normalizedHostname);
@@ -266,6 +287,8 @@ export async function removeDomainForUser(
 	}
 
 	await db.delete(domains).where(eq(domains.id, domainId));
+	// Multi-tenancy: the name is free again for other tenants (no-op otherwise; a reservation the operator made stays).
+	releaseMailDomain(domain.hostname);
 	return cleanup;
 }
 
