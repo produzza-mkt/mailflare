@@ -14,6 +14,7 @@ const PW = () => secrets().USER_PASSWORD;
 const browser = (args, timeout = 240_000) => cxJson(["node", "/e2e/scripts/browser.mjs", JSON.stringify(args)], { timeout, allowFail: true });
 const VICTIMS = ["olga", "pete", "quinn", "rita"];
 const BYSTANDERS = ["sam", "tina", "uma", "vic", "walt", "xena"];
+const Q4USERS = ["yuri", "zed"]; // back-channel delivery: zed with the app up (control), yuri with the app down
 const email = (u) => `${u}@${DOMAIN}`;
 const ctx = { creds: {}, ak: {} };
 
@@ -48,13 +49,13 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		const bindings = (await ak("GET", `/policies/bindings/?target=${app.pk}`)).results;
 		if (!bindings.some((b) => b.group === group.pk)) await ak("POST", "/policies/bindings/", { target: app.pk, group: group.pk, order: 0, enabled: true, negate: false, timeout: 30 });
 		ctx.group = group;
-		for (const u of [...VICTIMS, ...BYSTANDERS, "alice", "frank"]) {
+		for (const u of [...VICTIMS, ...BYSTANDERS, ...Q4USERS, "alice", "frank"]) {
 			const user = await ensureUser({ username: u, email: email(u), name: u, password: PW() });
 			ctx.ak[u] = user;
 			await ak("POST", `/core/groups/${group.pk}/add_user/`, { pk: user.pk }).catch(() => null);
 		}
 		const logins = {};
-		for (const u of [...VICTIMS, ...BYSTANDERS]) {
+		for (const u of [...VICTIMS, ...BYSTANDERS, ...Q4USERS]) {
 			const r = browser({ op: "login", appHost: HOST, user: u, pass: PW() });
 			logins[u] = { ok: r.ok, consent: !!r.consentPrompt, alert: r.alert };
 			ctx.creds[u] = { email: email(u), session: r.session };
@@ -67,8 +68,11 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 	});
 
 	await t.test("setup: olga's app password and API key, created through provider step-up", async () => {
+		// Step-up with back-channel logout on fails (D-STEPUP-BCL, A6): create the credentials with it off, then turn it back on.
+		await ensureSingle({ env: { OIDC_AUTO_PROVISION: "1", OIDC_BACKCHANNEL_LOGOUT: "0" } });
 		const ap = browser({ op: "stepup", appHost: HOST, user: "olga", pass: PW(), action: "app_password.create", protocols: ["imap", "submission", "jmap", davProto] });
 		const key = browser({ op: "stepup", appHost: HOST, user: "olga", pass: PW(), action: "api_key.create" });
+		await ensureSingle({ env: { OIDC_AUTO_PROVISION: "1", OIDC_BACKCHANNEL_LOGOUT: "1" } });
 		const login = browser({ op: "login", appHost: HOST, user: "olga", pass: PW() });
 		ctx.creds.olga = { email: email("olga"), session: login.session, appKey: ap.key, apiKey: key.key };
 		const before = await probeAll(ctx.creds.olga);
@@ -150,6 +154,37 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		record("A7", r.ok && after.imapNew ? "pass" : "fail", { part: "reinstatement", login: { ok: r.ok, alert: r.alert }, accessAfter: after, state: st.olga });
 		assert.ok(r.ok, JSON.stringify(r));
 		assert.ok(after.imapNew && after.apiKey, `kept credentials work again: ${JSON.stringify(after)}`);
+	});
+
+	await t.test("back-channel logout POST while the app is down: does Authentik retry? (Q4)", async () => {
+		const me = (u) => web({ host: HOST, path: "/api/auth/me", headers: { Cookie: `ep_session=${ctx.creds[u].session}` } }).then((r) => r.status).catch(() => 0);
+		const endSessions = async (u) => { const ss = await userSessions(ctx.ak[u].pk); for (const s of ss) await ak("DELETE", `/core/authenticated_sessions/${s.uuid}/`).catch(() => null); return ss.length; };
+		const jtis = () => sql("select count(*) n from oidc_logout_jtis")[0].n;
+		const until = async (u, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if ((await me(u)) === 401) return Math.round((Date.now() - t0) / 1000); await sleep(3000); } return null; };
+		// Control: app up. Ending zed's Authentik sessions should send a logout token now.
+		const zedBefore = await me("zed");
+		const jti0 = jtis();
+		const zedSessions = await endSessions("zed");
+		const zedLostAfter = await until("zed", 120_000);
+		const jti1 = jtis();
+		// Experiment: app stopped while Authentik sends yuri's logout token; Caddy answers 502 for the dead upstream.
+		const yuriBefore = await me("yuri");
+		compose(["stop", "-t", "10", "app"]);
+		const stoppedAt = Date.now();
+		const yuriSessions = await endSessions("yuri");
+		await sleep(90_000);
+		compose(["start", "app"]);
+		await eventually(async () => (await me("sam")) === 200, 120_000);
+		const downSeconds = Math.round((Date.now() - stoppedAt) / 1000);
+		// Watch for 4 minutes: shorter than the 5-minute access check, so a revocation here can only come from a retried POST.
+		const yuriLostAfter = await until("yuri", 4 * 60_000);
+		const jti2 = jtis();
+		const akEvts = await akEvents({ ordering: "-created", page_size: "40" }).catch((e) => String(e));
+		const relevant = Array.isArray(akEvts) ? akEvts.filter((e) => /logout|backchannel|task|error/i.test(`${e.action} ${JSON.stringify(e.context ?? {})}`)).slice(0, 12).map((e) => ({ action: e.action, created: e.created, msg: String(e.context?.message ?? "").slice(0, 160) })) : akEvts;
+		const tasks = await ak("GET", "/tasks/tasks/?ordering=-mtime&page_size=30").then((r) => (r.results ?? []).filter((x) => /logout|backchannel/i.test(JSON.stringify(x))).slice(0, 8).map((x) => ({ name: x.actor_name ?? x.name, status: x.aggregated_status ?? x.status, retries: x.retries, mtime: x.mtime, msgs: (x.messages ?? []).slice(-2) }))).catch((e) => String(e).slice(0, 200));
+		const retried = yuriLostAfter !== null;
+		record("A7", "observed", { part: "Q4 back-channel retry", control: { zedBefore, zedSessions, zedLostAfterSeconds: zedLostAfter, logoutJtisAdded: jti1 - jti0 }, experiment: { yuriBefore, yuriSessions, appDownSeconds: downSeconds, yuriLostWithin4MinAfterRestart: yuriLostAfter, logoutJtisAdded: jti2 - jti1 }, authentikRetried: retried, authentikEvents: relevant, authentikTasks: tasks });
+		assert.equal(zedBefore, 200);
 	});
 
 	await t.test("refresh-token threshold quirk and lost rotation response (Q5, Q9)", async () => {
