@@ -25,6 +25,40 @@ export function davConnectionUrls(origin: string, userId: string) {
 	};
 }
 
+/**
+ * The create form, kept in this tab's sessionStorage while an OIDC confirmation leaves the page
+ * (it holds no secret). It carries every choice the form offers: the name, the protocols (JMAP,
+ * CalDAV/CardDAV, IMAP, SMTP submission, whatever this server lists) and the mailboxes, so an
+ * account that signs in only through SSO can create any kind of app password.
+ */
+export type AppPasswordOidcDraft = { name: string; protocols: string[]; mailboxIds: string[]; username: string; savedAt: number };
+
+/** How long a saved draft survives a trip to the identity provider. */
+export const APP_PASSWORD_OIDC_DRAFT_TTL_MS = 15 * 60_000;
+
+const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+
+export function encodeAppPasswordOidcDraft(draft: AppPasswordOidcDraft): string {
+	return JSON.stringify(draft);
+}
+
+/** The saved draft, or `null` when there is none, it is malformed, or it is older than the TTL. */
+export function decodeAppPasswordOidcDraft(raw: string | null, now: number): AppPasswordOidcDraft | null {
+	if (!raw) return null;
+	let value: unknown;
+	try {
+		value = JSON.parse(raw);
+	} catch {
+		return null;
+	}
+	if (!value || typeof value !== "object") return null;
+	const draft = value as Record<string, unknown>;
+	if (typeof draft.name !== "string" || typeof draft.username !== "string" || typeof draft.savedAt !== "number") return null;
+	if (!isStringList(draft.protocols) || !isStringList(draft.mailboxIds)) return null;
+	if (!(now - draft.savedAt < APP_PASSWORD_OIDC_DRAFT_TTL_MS)) return null;
+	return { name: draft.name, protocols: draft.protocols, mailboxIds: draft.mailboxIds, username: draft.username, savedAt: draft.savedAt };
+}
+
 /** A live region only speaks when its text changes, so every other copy of the same value gets a trailing no-break space. */
 export function copyAnnouncement(text: string, count: number): string {
 	return count % 2 ? text : `${text}\u00A0`;

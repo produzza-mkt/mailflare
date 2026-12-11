@@ -93,7 +93,7 @@ The same rules as the password path apply:
 - Turning the authenticator off always needs one of its codes.
 - An account whose second step is only a passkey confirms with the passkey.
 
-This is how an account that signs in only through SSO creates app passwords for mail, calendar and contacts apps.
+This is how an account that signs in only through SSO creates app passwords for mail, calendar and contacts apps, including IMAP and SMTP submission ones when those listeners are on: the protocols and mailboxes chosen before the redirect are kept for the trip.
 
 Only app password creation offers the provider confirmation so far. Other confirmations (passkeys, password, two-step settings, API and MCP keys, forwarding, webhooks, account changes by administrators) still need a password or a passkey.
 

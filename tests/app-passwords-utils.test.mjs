@@ -9,7 +9,7 @@ const fixture = await loadFixture({
 		"@/lib/auth/client": "export async function authFetch(url, init){globalThis.appPwUtils.calls.push({url, init}); return globalThis.appPwUtils.respond(url, init)}",
 	},
 });
-const { copyAnnouncement, davConnectionUrls, appPasswordProtocolName, createAppPassword, groupAppPassword, loadAppPasswords, revokeAppPassword } = await fixture.import();
+const { APP_PASSWORD_OIDC_DRAFT_TTL_MS, copyAnnouncement, davConnectionUrls, appPasswordProtocolName, createAppPassword, decodeAppPasswordOidcDraft, encodeAppPasswordOidcDraft, groupAppPassword, loadAppPasswords, revokeAppPassword } = await fixture.import();
 after(() => { delete globalThis.appPwUtils; fixture.dispose(); });
 
 function respond(status, body) {
@@ -77,6 +77,28 @@ test("connection addresses follow the shape the DAV server answers on", () => {
 	});
 	// The id is a path segment, never able to add more of the path.
 	assert.equal(davConnectionUrls("https://mail.example.com", "a/../b").caldav, "https://mail.example.com/dav/calendars/a%2F..%2Fb/default/");
+});
+
+test("the OIDC step-up draft keeps IMAP, SMTP submission and the mailbox choice across the provider round trip", () => {
+	const now = 1_800_000_000_000;
+	const draft = { name: "Thunderbird", protocols: ["imap", "submission"], mailboxIds: ["m1", "m2"], username: "me@example.test", savedAt: now };
+	const restored = decodeAppPasswordOidcDraft(encodeAppPasswordOidcDraft(draft), now + 60_000);
+	assert.deepEqual(restored, draft);
+	// What the restored form sends is exactly what the user had chosen before leaving the page.
+	assert.deepEqual(decodeAppPasswordOidcDraft(encodeAppPasswordOidcDraft({ ...draft, protocols: ["jmap", "dav", "imap", "submission"] }), now)?.protocols, ["jmap", "dav", "imap", "submission"]);
+	assert.deepEqual(decodeAppPasswordOidcDraft(encodeAppPasswordOidcDraft({ ...draft, protocols: ["dav"], mailboxIds: [] }), now)?.mailboxIds, []);
+});
+
+test("an expired, missing or malformed OIDC step-up draft is dropped", () => {
+	const now = 1_800_000_000_000;
+	const draft = { name: "Phone", protocols: ["imap"], mailboxIds: ["m1"], username: "me@example.test", savedAt: now };
+	assert.equal(decodeAppPasswordOidcDraft(encodeAppPasswordOidcDraft(draft), now + APP_PASSWORD_OIDC_DRAFT_TTL_MS), null);
+	assert.equal(decodeAppPasswordOidcDraft(null, now), null);
+	assert.equal(decodeAppPasswordOidcDraft("{not json", now), null);
+	assert.equal(decodeAppPasswordOidcDraft("null", now), null);
+	assert.equal(decodeAppPasswordOidcDraft(JSON.stringify({ ...draft, protocols: "imap" }), now), null);
+	assert.equal(decodeAppPasswordOidcDraft(JSON.stringify({ ...draft, mailboxIds: [1] }), now), null);
+	assert.equal(decodeAppPasswordOidcDraft(JSON.stringify({ ...draft, savedAt: "now" }), now), null);
 });
 
 test("a repeated copy changes the announced text so a screen reader says it again", () => {

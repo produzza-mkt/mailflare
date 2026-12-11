@@ -18,7 +18,7 @@ import { formatUserDate } from "@/lib/time/utils";
 import type { AppPasswordList, AppPasswordSummary, CreatedAppPassword } from "./app-passwords-types";
 import { Field } from "./app-password-field";
 import { DavSyncPanel } from "./dav-sync-panel";
-import { appPasswordProtocolName, copyAnnouncement, createAppPassword, groupAppPassword, loadAppPasswords, revokeAppPassword } from "./app-passwords-utils";
+import { appPasswordProtocolName, copyAnnouncement, createAppPassword, decodeAppPasswordOidcDraft, encodeAppPasswordOidcDraft, groupAppPassword, loadAppPasswords, revokeAppPassword, type AppPasswordOidcDraft } from "./app-passwords-utils";
 import { buildSignInQrPayload } from "./sign-in-qr-utils";
 import { useSecurityStatus } from "./security-status-store";
 import { StepUpDialog } from "./step-up-dialog";
@@ -33,14 +33,12 @@ type Created = CreatedAppPassword & { username: string };
 
 /** The create form, kept in this tab while an OIDC confirmation leaves the page (it holds no secret). */
 const OIDC_DRAFT_KEY = "mailflare-app-password-oidc-draft";
-type OidcDraft = { name: string; protocols: string[]; mailboxIds: string[]; username: string; savedAt: number };
 
-function takeOidcDraft(): OidcDraft | null {
+function takeOidcDraft(): AppPasswordOidcDraft | null {
 	try {
 		const raw = sessionStorage.getItem(OIDC_DRAFT_KEY);
 		sessionStorage.removeItem(OIDC_DRAFT_KEY);
-		const draft = raw ? (JSON.parse(raw) as OidcDraft) : null;
-		return draft && Date.now() - draft.savedAt < 15 * 60_000 ? draft : null;
+		return decodeAppPasswordOidcDraft(raw, Date.now());
 	} catch {
 		return null;
 	}
@@ -135,8 +133,8 @@ export function AppPasswordsSettings() {
 
 	function saveOidcDraft() {
 		const first = mailboxes.find((mailbox) => mailbox.id === (mailboxScoped ? mailboxIds : [])[0]);
-		const draft: OidcDraft = { name, protocols, mailboxIds: mailboxScoped ? mailboxIds : [], username: first ? `${first.localPart}@${first.hostname}` : list?.dav.email ?? "", savedAt: Date.now() };
-		sessionStorage.setItem(OIDC_DRAFT_KEY, JSON.stringify(draft));
+		const draft: AppPasswordOidcDraft = { name, protocols, mailboxIds: mailboxScoped ? mailboxIds : [], username: first ? `${first.localPart}@${first.hostname}` : list?.dav.email ?? "", savedAt: Date.now() };
+		sessionStorage.setItem(OIDC_DRAFT_KEY, encodeAppPasswordOidcDraft(draft));
 	}
 
 	async function authorized(stepUpToken: string) {

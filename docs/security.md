@@ -45,7 +45,7 @@ An **app password** lets a mail or calendar app sign in without your password or
 
 ### Create and limits
 
-- Creating one needs a fresh identity check (password plus code, or passkey). So does an API key with the `jmap` scope.
+- Creating one needs a fresh identity check (password plus code, or passkey; with [single sign-on](sso-oidc.md) configured, also a forced fresh sign-in at the provider). So does an API key with the `jmap` scope, which still needs a password or passkey.
 - 16 random characters, shown once, stored only as a SHA-256 hash.
 - Limited to chosen protocols (JMAP; calendar and contacts when an admin turned a sync switch on; IMAP and SMTP submission when the self-hosted listeners are on) and mailboxes. It cannot open the web app or call `/api`.
 - Exception: the mobile routes `/api/mobile/push` and `/api/mobile/avatar` accept the `jmap` scope, without the HTTPS check or guess limit.
