@@ -76,7 +76,7 @@ export async function provisionOidcAccount(env: CloudflareEnv, email: string, cl
 	const response = await createAccountResponse(env, owner, parsed.data);
 	const body = (await response.json().catch(() => null)) as { account?: { id?: string }; error?: unknown } | null;
 	if (response.status === 403) return { ok: false, code: "provision_seats" };
-	let userId = response.status === 201 ? body?.account?.id : undefined;
+	const userId = response.status === 201 ? body?.account?.id : undefined;
 	if (!userId && response.status === 409) {
 		// Another sign-in for the same address may have created it a moment ago.
 		const [existing] = await db.select().from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);

@@ -16,6 +16,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { TurnstileField } from "@/components/auth/turnstile";
+import { Alert } from "@/design-system";
+import { SsoSignIn, useSsoReturn } from "@/components/auth/sso-sign-in";
+import type { SsoLoginOptions } from "@/lib/auth/oidc/client-types";
 import { authErrorText } from "@/lib/auth/error-messages";
 import { isPasskeyCancellation } from "@/lib/auth/webauthn/browser-errors";
 import {
@@ -27,7 +30,7 @@ import {
 	submitPasskeyMfa,
 } from "./utils";
 
-export function LoginClient({ adding = false }: { adding?: boolean }) {
+export function LoginClient({ adding = false, sso = null }: { adding?: boolean; sso?: SsoLoginOptions | null }) {
   const { t } = useLanguage();
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -39,10 +42,24 @@ export function LoginClient({ adding = false }: { adding?: boolean }) {
   const [code, setCode] = useState("");
   const runningRef = useRef(false);
 
+  // Where an SSO sign-in that stopped for the second step continues afterwards.
+  const ssoNextRef = useRef<string | null>(null);
+  const [showPasswordLogin, setShowPasswordLogin] = useState(!sso?.passwordDisabled);
+
   const finish = useCallback((redirect?: string) => {
-    router.replace(redirect ?? "/inbox");
+    router.replace(ssoNextRef.current ?? redirect ?? "/inbox");
     router.refresh();
   }, [router]);
+
+  // Back from the provider: an error to show, or an SSO sign-in waiting for this account's second step.
+  useSsoReturn({
+    onError: setError,
+    onSecondStep: (next) => {
+      ssoNextRef.current = next.redirect ?? null;
+      setChallengeToken(next.challengeToken);
+      setMethods(next.methods);
+    },
+  });
 
   // Offer saved passkeys through the browser's credential picker. This is
   // conditional mediation: it never opens a modal on its own.
@@ -270,7 +287,18 @@ export function LoginClient({ adding = false }: { adding?: boolean }) {
           : t("auth.signInDescription")
       }
     >
-      <form method="post" onSubmit={onSubmit} className="space-y-5">
+      {sso && <SsoSignIn options={sso} adding={adding} disabled={loading} showSeparator={showPasswordLogin} />}
+      {sso && !showPasswordLogin && error && (
+        <Alert id="login-error" tone="danger" role="alert" className="mt-5">{error}</Alert>
+      )}
+      {sso && !showPasswordLogin && (
+        <div className="mt-6 text-center">
+          <Button type="button" variant="ghost" size="sm" className="text-xs text-fg-muted" onClick={() => setShowPasswordLogin(true)}>
+            {t("sso.adminSignIn")}
+          </Button>
+        </div>
+      )}
+      {showPasswordLogin && <form method="post" onSubmit={onSubmit} className="space-y-5">
         <div className="space-y-2">
           <Label htmlFor="email">{t("auth.email")}</Label>
           <Input
@@ -332,7 +360,7 @@ export function LoginClient({ adding = false }: { adding?: boolean }) {
             {t("passkey.lostAllHint")}
           </p>
         </details>
-      </form>
+      </form>}
     </AuthShell>
   );
 }
