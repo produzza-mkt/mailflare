@@ -5,6 +5,7 @@ import type { TenantScope } from "@/lib/tenancy";
 import { Notifier } from "../imap/notifier";
 import { createNodeRuntime } from "../runtime/env";
 import { applyMigrations } from "../runtime/migrate";
+import type { InProcessQueue } from "../runtime/queue";
 import type { NodeRuntime } from "../runtime/types";
 import { runWithTenant, runWithoutTenant } from "./context";
 import { tenantEnvSource, type EnvSource } from "./env-vars";
@@ -54,6 +55,18 @@ export type ManagerOptions = {
 	/** How often the registry is checked for suspended, deleted and new tenants. */
 	refreshMs?: number;
 };
+
+/**
+ * A queue's deliveries start from whoever calls `send()` (a request of any tenant, a timer, the boot), so the consumer
+ * would inherit that caller's context. Every consumer of a tenant's queue is made to run as that tenant instead.
+ */
+function bindQueueToTenant(queue: InProcessQueue, scope: TenantScope): void {
+	const setConsumer = queue.setConsumer.bind(queue);
+	queue.setConsumer = (consumer, options) => setConsumer(
+		(body) => runWithTenant(scope, () => consumer(body)),
+		options?.onExhausted ? { onExhausted: (body, error) => runWithTenant(scope, () => options.onExhausted!(body, error)) } : options,
+	);
+}
 
 export class TenantManager {
 	readonly registry: TenantRegistry;
@@ -154,6 +167,7 @@ export class TenantManager {
 			closeFiles();
 			throw error;
 		}
+		for (const queue of [runtime.inboundQueue, runtime.outboundQueue, runtime.agentQueue]) bindQueueToTenant(queue, scope);
 		const stop = runWithTenant(scope, () => this.options.start(runtime, scope));
 		const notifier = this.options.imapNotifier ? runWithTenant(scope, () => new Notifier(runtime.env, this.options.imapNotifier?.pollMs, runtime.realtime)) : null;
 		notifier?.start();
