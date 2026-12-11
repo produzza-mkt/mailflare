@@ -22,3 +22,17 @@ await build({
 	define: { "process.env.MAILFLARE_RUNTIME": '"node"' },
 	logLevel: "info",
 });
+
+// The multi-tenancy control plane (docs/multi-tenancy.md): `node dist/tenancy-cli.mjs`. Small: no app modules.
+await build({
+	entryPoints: ["server/tenancy/cli.ts"],
+	outfile: "dist/tenancy-cli.mjs",
+	bundle: true,
+	platform: "node",
+	format: "esm",
+	target: "node22",
+	tsconfig: "tsconfig.json",
+	external: ["better-sqlite3"],
+	banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+	logLevel: "info",
+});
