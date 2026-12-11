@@ -4,6 +4,7 @@ import { imapFolderState, imapMailboxState } from "@/db/schema";
 import { isRetryableConflictError } from "@/lib/database-errors";
 import { SYSTEM_ROLES } from "@/lib/jmap/ids";
 import { folderKeyCondition, folderKeyOf } from "./folders";
+import { TenantMap } from "@/lib/tenancy";
 
 /**
  * Keeps the IMAP state tables (UID per message and folder, mod-sequences, the
@@ -491,7 +492,7 @@ export async function ensureFolderState(env: SyncEnv, mailboxId: string, folderK
 	await ensureFolder(env, mailboxId, folderKey, state.modseq);
 }
 
-const running = new Map<string, Promise<void>>();
+const running = new TenantMap<string, Promise<void>>();
 
 /**
  * Brings the IMAP state of one Mailflare mailbox up to date with its messages.

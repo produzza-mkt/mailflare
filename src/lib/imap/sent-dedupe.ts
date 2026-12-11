@@ -1,3 +1,4 @@
+import { TenantMap } from "@/lib/tenancy";
 /**
  * Sent-copy dedupe (spec 9.4). A message sent through the submission service already has its Sent row; most
  * mail apps then APPEND the same message to Sent as well. The submission layer calls `rememberSubmission`
@@ -11,7 +12,7 @@ export const DEDUPE_WINDOW_MS = 15 * 60 * 1000;
 const MAX_ENTRIES = 10_000;
 
 type Entry = { messageId: string; mailboxId: string; at: number };
-const entries = new Map<string, Entry>();
+const entries = new TenantMap<string, Entry>();
 
 /** A Message-ID without its angle brackets or surrounding space; two spellings of one id compare equal. */
 const normalize = (header: string) => header.trim().replace(/^<|>$/g, "");

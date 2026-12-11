@@ -2,6 +2,7 @@ import { and, eq, isNull, type SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { apiKeys } from "@/db/schema";
 import { apiKeyLookupPrefix, hashApiKey, timingSafeEqualText, verifyApiKey } from "@/lib/api-keys";
+import { TenantMap } from "@/lib/tenancy";
 
 type ApiKeyRecord = typeof apiKeys.$inferSelect;
 type ApiKeyKind = ApiKeyRecord["kind"];
@@ -11,7 +12,7 @@ const CACHE_TTL_MS = 120_000;
 const CACHE_MAX = 200;
 
 type CacheEntry = { keyId: string; expiresAt: number };
-const verifiedByDigest = new Map<string, CacheEntry>();
+const verifiedByDigest = new TenantMap<string, CacheEntry>();
 
 export function clearApiKeyVerificationCache(): void {
 	verifiedByDigest.clear();

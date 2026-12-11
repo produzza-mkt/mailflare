@@ -1,0 +1,214 @@
+# Module-level mutable state in src/ and server/, classified for multi-tenancy (one process, many tenants).
+# tests/tenancy-module-state.test.mjs scans the source and fails on any entry missing here or listed but gone.
+# Columns: file, name, class, reason. Classes:
+#   tenant     per tenant through TenantMap/TenantSet/TenantSlot (src/lib/tenancy); the test checks the declaration
+#   env-keyed  keyed by the env or database object, which each tenant has its own of
+#   shared     safe to share between tenants (pure memo of non-tenant input, public data, per-call value)
+#   process    process-wide by nature (a limit on this process's resources, or another runtime's state)
+#   immutable  a constant collection never changed after module load
+#   browser    runs in the browser only ("use client" module, client UI helper or client-side cache)
+server/imap/connection.ts	MUTATING	immutable	constant set, never changed
+server/runtime/cloudflare-workers-vercel.ts	env	process	Vercel runtime only; tenancy is Node-only
+server/runtime/vercel-env.ts	cached	process	Vercel runtime only; tenancy is Node-only
+server/tenancy/cli.ts	OWN_ENTRIES	immutable	constant set, never changed
+src/app/(calendar)/calendar/day-events.tsx	DayEvents	browser	"use client" module
+src/app/(dashboard)/use-assistant-availability.ts	lastCheckedAt	browser	"use client" module
+src/app/(drive)/drive-cache.ts	listings	browser	client-side Drive listing cache, imported only by client pages
+src/app/(drive)/drive-drag.ts	dragged	browser	"use client" module
+src/app/(drive)/drive-utils.ts	CODE_EXTENSIONS	immutable	constant set, never changed
+src/app/(settings)/settings/import/page.tsx	defaultSections	browser	"use client" module
+src/app/api/admin/api-keys/utils.ts	adminScopes	immutable	constant set, never changed
+src/app/api/agent/mcp-keys/route.ts	ADMIN_SCOPES	immutable	constant set, never changed
+src/app/api/backups/utils.ts	SCHEDULE_TYPES	immutable	constant set, never changed
+src/app/api/messages/[messageId]/status/utils.ts	allowedMessageStatuses	immutable	constant set, never changed
+src/app/api/messages/[messageId]/unsubscribe/utils.ts	windows	tenant	per-user rate window; TenantMap
+src/app/api/messages/bulk/utils.ts	allowedBulkActions	immutable	constant set, never changed
+src/app/home-server-utils.ts	getHomeBranding	shared	React cache(): memoised per request, never across requests
+src/components/compose/compose-preferences-utils.ts	cached	browser	client UI helper (components/hooks), used by client components only
+src/components/compose/compose-preferences-utils.ts	inflight	browser	client UI helper (components/hooks), used by client components only
+src/components/compose/file-type-utils.ts	CONTAINER_TYPES	immutable	constant set, never changed
+src/components/compose/rich-text-utils.ts	BLOCK_TAGS	immutable	constant set, never changed
+src/components/loading-transition.tsx	hasShownInitialLoadingTransition	browser	"use client" module
+src/components/mailbox-provider-utils.ts	mailboxOptions	browser	client UI helper (components/hooks), used by client components only
+src/components/mailbox-sender-options-utils.ts	cached	browser	client UI helper (components/hooks), used by client components only
+src/components/mailbox-sender-options-utils.ts	pending	browser	client UI helper (components/hooks), used by client components only
+src/components/message-actions/utils.ts	preparedCount	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/conversation-notes-cache.ts	cache	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/conversation-notes-cache.ts	listeners	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/conversation-notes-cache.ts	requests	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/conversation-notes-cache.ts	session	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/message-details-utils.ts	FAILED_AUTHENTICATION_STATUSES	immutable	constant set, never changed
+src/components/messages/message-folder-page.tsx	MessageListRow	browser	"use client" module
+src/components/messages/message-folder-page.tsx	todayCacheExpiresAt	browser	"use client" module
+src/components/messages/message-folder-page.tsx	todayCacheValue	browser	"use client" module
+src/components/messages/message-folder-page.tsx	todayCacheZone	browser	"use client" module
+src/components/messages/message-list-row-actions.tsx	MessageListRowActions	browser	"use client" module
+src/components/messages/message-thread-cache.ts	generation	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/message-thread-cache.ts	threadCache	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/message-thread-cache.ts	threadRequests	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/promotion-toast-store.ts	current	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/promotion-toast-store.ts	listeners	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/promotion-toast-store.ts	nextId	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/unsubscribe-button-utils.ts	unsubscribedMessageIds	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/use-message-authentication.ts	activeRequests	browser	"use client" module
+src/components/messages/use-message-authentication.ts	generation	browser	"use client" module
+src/components/messages/use-message-authentication.ts	pending	browser	"use client" module
+src/components/messages/use-message-authentication.ts	resolved	browser	"use client" module
+src/components/messages/use-remote-content-utils.ts	generation	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/use-remote-content-utils.ts	modeForSession	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/use-remote-content-utils.ts	policies	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/use-remote-content-utils.ts	requests	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/use-show-full-recipient-addresses-utils.ts	enabled	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/use-show-full-recipient-addresses-utils.ts	generation	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/use-show-full-recipient-addresses-utils.ts	listeners	browser	client UI helper (components/hooks), used by client components only
+src/components/messages/use-show-full-recipient-addresses-utils.ts	pending	browser	client UI helper (components/hooks), used by client components only
+src/components/progressive-avatar-image-utils.ts	loadedFull	browser	client UI helper (components/hooks), used by client components only
+src/components/settings/security-status-store.ts	generation	browser	"use client" module
+src/components/settings/security-status-store.ts	inflight	browser	"use client" module
+src/components/settings/security-status-store.ts	inflightGeneration	browser	"use client" module
+src/components/settings/security-status-store.ts	listeners	browser	"use client" module
+src/components/settings/security-status-store.ts	listening	browser	"use client" module
+src/components/settings/security-status-store.ts	snapshot	browser	"use client" module
+src/components/shortcuts/use-hotkeys-utils.ts	MODIFIER_KEYS	immutable	constant set, never changed
+src/components/shortcuts/use-hotkeys.ts	sharedTimer	browser	"use client" module
+src/db/schema/kits.ts	KEYED_METHODS	immutable	constant set, never changed
+src/db/with-database.ts	opened	process	external databases by connection URL; tenancy refuses DATABASE_URL
+src/db/with-database.ts	proxies	env-keyed	WeakSet of per-env proxies
+src/db/with-database.ts	wrapped	env-keyed	WeakMap keyed by the env object, which is per tenant
+src/design-system/primitives/confirm-dialog.tsx	enqueue	browser	"use client" module
+src/hooks/message-refresh.ts	messageRefreshTasks	browser	client UI helper (components/hooks), used by client components only
+src/hooks/use-current-user.ts	cachedSession	browser	"use client" module
+src/hooks/use-current-user.ts	cachedUser	browser	"use client" module
+src/hooks/use-current-user.ts	generation	browser	"use client" module
+src/hooks/use-current-user.ts	inflight	browser	"use client" module
+src/hooks/use-current-user.ts	userRequest	browser	"use client" module
+src/hooks/use-messages.ts	DIRECTION_DEPENDENT_ACTIONS	immutable	constant set, never changed
+src/hooks/utils.ts	messageCacheGeneration	browser	client UI helper (components/hooks), used by client components only
+src/hooks/utils.ts	messageCountsCache	browser	client UI helper (components/hooks), used by client components only
+src/hooks/utils.ts	messageCountsGeneration	browser	client UI helper (components/hooks), used by client components only
+src/hooks/utils.ts	messageCountsRequests	browser	client UI helper (components/hooks), used by client components only
+src/hooks/utils.ts	messageListCache	browser	client UI helper (components/hooks), used by client components only
+src/hooks/utils.ts	messageListRequests	browser	client UI helper (components/hooks), used by client components only
+src/lib/agent/docs-tool-utils.ts	STOP_WORDS	immutable	constant set, never changed
+src/lib/api/admin-key-revocation.ts	adminScopes	immutable	constant set, never changed
+src/lib/api/find-api-key.ts	verifiedByDigest	tenant	verified API-key digests; TenantMap (a key verified in one tenant must not count in another)
+src/lib/api/key-auth.ts	ADMIN_SCOPES	immutable	constant set, never changed
+src/lib/auth/cookies.ts	MUTATING_METHODS	immutable	constant set, never changed
+src/lib/auth/oidc/config.ts	LOOPBACK	immutable	constant set, never changed
+src/lib/auth/oidc/provider.ts	discoveryCache	shared	public provider metadata keyed by issuer URL; same issuer, same document
+src/lib/auth/oidc/provider.ts	jwksCache	shared	public signing keys keyed by JWKS URL
+src/lib/avatar-upload-client.ts	ALLOWED_SOURCE_TYPES	immutable	constant set, never changed
+src/lib/aws/sns-signature.ts	certCache	shared	public AWS signing certificates keyed by URL
+src/lib/calendar/confirmation.ts	CONFIRMED_CALENDAR_TOOLS	immutable	constant set, never changed
+src/lib/calendar/invite-cache.ts	dataVersion	browser	client-side invite card cache (no server importer)
+src/lib/calendar/invite-cache.ts	generation	browser	client-side invite card cache (no server importer)
+src/lib/calendar/invite-cache.ts	inviteCache	browser	client-side invite card cache (no server importer)
+src/lib/calendar/invite-cache.ts	inviteRequests	browser	client-side invite card cache (no server importer)
+src/lib/calendar/invite.ts	resolvedZones	shared	time-zone name resolution, a pure function of its input
+src/lib/calendar/vtimezone.ts	cache	shared	VTIMEZONE text per IANA zone, pure
+src/lib/calendar/vtimezone.ts	spans	shared	zone transitions per IANA zone, pure
+src/lib/contacts/gravatar.ts	ALLOWED_GRAVATAR_TYPES	immutable	constant set, never changed
+src/lib/contacts/vcard.ts	SKIPPED_PROPERTIES	immutable	constant set, never changed
+src/lib/contacts/vcard.ts	TYPE_NOISE	immutable	constant set, never changed
+src/lib/d1-session-context.ts	storage	process	AsyncLocalStorage for the D1 session of the running request (Workers); holds no data itself
+src/lib/database-errors.ts	RETRYABLE_CODES	immutable	constant set, never changed
+src/lib/dav/calendar-merge.ts	MAPPED	immutable	constant set, never changed
+src/lib/dav/calendar-merge.ts	warned	shared	log-once flag
+src/lib/dav/card-edit.ts	BARE	immutable	constant set, never changed
+src/lib/dav/contact-seed.ts	knownSeeded	tenant	users whose address book is seeded; TenantSet
+src/lib/dav/settings.ts	cached	tenant	the CalDAV/CardDAV switches are a tenant setting; TenantSlot
+src/lib/deliverability/report-parse.ts	patterns	shared	compiled regular expressions per tag name, pure
+src/lib/email/attachment-risk.ts	ARCHIVE	immutable	constant set, never changed
+src/lib/email/attachment-risk.ts	CONTAINER	immutable	constant set, never changed
+src/lib/email/attachment-risk.ts	DOCUMENT_LOOKING	immutable	constant set, never changed
+src/lib/email/attachment-risk.ts	EXECUTABLE	immutable	constant set, never changed
+src/lib/email/attachment-risk.ts	MACRO	immutable	constant set, never changed
+src/lib/email/html.ts	SAFE_AT_RULES	immutable	constant set, never changed
+src/lib/email/outbound-provider.ts	CLOUDFLARE_FINAL_CODES	immutable	constant set, never changed
+src/lib/email/parse.ts	POSTAL_MIME_LIMIT_CODES	immutable	constant set, never changed
+src/lib/email/provider-trace.ts	SES_HEADERS	immutable	constant set, never changed
+src/lib/email/provider-trace.ts	UNTRUSTED_PROVIDER_HEADERS	immutable	constant set, never changed
+src/lib/email/reply-content-utils.ts	quoteDepth	shared	recursion depth of one synchronous call, back to 0 when it returns
+src/lib/email/resend-api.ts	UNSENT_EVENTS	immutable	constant set, never changed
+src/lib/email/send.ts	deliveryFailures	shared	WeakMap keyed by a per-call result object
+src/lib/email/unsubscribe.ts	allowedUnsubscribeProtocols	immutable	constant set, never changed
+src/lib/folders/client.ts	cache	browser	client-side folder cache (fetches the app's own API)
+src/lib/folders/client.ts	epoch	browser	client-side folder cache (fetches the app's own API)
+src/lib/folders/client.ts	listenersInstalled	browser	client-side folder cache (fetches the app's own API)
+src/lib/folders/client.ts	requests	browser	client-side folder cache (fetches the app's own API)
+src/lib/folders/client.ts	sessionEpoch	browser	client-side folder cache (fetches the app's own API)
+src/lib/http/content-type.ts	INLINE_TYPES	immutable	constant set, never changed
+src/lib/imap/append.ts	appendGate	process	process-wide concurrency cap on APPEND parsing (memory); shared by tenants by design
+src/lib/imap/auth.ts	audited	tenant	login audit throttle per key; TenantMap
+src/lib/imap/flags.ts	IGNORED_SYSTEM	immutable	constant set, never changed
+src/lib/imap/flags.ts	KEYWORD_CHARS	immutable	constant set, never changed
+src/lib/imap/flags.ts	STORED_SYSTEM	immutable	constant set, never changed
+src/lib/imap/sent-dedupe.ts	entries	tenant	recent submissions per user; TenantMap
+src/lib/imap/submission.ts	SIGNED_OR_ENCRYPTED	immutable	constant set, never changed
+src/lib/imap/submission.ts	submissionGate	process	process-wide concurrency cap on message parsing (memory); shared by tenants by design
+src/lib/imap/sync.ts	running	tenant	single-flight sync per mailbox; TenantMap
+src/lib/import/destination.ts	systemSections	immutable	constant set, never changed
+src/lib/import/gmail-takeout-utils.ts	KNOWN_LABELS	immutable	constant set, never changed
+src/lib/import/zip-utils.ts	crcTable	shared	constant CRC-32 table computed once
+src/lib/jmap/processor.ts	SUPPORTED_CAPABILITIES	immutable	constant set, never changed
+src/lib/jmap/query-cache-store.ts	cleanedBelow	tenant	cleanup watermark per scope; TenantMap
+src/lib/jmap/query-cache-store.ts	missingUntil	env-keyed	WeakMap keyed by the database object, which is per tenant
+src/lib/jmap/state-cache.ts	caches	env-keyed	WeakMap keyed by the database object, which is per tenant
+src/lib/mcp/auth.ts	ADMIN_SCOPES	immutable	constant set, never changed
+src/lib/mcp/auth.ts	MCP_SCOPES	immutable	constant set, never changed
+src/lib/messages/actions/client.ts	DIRECTION_DEPENDENT_ACTIONS	browser	client-side action executor (fetches the app's own API)
+src/lib/messages/actions/client.ts	MEMBERSHIP_ACTIONS	browser	client-side action executor (fetches the app's own API)
+src/lib/messages/actions/client.ts	messageActionExecutor	browser	client-side action executor (fetches the app's own API)
+src/lib/messages/actions/client.ts	messageActionTimeoutMs	browser	client-side action executor (fetches the app's own API)
+src/lib/messages/actions/definitions.ts	REVERSIBLE_MESSAGE_STATUSES	immutable	constant set, never changed
+src/lib/messages/actions/definitions.ts	reversibleActions	immutable	constant set, never changed
+src/lib/messages/actions/undo-store.ts	announcements	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	entries	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	globalPauseReasons	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	lifecycleBound	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	listeners	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	nextAnnouncementId	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	nextId	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	pageHidden	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	pauseReasons	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	queued	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	queueExpiryTimer	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	remaining	browser	client-side undo toast store
+src/lib/messages/actions/undo-store.ts	timers	browser	client-side undo toast store
+src/lib/messages/detail-cache.ts	bodyCache	browser	client-side message detail cache; the server-side importer is a client page helper
+src/lib/messages/detail-cache.ts	bodyRequests	browser	client-side message detail cache; the server-side importer is a client page helper
+src/lib/messages/detail-cache.ts	detailCache	browser	client-side message detail cache; the server-side importer is a client page helper
+src/lib/messages/detail-cache.ts	detailRequests	browser	client-side message detail cache; the server-side importer is a client page helper
+src/lib/messages/detail-cache.ts	detailRevisions	browser	client-side message detail cache; the server-side importer is a client page helper
+src/lib/messages/detail-cache.ts	generation	browser	client-side message detail cache; the server-side importer is a client page helper
+src/lib/messages/detail-cache.ts	stateRevisions	browser	client-side message detail cache; the server-side importer is a client page helper
+src/lib/messages/field-store.ts	knownFields	browser	client-side optimistic message store
+src/lib/messages/field-store.ts	knownThreads	browser	client-side optimistic message store
+src/lib/messages/field-store.ts	pendingLayers	browser	client-side optimistic message store
+src/lib/messages/field-store.ts	pendingListeners	browser	client-side optimistic message store
+src/lib/messages/membership-store.ts	groupedMembers	browser	client-side optimistic list store
+src/lib/messages/membership-store.ts	knownRows	browser	client-side optimistic list store
+src/lib/messages/membership-store.ts	listeners	browser	client-side optimistic list store
+src/lib/messages/membership-store.ts	pendingLayers	browser	client-side optimistic list store
+src/lib/messages/membership-store.ts	restoredIds	browser	client-side optimistic list store
+src/lib/messages/membership-store.ts	tombstones	browser	client-side optimistic list store
+src/lib/notes/service.ts	lastNoteIdTime	shared	monotonic clock for id generation; ids stay unique
+src/lib/push/native.ts	cachedToken	process	APNs provider token; APNS_* are process-wide
+src/lib/push/server.ts	PUSH_ENDPOINT_HOSTS	immutable	constant set, never changed
+src/lib/remote-images/fetch.ts	ALLOWED_CONTENT_TYPES	immutable	constant set, never changed
+src/lib/remote-images/fetch.ts	REDIRECT_STATUSES	immutable	constant set, never changed
+src/lib/remote-images/rate-limit.ts	windows	tenant	per-user rate window; TenantMap
+src/lib/remote-images/reader.ts	IMAGE_FUNCTIONS	immutable	constant set, never changed
+src/lib/remote-images/reader.ts	IMAGE_PROPERTIES	immutable	constant set, never changed
+src/lib/spam/domain-utils.ts	MULTI_PART_SUFFIXES	immutable	constant set, never changed
+src/lib/spam/domain-utils.ts	SHARED_MAIL_DOMAINS	immutable	constant set, never changed
+src/lib/spam/domain-utils.ts	SHARED_MAIL_LABELS	immutable	constant set, never changed
+src/lib/spam/lookup-cache.ts	memory	shared	results of public blocklist/RDAP lookups keyed by the query
+src/lib/storage/index.ts	proxies	env-keyed	WeakSet of per-env proxies
+src/lib/storage/index.ts	wrapped	env-keyed	WeakMap keyed by the env object, which is per tenant
+src/lib/time/utils.ts	displayFormatters	shared	Intl formatters per locale/zone, pure
+src/lib/time/utils.ts	fieldFormatters	shared	Intl formatters per zone, pure
+src/lib/time/utils.ts	normalizedTimeZones	shared	zone name normalisation, pure
+src/lib/time/utils.ts	resolvedUserTimeZone	browser	set only when window exists
+src/lib/tracking/open-tracking-utils.ts	APPLE_ASNS	immutable	constant set, never changed
+src/lib/update/auto-update.ts	migrationsSettled	env-keyed	WeakSet keyed by the database object, which is per tenant

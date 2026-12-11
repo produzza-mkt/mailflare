@@ -2,6 +2,7 @@ import { and, eq, lt } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/db";
 import { jmapQueryCache } from "@/db/schema";
 import { isMissingTableError, isUniqueConstraintError } from "@/lib/database-errors";
+import { TenantMap } from "@/lib/tenancy";
 
 /**
  * The stored half of the JMAP state cache (state-cache.ts): one row per question and account state in
@@ -22,7 +23,7 @@ export type StoreKey = { cacheKey: string; scope: string; seq: number };
 
 const missingUntil = new WeakMap<object, number>();
 /** The newest sequence this isolate has already cleaned up behind, per scope. */
-const cleanedBelow = new Map<string, number>();
+const cleanedBelow = new TenantMap<string, number>();
 
 async function digest(text: string): Promise<string> {
 	const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));

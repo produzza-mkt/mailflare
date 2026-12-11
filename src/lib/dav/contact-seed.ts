@@ -11,6 +11,7 @@ import { addressBookCollectionId } from "./changes";
 import { ownAddresses } from "./contact-mirror";
 import { getDavSwitches } from "./settings";
 import { MAX_CARD_BYTES } from "./writes";
+import { TenantSet } from "@/lib/tenancy";
 
 /**
  * Seeding (spec 8.4): a user's manual contacts become cards, so turning CalDAV/CardDAV on brings the existing ones along.
@@ -29,7 +30,7 @@ const ROWS_PER_INSERT = 8;
 const KNOWN_SEEDED_MAX = 10_000;
 
 /** Users whose address book is known to be seeded (in this isolate), so a request does not read the flag again. */
-const knownSeeded = new Set<string>();
+const knownSeeded = new TenantSet<string>();
 
 /** Forget which address books are known to be seeded (tests). */
 export const clearSeedingCache = () => knownSeeded.clear();

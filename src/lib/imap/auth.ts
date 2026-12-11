@@ -7,6 +7,7 @@ import { allowAppPasswordGuessFrom, authenticateAppPassword } from "@/lib/auth/a
 import { listJmapMailboxes, listSendableAddresses } from "@/lib/jmap/access";
 import type { AccessibleMailbox, JmapContext } from "@/lib/jmap/types";
 import { createAuditLog } from "@/lib/mailboxes/audit";
+import { TenantMap } from "@/lib/tenancy";
 
 /**
  * Who a mail app is, once it has logged in: the app password (`keyId`, never the
@@ -58,7 +59,7 @@ async function resolveLoginMailbox(ctx: JmapContext, username: string): Promise<
 /** The audit entry for a login is written at most once an hour for each key and address. */
 const LOGIN_AUDIT_INTERVAL_MS = 60 * 60 * 1000;
 const LOGIN_AUDIT_MAX_ENTRIES = 2000;
-const audited = new Map<string, number>();
+const audited = new TenantMap<string, number>();
 
 export function clearLoginAuditMemory(): void {
 	audited.clear();

@@ -3,12 +3,13 @@ import { LIKE_ESCAPE, escapeLike } from "@/db/sql";
 import { messages } from "@/db/schema";
 import { assertResolvesPublic, isPublicHttpsUrl } from "@/lib/security/public-url";
 import { publicFetch } from "@/lib/security/public-fetch";
+import { TenantMap } from "@/lib/tenancy";
 
 const ONE_CLICK_TIMEOUT_MS = 10_000;
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS = 30;
 
-const windows = new Map<string, { start: number; count: number }>();
+const windows = new TenantMap<string, { start: number; count: number }>();
 
 /** Fixed-window limit on unsubscribe attempts per user; keeps the mailto path from being an outbound amplifier. */
 export function allowUnsubscribeRequest(userId: string, now = Date.now()): boolean {
