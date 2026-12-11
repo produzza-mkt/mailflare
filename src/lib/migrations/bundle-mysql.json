@@ -513,35 +513,10 @@
       ]
     },
     {
-      "name": "0027_imap_state.sql",
-      "statements": [
-        "CREATE TABLE `imap_expunged` (\r\n\t`mailbox_id` varchar(191) NOT NULL,\r\n\t`folder_key` varchar(191) NOT NULL,\r\n\t`uid` bigint NOT NULL,\r\n\t`modseq` bigint NOT NULL,\r\n\t`created_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_expunged_uid_idx` UNIQUE(`mailbox_id`,`folder_key`,`uid`)\r\n);",
-        "CREATE TABLE `imap_folder_state` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`mailbox_id` varchar(191) NOT NULL,\r\n\t`folder_key` varchar(191) NOT NULL,\r\n\t`uidvalidity` bigint NOT NULL,\r\n\t`uid_next` bigint NOT NULL DEFAULT 1,\r\n\t`highest_modseq` bigint NOT NULL DEFAULT 0,\r\n\t`initialized_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_folder_state_id` PRIMARY KEY(`id`),\r\n\tCONSTRAINT `imap_folder_state_folder_idx` UNIQUE(`mailbox_id`,`folder_key`)\r\n);",
-        "CREATE TABLE `imap_mailbox_state` (\r\n\t`mailbox_id` varchar(191) NOT NULL,\r\n\t`jmap_seq` bigint NOT NULL,\r\n\t`modseq` bigint NOT NULL DEFAULT 1,\r\n\t`updated_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_mailbox_state_mailbox_id` PRIMARY KEY(`mailbox_id`)\r\n);",
-        "CREATE TABLE `imap_message_cache` (\r\n\t`message_id` varchar(191) NOT NULL,\r\n\t`size` bigint NOT NULL,\r\n\t`synth_key` longtext,\r\n\t`envelope` longtext NOT NULL,\r\n\t`bodystructure` longtext NOT NULL,\r\n\t`header_size` bigint NOT NULL,\r\n\t`created_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_message_cache_message_id` PRIMARY KEY(`message_id`)\r\n);",
-        "CREATE TABLE `imap_message_flags` (\r\n\t`message_id` varchar(191) NOT NULL,\r\n\t`answered` boolean NOT NULL DEFAULT false,\r\n\t`forwarded` boolean NOT NULL DEFAULT false,\r\n\t`deleted` boolean NOT NULL DEFAULT false,\r\n\t`keywords` longtext NOT NULL DEFAULT ('[]'),\r\n\t`updated_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_message_flags_message_id` PRIMARY KEY(`message_id`)\r\n);",
-        "CREATE TABLE `imap_uids` (\r\n\t`mailbox_id` varchar(191) NOT NULL,\r\n\t`folder_key` varchar(191) NOT NULL,\r\n\t`uid` bigint NOT NULL,\r\n\t`message_id` varchar(191) NOT NULL,\r\n\t`modseq` bigint NOT NULL,\r\n\t`content_hash` longtext,\r\n\tCONSTRAINT `imap_uids_uid_idx` UNIQUE(`mailbox_id`,`folder_key`,`uid`),\r\n\tCONSTRAINT `imap_uids_message_idx` UNIQUE(`mailbox_id`,`folder_key`,`message_id`)\r\n);",
-        "ALTER TABLE `imap_folder_state` ADD CONSTRAINT `imap_folder_state_mailbox_id_mailboxes_id_fk` FOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON DELETE cascade ON UPDATE no action;",
-        "ALTER TABLE `imap_mailbox_state` ADD CONSTRAINT `imap_mailbox_state_mailbox_id_mailboxes_id_fk` FOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON DELETE cascade ON UPDATE no action;",
-        "ALTER TABLE `imap_message_cache` ADD CONSTRAINT `imap_message_cache_message_id_messages_id_fk` FOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON DELETE cascade ON UPDATE no action;",
-        "ALTER TABLE `imap_message_flags` ADD CONSTRAINT `imap_message_flags_message_id_messages_id_fk` FOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON DELETE cascade ON UPDATE no action;",
-        "CREATE INDEX `imap_expunged_modseq_idx` ON `imap_expunged` (`mailbox_id`,`folder_key`,`modseq`);",
-        "CREATE INDEX `imap_uids_message_id_idx` ON `imap_uids` (`message_id`);",
-        "CREATE INDEX `imap_uids_modseq_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`modseq`);"
-      ]
-    },
-    {
       "name": "0027_private_templates.sql",
       "statements": [
         "INSERT INTO `jmap_changes` (`mailbox_id`, `object_type`, `object_id`, `thread_id`, `change`)\r\nSELECT `mailbox_id`, 'email', `id`, COALESCE(`thread_id`, `id`), 'hidden' FROM `messages`\r\nWHERE `status` = 'template' AND NOT `private_draft` AND `mailbox_id` IS NOT NULL;",
         "UPDATE `messages` SET `private_draft` = true WHERE `status` = 'template';"
-      ]
-    },
-    {
-      "name": "0028_imap_expunged_floor.sql",
-      "statements": [
-        "ALTER TABLE `imap_folder_state` ADD `expunged_floor` bigint NOT NULL DEFAULT 0;",
-        "CREATE INDEX `imap_expunged_created_idx` ON `imap_expunged` (`created_at`,`mailbox_id`,`folder_key`,`modseq`);"
       ]
     },
     {
@@ -557,15 +532,6 @@
         "CREATE TABLE `domain_provider_states` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`domain_id` varchar(191) NOT NULL,\r\n\t`value` longtext NOT NULL,\r\n\t`checked_at` bigint NOT NULL,\r\n\tCONSTRAINT `domain_provider_states_id` PRIMARY KEY(`id`)\r\n);",
         "ALTER TABLE `domain_provider_states` ADD CONSTRAINT `domain_provider_states_domain_id_domains_id_fk` FOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON DELETE cascade ON UPDATE no action;",
         "CREATE INDEX `domain_provider_states_domain_idx` ON `domain_provider_states` (`domain_id`);"
-      ]
-    },
-    {
-      "name": "0029_imap_private_mark.sql",
-      "statements": [
-        "ALTER TABLE `imap_uids` ADD `private_user_id` text;",
-        "ALTER TABLE `imap_expunged` ADD `private_user_id` text;",
-        "UPDATE `imap_uids` SET `private_user_id` = (SELECT COALESCE(`messages`.`user_id`, '') FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`) WHERE EXISTS (SELECT 1 FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`);",
-        "UPDATE `imap_uids` SET `content_hash` = NULL WHERE `content_hash` = 'private';"
       ]
     },
     {
@@ -690,6 +656,40 @@
       "name": "0043_starred_and_thread_indexes.sql",
       "statements": [
         "CREATE INDEX `messages_starred_idx` ON `messages` (`mailbox_id`,`starred`,`created_at`,`id`);"
+      ]
+    },
+    {
+      "name": "9001_imap_state.sql",
+      "statements": [
+        "CREATE TABLE `imap_expunged` (\r\n\t`mailbox_id` varchar(191) NOT NULL,\r\n\t`folder_key` varchar(191) NOT NULL,\r\n\t`uid` bigint NOT NULL,\r\n\t`modseq` bigint NOT NULL,\r\n\t`created_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_expunged_uid_idx` UNIQUE(`mailbox_id`,`folder_key`,`uid`)\r\n);",
+        "CREATE TABLE `imap_folder_state` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`mailbox_id` varchar(191) NOT NULL,\r\n\t`folder_key` varchar(191) NOT NULL,\r\n\t`uidvalidity` bigint NOT NULL,\r\n\t`uid_next` bigint NOT NULL DEFAULT 1,\r\n\t`highest_modseq` bigint NOT NULL DEFAULT 0,\r\n\t`initialized_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_folder_state_id` PRIMARY KEY(`id`),\r\n\tCONSTRAINT `imap_folder_state_folder_idx` UNIQUE(`mailbox_id`,`folder_key`)\r\n);",
+        "CREATE TABLE `imap_mailbox_state` (\r\n\t`mailbox_id` varchar(191) NOT NULL,\r\n\t`jmap_seq` bigint NOT NULL,\r\n\t`modseq` bigint NOT NULL DEFAULT 1,\r\n\t`updated_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_mailbox_state_mailbox_id` PRIMARY KEY(`mailbox_id`)\r\n);",
+        "CREATE TABLE `imap_message_cache` (\r\n\t`message_id` varchar(191) NOT NULL,\r\n\t`size` bigint NOT NULL,\r\n\t`synth_key` longtext,\r\n\t`envelope` longtext NOT NULL,\r\n\t`bodystructure` longtext NOT NULL,\r\n\t`header_size` bigint NOT NULL,\r\n\t`created_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_message_cache_message_id` PRIMARY KEY(`message_id`)\r\n);",
+        "CREATE TABLE `imap_message_flags` (\r\n\t`message_id` varchar(191) NOT NULL,\r\n\t`answered` boolean NOT NULL DEFAULT false,\r\n\t`forwarded` boolean NOT NULL DEFAULT false,\r\n\t`deleted` boolean NOT NULL DEFAULT false,\r\n\t`keywords` longtext NOT NULL DEFAULT ('[]'),\r\n\t`updated_at` bigint NOT NULL DEFAULT (unix_timestamp()),\r\n\tCONSTRAINT `imap_message_flags_message_id` PRIMARY KEY(`message_id`)\r\n);",
+        "CREATE TABLE `imap_uids` (\r\n\t`mailbox_id` varchar(191) NOT NULL,\r\n\t`folder_key` varchar(191) NOT NULL,\r\n\t`uid` bigint NOT NULL,\r\n\t`message_id` varchar(191) NOT NULL,\r\n\t`modseq` bigint NOT NULL,\r\n\t`content_hash` longtext,\r\n\tCONSTRAINT `imap_uids_uid_idx` UNIQUE(`mailbox_id`,`folder_key`,`uid`),\r\n\tCONSTRAINT `imap_uids_message_idx` UNIQUE(`mailbox_id`,`folder_key`,`message_id`)\r\n);",
+        "ALTER TABLE `imap_folder_state` ADD CONSTRAINT `imap_folder_state_mailbox_id_mailboxes_id_fk` FOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `imap_mailbox_state` ADD CONSTRAINT `imap_mailbox_state_mailbox_id_mailboxes_id_fk` FOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `imap_message_cache` ADD CONSTRAINT `imap_message_cache_message_id_messages_id_fk` FOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `imap_message_flags` ADD CONSTRAINT `imap_message_flags_message_id_messages_id_fk` FOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX `imap_expunged_modseq_idx` ON `imap_expunged` (`mailbox_id`,`folder_key`,`modseq`);",
+        "CREATE INDEX `imap_uids_message_id_idx` ON `imap_uids` (`message_id`);",
+        "CREATE INDEX `imap_uids_modseq_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`modseq`);"
+      ]
+    },
+    {
+      "name": "9002_imap_expunged_floor.sql",
+      "statements": [
+        "ALTER TABLE `imap_folder_state` ADD `expunged_floor` bigint NOT NULL DEFAULT 0;",
+        "CREATE INDEX `imap_expunged_created_idx` ON `imap_expunged` (`created_at`,`mailbox_id`,`folder_key`,`modseq`);"
+      ]
+    },
+    {
+      "name": "9003_imap_private_mark.sql",
+      "statements": [
+        "ALTER TABLE `imap_uids` ADD `private_user_id` text;",
+        "ALTER TABLE `imap_expunged` ADD `private_user_id` text;",
+        "UPDATE `imap_uids` SET `private_user_id` = (SELECT COALESCE(`messages`.`user_id`, '') FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`) WHERE EXISTS (SELECT 1 FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`);",
+        "UPDATE `imap_uids` SET `content_hash` = NULL WHERE `content_hash` = 'private';"
       ]
     }
   ]

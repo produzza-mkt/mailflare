@@ -30,7 +30,7 @@ await build({
 });
 const { SqliteDatabase, applyMigrations, syncMailbox } = await import(pathToFileURL(join(directory, "entry.mjs")).href);
 
-const MIGRATION = "0105_imap_private_mark";
+const MIGRATION = "9003_imap_private_mark";
 
 /** The migrations as they were before the mark column: every file but this one, with the journal cut to match. */
 function before() {
@@ -44,9 +44,13 @@ function before() {
 	return staged;
 }
 
-test("the migration is the last one of the SQLite history", () => {
+test("the migration runs after every upstream migration and is the last IMAP one", () => {
+	// Fork migrations sort after upstream's (docs/fork-migrations.md); `before()` drops only this file, so nothing
+	// that sorts after it may depend on it.
 	const names = readdirSync(join(root, "drizzle/migrations")).filter((name) => name.endsWith(".sql")).sort();
-	assert.equal(names.at(-1), `${MIGRATION}.sql`);
+	const at = names.indexOf(`${MIGRATION}.sql`);
+	assert.match(MIGRATION, /^9\d{3}_/);
+	assert.ok(names.slice(at + 1).every((name) => /^9\d{3}_/.test(name) && !/imap/.test(name)), "a later IMAP migration would need this test's staging updated");
 });
 
 test("upgrading marks the UIDs of private rows with their owner and leaves the rest public", async (t) => {

@@ -988,35 +988,10 @@
       ]
     },
     {
-      "name": "0103_imap_state.sql",
-      "statements": [
-        "CREATE TABLE `imap_mailbox_state` (\r\n\t`mailbox_id` text PRIMARY KEY NOT NULL,\r\n\t`jmap_seq` integer NOT NULL,\r\n\t`modseq` integer DEFAULT 1 NOT NULL,\r\n\t`updated_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
-        "CREATE TABLE `imap_folder_state` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uidvalidity` integer NOT NULL,\r\n\t`uid_next` integer DEFAULT 1 NOT NULL,\r\n\t`highest_modseq` integer DEFAULT 0 NOT NULL,\r\n\t`initialized_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
-        "CREATE UNIQUE INDEX `imap_folder_state_folder_idx` ON `imap_folder_state` (`mailbox_id`,`folder_key`);",
-        "CREATE TABLE `imap_uids` (\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uid` integer NOT NULL,\r\n\t`message_id` text NOT NULL,\r\n\t`modseq` integer NOT NULL,\r\n\t`content_hash` text\r\n);",
-        "CREATE UNIQUE INDEX `imap_uids_uid_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`uid`);",
-        "CREATE UNIQUE INDEX `imap_uids_message_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`message_id`);",
-        "CREATE INDEX `imap_uids_message_id_idx` ON `imap_uids` (`message_id`);",
-        "CREATE INDEX `imap_uids_modseq_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`modseq`);",
-        "CREATE TABLE `imap_message_flags` (\r\n\t`message_id` text PRIMARY KEY NOT NULL,\r\n\t`answered` integer DEFAULT false NOT NULL,\r\n\t`forwarded` integer DEFAULT false NOT NULL,\r\n\t`deleted` integer DEFAULT false NOT NULL,\r\n\t`keywords` text DEFAULT '[]' NOT NULL,\r\n\t`updated_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
-        "CREATE TABLE `imap_expunged` (\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uid` integer NOT NULL,\r\n\t`modseq` integer NOT NULL,\r\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL\r\n);",
-        "CREATE UNIQUE INDEX `imap_expunged_uid_idx` ON `imap_expunged` (`mailbox_id`,`folder_key`,`uid`);",
-        "CREATE INDEX `imap_expunged_modseq_idx` ON `imap_expunged` (`mailbox_id`,`folder_key`,`modseq`);",
-        "CREATE TABLE `imap_message_cache` (\r\n\t`message_id` text PRIMARY KEY NOT NULL,\r\n\t`size` integer NOT NULL,\r\n\t`synth_key` text,\r\n\t`envelope` text NOT NULL,\r\n\t`bodystructure` text NOT NULL,\r\n\t`header_size` integer NOT NULL,\r\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
-      ]
-    },
-    {
       "name": "0103_private_templates.sql",
       "statements": [
         "INSERT INTO `jmap_changes` (`mailbox_id`, `object_type`, `object_id`, `thread_id`, `change`)\r\nSELECT `mailbox_id`, 'email', `id`, COALESCE(`thread_id`, `id`), 'hidden' FROM `messages`\r\nWHERE `status` = 'template' AND NOT `private_draft` AND `mailbox_id` IS NOT NULL;",
         "UPDATE `messages` SET `private_draft` = 1 WHERE `status` = 'template';"
-      ]
-    },
-    {
-      "name": "0104_imap_expunged_floor.sql",
-      "statements": [
-        "ALTER TABLE `imap_folder_state` ADD `expunged_floor` integer DEFAULT 0 NOT NULL;",
-        "CREATE INDEX `imap_expunged_created_idx` ON `imap_expunged` (`created_at`,`mailbox_id`,`folder_key`,`modseq`);"
       ]
     },
     {
@@ -1030,15 +1005,6 @@
       "statements": [
         "CREATE TABLE `domain_provider_states` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`domain_id` text NOT NULL,\r\n\t`value` text NOT NULL,\r\n\t`checked_at` integer NOT NULL,\r\n\tFOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
         "CREATE INDEX `domain_provider_states_domain_idx` ON `domain_provider_states` (`domain_id`);"
-      ]
-    },
-    {
-      "name": "0105_imap_private_mark.sql",
-      "statements": [
-        "ALTER TABLE `imap_uids` ADD `private_user_id` text;",
-        "ALTER TABLE `imap_expunged` ADD `private_user_id` text;",
-        "UPDATE `imap_uids` SET `private_user_id` = (SELECT COALESCE(`messages`.`user_id`, '') FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`) WHERE EXISTS (SELECT 1 FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`);",
-        "UPDATE `imap_uids` SET `content_hash` = NULL WHERE `content_hash` = 'private';"
       ]
     },
     {
@@ -1161,6 +1127,40 @@
         "CREATE INDEX `messages_starred_idx` ON `messages` (`mailbox_id`,`starred`,`created_at` DESC,`id` DESC);",
         "DROP INDEX IF EXISTS `messages_thread_idx`;",
         "CREATE INDEX `messages_thread_idx` ON `messages` (`mailbox_id`,`thread_id`,`id`);"
+      ]
+    },
+    {
+      "name": "9001_imap_state.sql",
+      "statements": [
+        "CREATE TABLE `imap_mailbox_state` (\r\n\t`mailbox_id` text PRIMARY KEY NOT NULL,\r\n\t`jmap_seq` integer NOT NULL,\r\n\t`modseq` integer DEFAULT 1 NOT NULL,\r\n\t`updated_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `imap_folder_state` (\r\n\t`id` text PRIMARY KEY NOT NULL,\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uidvalidity` integer NOT NULL,\r\n\t`uid_next` integer DEFAULT 1 NOT NULL,\r\n\t`highest_modseq` integer DEFAULT 0 NOT NULL,\r\n\t`initialized_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`mailbox_id`) REFERENCES `mailboxes`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE UNIQUE INDEX `imap_folder_state_folder_idx` ON `imap_folder_state` (`mailbox_id`,`folder_key`);",
+        "CREATE TABLE `imap_uids` (\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uid` integer NOT NULL,\r\n\t`message_id` text NOT NULL,\r\n\t`modseq` integer NOT NULL,\r\n\t`content_hash` text\r\n);",
+        "CREATE UNIQUE INDEX `imap_uids_uid_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`uid`);",
+        "CREATE UNIQUE INDEX `imap_uids_message_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`message_id`);",
+        "CREATE INDEX `imap_uids_message_id_idx` ON `imap_uids` (`message_id`);",
+        "CREATE INDEX `imap_uids_modseq_idx` ON `imap_uids` (`mailbox_id`,`folder_key`,`modseq`);",
+        "CREATE TABLE `imap_message_flags` (\r\n\t`message_id` text PRIMARY KEY NOT NULL,\r\n\t`answered` integer DEFAULT false NOT NULL,\r\n\t`forwarded` integer DEFAULT false NOT NULL,\r\n\t`deleted` integer DEFAULT false NOT NULL,\r\n\t`keywords` text DEFAULT '[]' NOT NULL,\r\n\t`updated_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);",
+        "CREATE TABLE `imap_expunged` (\r\n\t`mailbox_id` text NOT NULL,\r\n\t`folder_key` text NOT NULL,\r\n\t`uid` integer NOT NULL,\r\n\t`modseq` integer NOT NULL,\r\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL\r\n);",
+        "CREATE UNIQUE INDEX `imap_expunged_uid_idx` ON `imap_expunged` (`mailbox_id`,`folder_key`,`uid`);",
+        "CREATE INDEX `imap_expunged_modseq_idx` ON `imap_expunged` (`mailbox_id`,`folder_key`,`modseq`);",
+        "CREATE TABLE `imap_message_cache` (\r\n\t`message_id` text PRIMARY KEY NOT NULL,\r\n\t`size` integer NOT NULL,\r\n\t`synth_key` text,\r\n\t`envelope` text NOT NULL,\r\n\t`bodystructure` text NOT NULL,\r\n\t`header_size` integer NOT NULL,\r\n\t`created_at` integer DEFAULT (unixepoch()) NOT NULL,\r\n\tFOREIGN KEY (`message_id`) REFERENCES `messages`(`id`) ON UPDATE no action ON DELETE cascade\r\n);"
+      ]
+    },
+    {
+      "name": "9002_imap_expunged_floor.sql",
+      "statements": [
+        "ALTER TABLE `imap_folder_state` ADD `expunged_floor` integer DEFAULT 0 NOT NULL;",
+        "CREATE INDEX `imap_expunged_created_idx` ON `imap_expunged` (`created_at`,`mailbox_id`,`folder_key`,`modseq`);"
+      ]
+    },
+    {
+      "name": "9003_imap_private_mark.sql",
+      "statements": [
+        "ALTER TABLE `imap_uids` ADD `private_user_id` text;",
+        "ALTER TABLE `imap_expunged` ADD `private_user_id` text;",
+        "UPDATE `imap_uids` SET `private_user_id` = (SELECT COALESCE(`messages`.`user_id`, '') FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`) WHERE EXISTS (SELECT 1 FROM `messages` WHERE `messages`.`id` = `imap_uids`.`message_id` AND `messages`.`mailbox_id` = `imap_uids`.`mailbox_id` AND `messages`.`private_draft`);",
+        "UPDATE `imap_uids` SET `content_hash` = NULL WHERE `content_hash` = 'private';"
       ]
     }
   ]
