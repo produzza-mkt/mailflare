@@ -1,0 +1,133 @@
+# Mailflare fork end-to-end stack. Always run with the dedicated project name:
+#   docker compose -p mfe2e -f e2e/compose.yml --env-file <run dir>/stack.env ...
+# e2e/run.mjs does this for you. Every port is bound to loopback; /data lives in named volumes only.
+name: mfe2e
+
+x-authentik-env: &authentik-env
+  AUTHENTIK_POSTGRESQL__HOST: authentik-db
+  AUTHENTIK_POSTGRESQL__NAME: authentik
+  AUTHENTIK_POSTGRESQL__USER: authentik
+  AUTHENTIK_POSTGRESQL__PASSWORD: ${AK_PG_PASS:?}
+  AUTHENTIK_SECRET_KEY: ${AK_SECRET_KEY:?}
+  AUTHENTIK_BOOTSTRAP_PASSWORD: ${AK_ADMIN_PASSWORD:?}
+  AUTHENTIK_BOOTSTRAP_TOKEN: ${AK_API_TOKEN:?}
+  AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@ops.invalid
+  AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+  AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+  AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+  AUTHENTIK_AVATARS: initials
+  AUTHENTIK_LOG_LEVEL: info
+  # Back-channel logout POSTs go to https://mail.e2e.test: trust the run's CA (and nothing else; the stack is offline).
+  REQUESTS_CA_BUNDLE: /mfe2e-certs/ca.pem
+  SSL_CERT_FILE: /mfe2e-certs/ca.pem
+
+services:
+  certs:
+    image: mfe2e-clients:local
+    build: ./clients
+    profiles: ["tools"]
+    entrypoint: ["sh", "/e2e/scripts/gen-certs.sh"]
+    volumes: [certs:/certs]
+
+  authentik-db:
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${AK_PG_PASS:?}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 5s
+      retries: 30
+    volumes: [akdb:/var/lib/postgresql/data]
+    networks: [net]
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:${AK_TAG:-2026.8.7}
+    command: server
+    environment: *authentik-env
+    depends_on: { authentik-db: { condition: service_healthy } }
+    volumes: [akdata:/data, certs:/mfe2e-certs:ro]
+    shm_size: 512mb
+    networks: [net]
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:${AK_TAG:-2026.8.7}
+    command: worker
+    environment: *authentik-env
+    depends_on: { authentik-db: { condition: service_healthy } }
+    # No docker.sock: outposts are not used, and the stack must not control the host's Docker.
+    volumes: [akdata:/data, certs:/mfe2e-certs:ro]
+    shm_size: 512mb
+    networks: [net]
+
+  caddy:
+    image: caddy:2.10-alpine
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certs:/certs:ro
+    ports: ["127.0.0.1:18443:443"]
+    networks:
+      net:
+        ipv4_address: 10.231.77.10
+        aliases: [auth.e2e.test, mail.e2e.test, autoconfig.e2e.test, mail.alpha.test, autoconfig.alpha.test, mail.beta.test, autoconfig.beta.test]
+
+  # The app reaches the provider through this TCP proxy (TLS passes through), so latency and outages can be injected
+  # for the app only, while the browser keeps talking to Authentik directly.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    ports: ["127.0.0.1:18474:8474"]
+    networks:
+      net:
+        ipv4_address: 10.231.77.20
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    environment:
+      MP_MAX_MESSAGES: "20000"
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports: ["127.0.0.1:18025:8025"]
+    networks: [net]
+
+  app:
+    image: ${APP_IMAGE:-mailflare-fork:e2e}
+    env_file: ["${RUN_DIR:?}/app.env"]
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/ca.pem
+    extra_hosts: ["auth.e2e.test:10.231.77.20"]
+    mem_limit: ${APP_MEM_LIMIT:-1g}
+    stop_grace_period: ${APP_STOP_GRACE:-10s}
+    volumes:
+      - appdata:/data
+      - certs:/certs:ro
+    ports:
+      - "127.0.0.1:18300:3000"
+      - "127.0.0.1:18325:25"
+      - "127.0.0.1:18993:993"
+      - "127.0.0.1:18465:465"
+      - "127.0.0.1:18587:587"
+    networks:
+      net:
+        aliases: [mx.e2e.test]
+
+  clients:
+    image: mfe2e-clients:local
+    build: ./clients
+    init: true
+    volumes: [certs:/certs:ro, clientwork:/work]
+    networks: [net]
+
+networks:
+  net:
+    ipam:
+      config: [{ subnet: 10.231.77.0/24 }]
+
+volumes:
+  certs:
+  akdb:
+  akdata:
+  clientwork:
+  appdata:
+    name: ${APP_VOLUME:?}
+    external: true

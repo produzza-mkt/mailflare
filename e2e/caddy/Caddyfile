@@ -1,0 +1,24 @@
+{
+	auto_https off
+	admin off
+}
+
+# Authentik
+https://auth.e2e.test {
+	tls /certs/fullchain.pem /certs/leaf.key
+	reverse_proxy authentik-server:9000 {
+		header_up X-Forwarded-Proto https
+	}
+}
+
+# Every Mailflare host (single install, tenants, autoconfig.*) goes to the app container.
+https://e2e.test, https://*.e2e.test, https://alpha.test, https://*.alpha.test, https://beta.test, https://*.beta.test {
+	tls /certs/fullchain.pem /certs/leaf.key
+	reverse_proxy {$APP_UPSTREAM:app:3000} {
+		header_up X-Forwarded-Proto https
+		# Slow-provider/outage experiments never touch this path; keep upstream timeouts generous for big syncs.
+		transport http {
+			read_timeout 10m
+		}
+	}
+}
