@@ -333,6 +333,13 @@ Details and an Authentik walkthrough: [single sign-on](sso-oidc.md). Everything 
 | `OIDC_AUTO_PROVISION` | unset | `1` creates an account at first sign-in for a verified address on one of this installation's domains (needs a free license seat). |
 | `OIDC_DISABLE_PASSWORD_LOGIN` | unset | `1` turns password sign-in and password reset off for everyone except the primary admin. |
 | `OIDC_TRUST_MFA` | unset | `1` counts the provider's sign-in as the second step for accounts that require one. |
+| `OIDC_OFFBOARDING` | unset | `1` checks bound accounts at the provider (refresh token, `offline_access`) and suspends the ones it no longer accepts. See [offboarding](sso-oidc.md#offboarding). |
+| `OIDC_ACCESS_CHECK_MINUTES` | `15` | Minutes between two checks of one account (5 to 1440). |
+| `OIDC_REVOCATION_GRACE_MINUTES` | `15` | Minutes a refusal must persist before suspension (0 to 1440). |
+| `OIDC_OFFBOARDING_MAX_PER_HOUR` | `5` | More refusals than this within an hour hold every suspension (a provider problem, not departures). |
+| `OIDC_OFFBOARDING_AUTO_REINSTATE` | on | `0` keeps a provider suspension until an admin lifts it; by default the person's next provider sign-in lifts it. |
+| `OIDC_OFFBOARDING_PRIMARY_ADMIN` | unset | `1` lets offboarding suspend the primary admin too. |
+| `OIDC_BACKCHANNEL_LOGOUT` | unset | `1` accepts back-channel logout tokens at `<APP_URL>/api/auth/oidc/backchannel-logout`. |
 
 ## Several installs in one container (optional)
 

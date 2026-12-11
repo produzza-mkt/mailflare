@@ -48,7 +48,7 @@ export const CORROBORATION_MS = 15 * MINUTE_MS;
 /** Retry delay after an attempt without a usable answer. */
 const RETRY_UNKNOWN_MS = 5 * MINUTE_MS;
 /** Accounts checked per run (the scheduler runs every minute on Node). */
-const BATCH = 25;
+const BATCH = 50;
 /** Consecutive attempts without an answer that end the run: the provider is down, wait for the next one. */
 const MAX_UNKNOWN_STREAK = 3;
 const LEASE_MS = 2 * MINUTE_MS;

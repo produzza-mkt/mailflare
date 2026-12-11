@@ -6,9 +6,19 @@ Configuration is by environment variables only. Nothing changes while `OIDC_ISSU
 
 ## Before you start: trust
 
-Version 1 matches accounts by email address. The provider's ID token must carry `email` and `email_verified: true`. The address is compared, ignoring case, with the account's sign-in address.
+An account's **first** provider sign-in finds it by email address. The provider's ID token must carry `email` and `email_verified: true`, and the address is compared, ignoring case, with the account's sign-in address. That first sign-in then **binds** the account to the provider identity: the token's issuer (`iss`) and subject id (`sub`).
 
-**Mailflare believes whatever the provider says about email addresses.** Anyone who can make the provider assert `alice@example.com` as verified can sign in as that account, including an administrator. Only configure a provider you control, and make sure its users cannot set their own unverified address. The provider's subject id (`sub`) is not stored yet; binding accounts to it is a planned follow-up.
+From then on:
+
+- The account is found by `iss` + `sub`, whatever email the token carries. Renaming someone at the provider keeps their sign-in working.
+- A token whose verified email names the account but whose `sub` (or issuer) differs is refused ("wrong account").
+- One provider identity can be bound to one account only.
+
+**Until an account is bound, Mailflare believes whatever the provider says about email addresses.** Anyone who can make the provider assert `alice@example.com` as verified can claim an unbound account, including an administrator's. Only configure a provider you control, and make sure its users cannot set their own unverified address.
+
+The binding is recorded before an account's own second step, if it needs one, is checked.
+
+To move accounts to another provider (a new issuer), the primary admin unbinds them (see [the admin listing](#admin-listing-and-audit-trail)). Their next sign-in binds them again by email.
 
 ## Settings
 
@@ -23,8 +33,17 @@ Version 1 matches accounts by email address. The provider's ID token must carry 
 | `OIDC_AUTO_PROVISION` | off | `1` creates accounts at first sign-in. See [New accounts](#new-accounts). |
 | `OIDC_DISABLE_PASSWORD_LOGIN` | off | `1` turns password sign-in off. See [Turning password sign-in off](#turning-password-sign-in-off). |
 | `OIDC_TRUST_MFA` | off | `1` counts the provider's sign-in as the second step. See [Two-step sign-in](#two-step-sign-in). |
+| `OIDC_OFFBOARDING` | off | `1` checks every bound account at the provider and suspends the ones it no longer accepts. Also adds `offline_access` to the scopes. See [Offboarding](#offboarding). |
+| `OIDC_ACCESS_CHECK_MINUTES` | `15` | How often each account is checked, in minutes (5 to 1440). |
+| `OIDC_REVOCATION_GRACE_MINUTES` | `15` | How long a refusal must persist before the account is suspended, in minutes (0 to 1440). |
+| `OIDC_OFFBOARDING_MAX_PER_HOUR` | `5` | Above this many refusals within an hour, nobody is suspended. See [When the provider is the problem](#when-the-provider-is-the-problem). |
+| `OIDC_OFFBOARDING_AUTO_REINSTATE` | on | `0` keeps a suspension until an admin lifts it. By default, the person's next provider sign-in lifts it. |
+| `OIDC_OFFBOARDING_PRIMARY_ADMIN` | off | `1` lets offboarding suspend the primary admin too. Off, the primary admin stays the break-glass account. |
+| `OIDC_BACKCHANNEL_LOGOUT` | off | `1` accepts back-channel logout tokens at `<APP_URL>/api/auth/oidc/backchannel-logout`. |
 
-`1`, `true`, `yes` and `on` all switch a flag on.
+`1`, `true`, `yes` and `on` all switch a flag on. `0`, `false`, `no` and `off` switch off a flag that is on by default. A number that cannot be read falls back to its default, and one outside its range is clamped to the range.
+
+With [multi-tenancy](multi-tenancy.md) on, every `OIDC_*` setting is per tenant (`config set <tenant> NAME=value`). Each tenant has its own provider, bindings, checks and logout endpoint, on its own host names.
 
 On Docker and Node, set them in `.env.docker`. On Cloudflare Workers, add them as variables, and `OIDC_CLIENT_SECRET` as a secret (`npx wrangler secret put OIDC_CLIENT_SECRET`). On Vercel, add them as environment variables.
 
@@ -53,6 +72,24 @@ If the configuration is incomplete, the server logs which setting is wrong, the 
 
    Authentik's issuer ends with a slash. Copy it from the provider's overview page, or from the `issuer` field of `https://auth.example.com/application/o/mailflare/.well-known/openid-configuration`.
 6. Restart Mailflare. The sign-in page now shows **Sign in with Authentik**.
+7. For [offboarding](#offboarding), also do the following:
+   - **Scopes:** add the `offline_access` scope mapping (authentik default OAuth Mapping: OpenID `offline_access`) to the provider's selected scopes. Authentik issues a refresh token only when it is both requested and allowed. Without it, accounts are bound but [unmonitored](#what-is-not-covered), and the server log says so at each sign-in.
+   - **Token validity:**
+     - Keep **Refresh token validity** well above seven days (the default is 30 days). Mailflare treats a refusal of a token unused for seven days as "may have expired on its own", not as a revocation.
+     - Keep **Refresh token threshold** at its default (0: a new refresh token on every use).
+     - **Access token validity** does not matter here.
+   - **Back-channel logout** (Authentik 2025.8 and later, marked preview there):
+     - Set **Logout URI** to `https://mail.example.com/api/auth/oidc/backchannel-logout`.
+     - Set **Logout Method** to **Back-channel**. In 2025.8 the field is called **Back-channel logout URI**.
+     - Keep a **Signing Key** selected. Without one, Authentik signs logout tokens with HS256, which Mailflare refuses.
+   - Set Mailflare's environment:
+
+     ```bash
+     OIDC_OFFBOARDING=1
+     OIDC_BACKCHANNEL_LOGOUT=1
+     ```
+
+   - Restart Mailflare, and ask everyone to sign in once through Authentik. That sign-in gives Mailflare their refresh token.
 
 Other providers work the same way. They must publish a discovery document, support the authorization code flow with PKCE S256 and `client_secret_basic` or `client_secret_post`, and put `email` and `email_verified` in the ID token.
 
@@ -60,7 +97,7 @@ Other providers work the same way. They must publish a discovery document, suppo
 
 1. The button opens `/api/auth/oidc/start`, which sends the browser to the provider. State, nonce and PKCE verifier stay in a signed, httpOnly cookie for ten minutes. Starting a second sign-in in another tab replaces the first.
 2. The provider sends the browser back to `/api/auth/oidc/callback`. Mailflare checks `state`, exchanges the code with the client secret and the PKCE verifier, and validates the ID token: the signature against the provider's keys, issuer, audience (and `azp` when there are several audiences), expiry, issue time (60 seconds of clock difference allowed) and nonce.
-3. The account is found by its verified email. A disabled or deleted account is refused.
+3. The account is found by its bound `iss` + `sub`, or, for its first provider sign-in, by its verified email (see [trust](#before-you-start-trust)). A disabled or deleted account is refused. The exception is an account offboarding suspended, which this sign-in reinstates unless `OIDC_OFFBOARDING_AUTO_REINSTATE=0` (see [Coming back](#coming-back)).
 4. If the account requires a second step, the usual code or passkey screen follows (see below). Otherwise Mailflare signs the browser in, exactly like a password sign-in.
 
 Errors from the provider or the checks return to the sign-in page with a short message. The provider's own error text is never shown or logged.
@@ -85,7 +122,7 @@ With `OIDC_TRUST_MFA=1`, the provider's sign-in also counts as the second step. 
 
 ## Confirming your identity
 
-Some changes ask you to confirm your identity first, for example creating an app password. With SSO configured, **Settings → App passwords** also offers **Confirm with <provider>**. Mailflare sends you to the provider with a forced fresh sign-in (`prompt=login`, `max_age=0`; Authentik honours both and reports `auth_time`), checks that the ID token's `auth_time` is no older than the moment you clicked, and that the provider account has the same verified email as the signed-in account. It then issues the same single-use, ten-minute confirmation as the password and passkey paths, bound to this session, this change and your current security settings. The page restores the form and creates the app password.
+Some changes ask you to confirm your identity first, for example creating an app password. With SSO configured, **Settings → App passwords** also offers **Confirm with <provider>**. Mailflare sends you to the provider with a forced fresh sign-in (`prompt=login`, `max_age=0`; Authentik honours both and reports `auth_time`), checks that the ID token's `auth_time` is no older than the moment you clicked, and that the provider account is the signed-in account's bound identity (same `iss` + `sub`). If the account is not bound yet, it checks for the same verified email instead, and binds the account. It then issues the same single-use, ten-minute confirmation as the password and passkey paths, bound to this session, this change and your current security settings. The page restores the form and creates the app password.
 
 The same rules as the password path apply:
 
@@ -95,7 +132,14 @@ The same rules as the password path apply:
 
 This is how an account that signs in only through SSO creates app passwords for mail, calendar and contacts apps, including IMAP and SMTP submission ones when those listeners are on: the protocols and mailboxes chosen before the redirect are kept for the trip.
 
-Only app password creation offers the provider confirmation so far. Other confirmations (passkeys, password, two-step settings, API and MCP keys, forwarding, webhooks, account changes by administrators) still need a password or a passkey.
+**Settings → API keys** offers the provider confirmation too:
+
+- for creating an API key or an MCP key;
+- for letting an MCP key approve its own sends.
+
+The form, or the key being changed, is kept in the tab for the trip.
+
+Other confirmations still need a password or a passkey: passkeys, password, two-step settings, forwarding, webhooks, and account changes by administrators.
 
 ## Turning password sign-in off
 
@@ -112,7 +156,156 @@ Turning the switch off brings everything back.
 
 ## Signing out
 
-Signing out ends the Mailflare session only. Mailflare does not sign you out of the provider (single logout is not implemented), so the next **Sign in with ...** may go straight through.
+Signing out of Mailflare ends the Mailflare session only. Mailflare does not sign you out of the provider, so the next **Sign in with ...** may go straight through.
+
+The other direction works with `OIDC_BACKCHANNEL_LOGOUT=1`. When a provider session ends, the provider posts a logout token to `/api/auth/oidc/backchannel-logout`. This happens when you sign out at the provider, when an admin ends the session, when it expires, and on Authentik 2026.8 and later when the user is deactivated. Mailflare then ends the web sessions that this provider session signed in.
+
+- It matches them by the provider's session id (`sid`), which it records at each provider sign-in.
+- If the token names only the user (`sub`), it ends every web session that the provider signed in for that account.
+- Sessions started with a password or passkey are not touched.
+- A logout never suspends anyone. With offboarding on, it moves the account's access check to the next run (see below).
+
+## Offboarding
+
+Goal: when someone loses access at the provider (deactivated or deleted there), their Mailflare access ends within a bounded time, on every protocol, without anyone touching Mailflare. And a provider outage or misconfiguration must never lock the company out of its mail.
+
+The feature is off until `OIDC_OFFBOARDING=1`, and needs a working OIDC configuration. Single installs and tenants (each with its own settings) work the same way.
+
+### How it works
+
+1. **Refresh token.** With offboarding on, sign-in asks for `offline_access`.
+   - Mailflare keeps the provider's refresh token, encrypted (AES-256-GCM, with a key derived from the installation's signing secret, which is per tenant in tenancy mode).
+   - Each new provider sign-in replaces it.
+   - The token is used for nothing but this check. It gives no access to mail.
+2. **Access check.** A scheduled job runs every minute on Node, or every five minutes on Cloudflare Workers. It sends one refresh grant per bound account that is due, oldest first, at most 50 per run.
+   - Each account is due every `OIDC_ACCESS_CHECK_MINUTES`, and sooner after a logout token or a refusal.
+   - The provider rotates the token at each check (Authentik does by default), and Mailflare stores the new one with a compare-and-swap, so an older token never overwrites a newer one.
+3. **Only a definitive refusal counts.** That is an HTTP 400 with `error: "invalid_grant"`, which Authentik returns when the user is deactivated or deleted (deactivation also deletes their refresh tokens). Everything else is "unknown": nothing changes, and the account is checked again in five minutes.
+   - Unknown answers: network errors, timeouts, redirects, 429, 5xx, a body that is not the expected JSON, and a discovery or key failure.
+   - Client errors (`invalid_client`, `unauthorized_client`, `invalid_scope`, `unsupported_grant_type`, `invalid_request`, 401, 403) mean the client is misconfigured, not that the person left. They stop the run and are logged.
+   - Three unanswered attempts in a row also end the run.
+4. **A refusal must be confirmed** before anyone is suspended. `invalid_grant` does not say why: Authentik answers the same for a deactivated user and for an expired, revoked or reused token. So:
+   - **Grace:** a first refusal marks the account `suspect`. It is suspended at a second refusal at least `OIDC_REVOCATION_GRACE_MINUTES` later. With a grace of 0, the second check still comes one run later.
+   - **Corroboration:** a refusal within 15 minutes after a valid back-channel logout token for the same account suspends at once. Two independent signals agree.
+   - **Ambiguous refusals:** if the attempt just before the refusal got no answer, that lost request may have rotated the token away at the provider, so the refusal may be Mailflare's own doing. The grace is then at least 24 hours. A new sign-in in the meantime clears it.
+   - **Tokens that may have lapsed:** an expired token (per the provider's `refresh_expires_in`, when it sends one), or a token not successfully used for seven days (for example after Mailflare was down), is never a revocation. The account becomes `unmonitored` and the audit log says `auth.oidc_monitoring_lapsed`.
+5. **Suspension.** The account is disabled, exactly as an admin would disable it. Its web sessions are deleted, its realtime connections are told to close, and the reason and time are recorded (see [audit trail](#admin-listing-and-audit-trail)).
+
+A suspended account keeps everything, so an admin (or the person, by signing in again) can bring it back as it was:
+
+- Mail keeps arriving and is stored. Disabled accounts still receive mail.
+- Messages, contacts, calendars, files, settings, passkeys and keys are kept. Only the dead refresh token is dropped.
+- The license seat is freed.
+
+### When the provider is the problem
+
+If the provider loses its tokens (restored from an old backup, the application re-created, keys or subject mode changed), every account is refused at once. Mailflare treats many refusals at once as a provider problem, not a wave of departures, and suspends nobody while it lasts:
+
+- **When:** more than `OIDC_OFFBOARDING_MAX_PER_HOUR` accounts (default 5) are refused, counting those waiting for confirmation and those suspended in the last hour. Or, with at least two monitored accounts, more than half of them are.
+- **Signals:** the server logs an error at every run, and the audit log records `auth.oidc_suspension_held` once an hour.
+- **Accounts:** they stay `suspect` and keep working. They clear by themselves when the provider accepts their tokens again, or when the person signs in again.
+- **Real mass departure:** if many people really left at once, raise `OIDC_OFFBOARDING_MAX_PER_HOUR` for that day, or disable the accounts in **Admin → Accounts**.
+
+The primary admin is never checked or suspended unless `OIDC_OFFBOARDING_PRIMARY_ADMIN=1`, and keeps password sign-in even with `OIDC_DISABLE_PASSWORD_LOGIN`. So there is always a way in.
+
+### Worst-case delays
+
+These are the times from deactivation at the provider to loss of access in Mailflare, with the defaults (check every 15 minutes, grace 15 minutes) on Node. They assume the provider is reachable; unknown answers do not count, so an outage delays the check by its length.
+
+| Access | Authentik 2026.8+ with back-channel logout, user had a live Authentik session | Otherwise (refresh check only) |
+| --- | --- | --- |
+| Web sessions started through the provider | Seconds: the logout token ends them | ≤ 32 minutes |
+| Every other web session, sign-in by password or passkey | ≤ 2 minutes | ≤ 32 minutes |
+| App passwords (IMAP, SMTP submission, JMAP, CalDAV, CardDAV): new logins and requests | ≤ 2 minutes | ≤ 32 minutes |
+| Open IMAP and submission connections | ≤ 3 minutes (closed at their next 60-second recheck) | ≤ 33 minutes |
+| API keys and MCP keys | ≤ 2 minutes | ≤ 32 minutes |
+| Realtime connections of the web app | Closed at suspension | Closed at suspension |
+
+How the figures add up:
+
+- **Without back-channel logout:** up to `OIDC_ACCESS_CHECK_MINUTES` until the next check, plus `OIDC_REVOCATION_GRACE_MINUTES` until confirmation, plus up to two scheduler runs (one minute each on Node, five on Workers).
+- **With back-channel logout:** one scheduler run after the logout token arrives.
+- **Shorter:** `OIDC_ACCESS_CHECK_MINUTES=5` and `OIDC_REVOCATION_GRACE_MINUTES=0` bring the refresh-only figure to about 7 minutes, with more requests to the provider: one per account every 5 minutes.
+- **Throughput:** one run checks at most 50 accounts, so a single Node server keeps up with about 50 × `OIDC_ACCESS_CHECK_MINUTES` monitored accounts (750 at the default). Raise the interval for more. On Workers it is a fifth of that.
+- **Vercel:** frequent jobs run once a day there, so offboarding is not practical on Vercel.
+
+### What is not covered
+
+- **Accounts without a refresh token are `unmonitored`, and never suspended.**
+  - These are accounts that have not signed in through the provider since offboarding was switched on (people who only use mail apps on a phone, for example).
+  - Also accounts whose provider sent no refresh token (scope not allowed), whose token lapsed, or that an admin reinstated by hand.
+  - The [admin listing](#admin-listing-and-audit-trail) shows them. They become monitored at their next provider sign-in.
+- **Accounts that never signed in through the provider** are not bound, and offboarding never touches them.
+- **The primary admin**, unless `OIDC_OFFBOARDING_PRIMARY_ADMIN=1`.
+- **Removing someone from the application at the provider without deactivating them** is not known to end their refresh token. Examples are a group, a policy binding or an application entitlement. Whether Authentik re-checks application policies on a refresh grant has not been verified. Deactivate or delete the user.
+- **Open JMAP event streams** (`/jmap/eventsource`) are not cut. They carry only state strings ("something changed"), and every request for content is refused once the account is disabled.
+- **What is already on a device** (downloaded mail, a calendar copy) stays there.
+- **Other runtimes:** Cloudflare Workers check every five minutes. Vercel runs frequent jobs once a day.
+
+### Coming back
+
+- **Reactivated at the provider.** By default (`OIDC_OFFBOARDING_AUTO_REINSTATE` on), the person's next provider sign-in reinstates the account. It must be the same `iss` + `sub`, and a license seat must be free. The account is re-enabled, and its kept app passwords and keys work again; the audit log says `auth.oidc_reinstated` by `provider_sign_in`. With `OIDC_OFFBOARDING_AUTO_REINSTATE=0`, the sign-in is refused like any disabled account's, until an admin re-enables it.
+- **Re-enabled by an admin** in **Admin → Accounts.** The suspension ends at the next run (`auth.oidc_reinstated` by `admin`). The account stays `unmonitored` until the person signs in through the provider again, because its old refresh token is dead. It is not suspended again for that token.
+- **Disabled by an admin** (not by offboarding). A provider sign-in never re-enables it.
+
+### Admin listing and audit trail
+
+- `GET /api/admin/oidc/accounts` lists every bound account for account administrators: its issuer, state (`active`, `suspect`, `suspended`, `unmonitored`), last check, last confirmation, suspension time and reason, last error, and whether it is monitored. It never shows a token.
+- `POST /api/admin/oidc/accounts` with `{"userId": "...", "action": "unbind"}` forgets a binding. It is for the primary admin only, and is recorded as `auth.oidc_unbound`.
+- The audit log records these events. Each row has the time, the account and the reason:
+
+  | Event | When |
+  | --- | --- |
+  | `auth.oidc_suspended` | An account is suspended. Reason `provider_refused` or `provider_refused_after_logout`, the first refusal time, and whether the account was already disabled. |
+  | `auth.oidc_reinstated` | A suspension ends (`by`: `provider_sign_in` or `admin`). |
+  | `auth.oidc_suspension_held` | The mass-refusal hold is in force. |
+  | `auth.oidc_monitoring_lapsed` | A token lapsed, and the account is now unmonitored. |
+  | `auth.oidc_backchannel_logout` | A logout token ended sessions. |
+
+- There is no screen for these yet: the admin audit page lists sign-ins and sign-outs only. Read them through the API or the database.
+
+### Back-channel logout endpoint
+
+`POST /api/auth/oidc/backchannel-logout` with `logout_token=<JWT>` (`application/x-www-form-urlencoded`). It answers 404 unless `OIDC_BACKCHANNEL_LOGOUT=1`.
+
+The token is validated fully (OpenID Connect Back-Channel Logout 1.0, section 2.6):
+
+- **Signature:** checked against the provider's keys, with public-key algorithms only. HS256 and encrypted tokens are refused.
+- **`typ`:** if present, it must be `logout+jwt` or `JWT`.
+- **Issuer and audience:** `iss` is the discovery document's issuer, and `aud` contains the client id.
+- **Time:** `iat` must be at most 10 minutes old (60 seconds of clock difference allowed), and `exp`, if present, not passed.
+- **Claims:** `events` must contain `http://schemas.openid.net/event/backchannel-logout` with an object value, `sub` and/or `sid` must be present, and there must be no `nonce`.
+- **`jti`:** it is required, and accepted once (replays are refused).
+
+The answers:
+
+| Answer | When |
+| --- | --- |
+| Empty `200` | Any valid token, whether or not it names an account here, so the endpoint does not reveal who exists. |
+| `400 {"error":"invalid_request"}` | Anything invalid. It spends the sender address's sign-in budget. |
+| `429` | That budget is spent. Valid tokens never spend it, so the provider is not throttled. |
+| `503` | The provider's discovery document or keys cannot be fetched, so the provider retries. |
+
+An unknown key id refetches the provider's keys at most once a minute.
+
+### Runbook: an employee left
+
+1. **At the provider: deactivate the user** (Authentik: **Directory → Users →** the user **→ Deactivate**), or delete them.
+   - Deactivation is what ends their refresh tokens. Removing them from a group or application may not (see above).
+2. **Wait for Mailflare.** With back-channel logout on Authentik 2026.8 or later, this takes about two minutes; otherwise at most `OIDC_ACCESS_CHECK_MINUTES` + `OIDC_REVOCATION_GRACE_MINUTES` + 2 minutes (32 by default).
+   - The account appears as `suspended` in `GET /api/admin/oidc/accounts`, with an `auth.oidc_suspended` audit row.
+3. **If it must be immediate,** also disable the account in **Admin → Accounts**. That takes effect at once on every protocol (open IMAP and submission connections within 60 seconds).
+4. **If it does not happen,** check the listing:
+   - `unmonitored`: no refresh token. Disable by hand.
+   - `suspect`: confirmation pending, or held. Check the server log for "holding suspensions".
+   - `lastError` shows provider or client errors.
+5. **Mail:** it keeps arriving and nothing is deleted.
+   - The account's own forwarding, rules and webhooks stop while it is disabled, as for any disabled account.
+   - Handing the mailbox to a colleague is a separate step, with Mailflare's usual tools for a disabled account.
+   - Deleting the account later is a separate decision, with its own retention period.
+6. **If the person comes back,** reactivate them at the provider. Their next provider sign-in reinstates the account, unless `OIDC_OFFBOARDING_AUTO_REINSTATE=0`, in which case an admin re-enables it.
+
+Check the listing for `unmonitored` accounts from time to time. Offboarding cannot cover someone who never signed in through the provider after it was switched on.
 
 ## Network
 
@@ -127,6 +320,10 @@ Mailflare fetches the discovery document, the provider's keys and tokens from th
 | No verified email address | The ID token has no `email`, or `email_verified` is not `true`. In Authentik, see step 4. |
 | No account for this email | Create the account, or set `OIDC_AUTO_PROVISION=1`. |
 | This sign-in attempt has expired | More than ten minutes passed, cookies are blocked, or a second sign-in started in another tab. |
+| Wrong account | The account is bound to another provider identity (another `sub` or another issuer) than the one signing in. Unbind it if the provider changed (see [admin listing](#admin-listing-and-audit-trail)). |
+| Log: "the provider issued no refresh token" | Offboarding is on, but the provider did not issue a refresh token. In Authentik, add the `offline_access` scope mapping to the provider. |
+| Log: "OIDC offboarding is holding suspensions" | Many accounts were refused at once. Check the provider (see [When the provider is the problem](#when-the-provider-is-the-problem)). |
+| Log: "OIDC access check stopped: Refresh refused the client" | Client id or secret wrong, or the refresh grant not allowed for the client. Nobody is suspended for this. |
 
 ## Related
 

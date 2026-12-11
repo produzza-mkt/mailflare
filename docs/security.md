@@ -45,7 +45,8 @@ An **app password** lets a mail or calendar app sign in without your password or
 
 ### Create and limits
 
-- Creating one needs a fresh identity check (password plus code, or passkey; with [single sign-on](sso-oidc.md) configured, also a forced fresh sign-in at the provider). So does an API key with the `jmap` scope, which still needs a password or passkey.
+- Creating one needs a fresh identity check: password plus code, or passkey, or, with [single sign-on](sso-oidc.md) configured, a forced fresh sign-in at the provider. So does an API key with the `jmap` scope.
+- With single sign-on and [offboarding](sso-oidc.md#offboarding), app passwords stop working when their owner is deactivated at the provider (see below).
 - 16 random characters, shown once, stored only as a SHA-256 hash.
 - Limited to chosen protocols (JMAP; calendar and contacts when an admin turned a sync switch on; IMAP and SMTP submission when the self-hosted listeners are on) and mailboxes. It cannot open the web app or call `/api`.
 - Exception: the mobile routes `/api/mobile/push` and `/api/mobile/avatar` accept the `jmap` scope, without the HTTPS check or guess limit.
@@ -98,6 +99,24 @@ Off by default (`IMAP_ENABLED`, `SUBMISSION_ENABLED`; Docker/Node only). Setup a
 Changing or resetting the password, changing two-step sign-in, an admin reset, or **Sign out everywhere** deletes every key: app passwords, mobile, API, MCP and admin keys, and calendar links. Sends waiting for approval from those keys are cancelled.
 
 Creating a key that reaches mail or administers the install needs a fresh identity check.
+
+## Offboarding
+
+Disabling an account in **Admin → Accounts** ends its access at once:
+
+- every web session and every key is refused (app passwords on IMAP, SMTP submission, JMAP and CalDAV/CardDAV, API, MCP and admin keys);
+- open IMAP and submission connections close within 60 seconds;
+- mail for the account is still stored.
+
+With [single sign-on](sso-oidc.md), people are usually managed at the provider instead. Without more, deactivating someone there changes nothing in Mailflare: their sessions and app passwords keep working until an admin also disables the account here.
+
+`OIDC_OFFBOARDING=1` closes that gap ([details, delays and limits](sso-oidc.md#offboarding)):
+
+- Mailflare checks every account bound to a provider identity with the provider's refresh token, every 15 minutes by default.
+- It suspends (disables, reversibly) an account the provider definitively refuses, after a grace period, or at once when a back-channel logout corroborates the refusal.
+- Provider outages, errors and many refusals at once never suspend anyone, and the primary admin is exempt.
+
+Accounts that have not signed in through the provider since the switch are not covered, and the admin listing shows them.
 
 ## Related
 
