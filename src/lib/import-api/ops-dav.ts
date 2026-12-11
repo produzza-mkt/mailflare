@@ -1,0 +1,102 @@
+import { and, eq, ne } from "drizzle-orm";
+import { getDb } from "@/db";
+import { calendarEvents, davCalendarObjects } from "@/db/schema";
+import { listOwnAddresses } from "@/lib/calendar/import-store";
+import { rowsHash } from "@/lib/dav/calendar-merge";
+import type { EventRow } from "@/lib/dav/calendar-render";
+import { findCalendarByName } from "@/lib/dav/calendar-store";
+import { putCalendarResource } from "@/lib/dav/calendar-write";
+import { putCard } from "@/lib/dav/card-write";
+import type { DavContext } from "@/lib/dav/collections";
+import { MAX_PUT_BODY } from "@/lib/dav/writes";
+import { fail, json, readBytes, targetUser, type ImportContext } from "./context";
+import { findImportItem, saveImportItem, touchImportItem, validSourceKey } from "./items";
+
+/**
+ * Fork (docs/import-api.md): calendar events and contacts go through the CalDAV and CardDAV write paths, so they are
+ * stored exactly as a phone's PUT would store them: the whole iCalendar or vCard body is kept (every reminder,
+ * attendee answer, attachment link, custom repeat rule; every phone, address and note, and contacts without an email
+ * address), and the columns the web app reads are derived from it. No invitation or reply is sent.
+ */
+
+const RESOURCE_NAME = /^[A-Za-z0-9._-]{1,200}\.(ics|vcf)$/;
+
+function davContext(ctx: ImportContext, user: { id: string; email: string; name: string; timeZone?: string | null }): DavContext {
+	return { env: ctx.env, userId: user.id, email: user.email, name: user.name, timeZone: user.timeZone ?? null, origin: ctx.url.origin };
+}
+
+async function bodyRequest(ctx: ImportContext, contentType: string, previous: boolean): Promise<{ request: Request; bytes: number }> {
+	const bytes = await readBytes(ctx.request, MAX_PUT_BODY);
+	// A first write must not overwrite a resource someone else created under the same name; a repeat may replace its own.
+	const headers: Record<string, string> = { "Content-Type": contentType };
+	if (!previous) headers["If-None-Match"] = "*";
+	return { request: new Request(ctx.url, { method: "PUT", headers, body: new TextDecoder().decode(bytes) }), bytes: bytes.byteLength };
+}
+
+/**
+ * PUT /calendar?userId=&name=&sourceKey=&reminderMinutes= with a text/calendar body (one series with its exceptions).
+ * `reminderMinutes` is the reminder the web app pushes (one per event); every VALARM stays in the body for devices.
+ * A repeat with the same `sourceKey` replaces the resource (a delta run's changed event).
+ */
+export async function putEvent(ctx: ImportContext): Promise<Response> {
+	const params = ctx.url.searchParams;
+	const sourceKey = validSourceKey(params.get("sourceKey"));
+	const name = params.get("name") ?? "";
+	if (!sourceKey) return fail(400, "sourceKey is required");
+	if (!RESOURCE_NAME.test(name) || !name.endsWith(".ics")) return fail(400, "name must be a resource name ending in .ics");
+	const user = await targetUser(ctx, params.get("userId"));
+	const known = await findImportItem(ctx.env, sourceKey);
+	const { request, bytes } = await bodyRequest(ctx, "text/calendar", !!known);
+	const dav = davContext(ctx, user);
+	const response = await putCalendarResource(dav, name, request, () => listOwnAddresses(getDb(ctx.env), user.id, user.email));
+	if (response.status !== 201 && response.status !== 204) {
+		const detail = await response.text().catch(() => "");
+		return json({ error: "Event refused", status: response.status, detail: detail.slice(0, 300) }, response.status === 507 ? 507 : response.status === 412 ? 409 : 422);
+	}
+	const resource = await findCalendarByName(ctx.env, user.id, name);
+	if (!resource) return fail(500, "Event stored but not found");
+	const minutes = params.get("reminderMinutes");
+	const reminder = minutes !== null && /^\d{1,5}$/.test(minutes) && Number(minutes) <= 10080 ? Number(minutes) : null;
+	if (reminder !== null) await setReminder(ctx, user.id, resource.id, reminder);
+	if (known) await touchImportItem(ctx.env, sourceKey);
+	else await saveImportItem(ctx.env, { sourceKey, kind: "event", targetId: resource.id, userId: user.id, bytes, credentialId: ctx.auth.credential.id });
+	ctx.audit.items = 1;
+	ctx.audit.bytes = bytes;
+	return json({ eventId: resource.id, created: response.status === 201 }, response.status === 201 ? 201 : 200);
+}
+
+/**
+ * Sets the web reminder of the master row and refreshes the stored body's row hash, so the body (with all its
+ * alarms) is still served byte for byte instead of being merged from the rows.
+ */
+async function setReminder(ctx: ImportContext, userId: string, eventId: string, minutes: number) {
+	const db = getDb(ctx.env);
+	await db.update(calendarEvents).set({ reminderMinutes: minutes }).where(and(eq(calendarEvents.id, eventId), eq(calendarEvents.userId, userId)));
+	const [master] = await db.select().from(calendarEvents).where(eq(calendarEvents.id, eventId)).limit(1);
+	if (!master) return;
+	const overrides = await db.select().from(calendarEvents).where(and(eq(calendarEvents.userId, userId), eq(calendarEvents.davObjectId, eventId), ne(calendarEvents.id, eventId)));
+	const hash = await rowsHash(master as EventRow, overrides.map((row) => ({ ...row, reminderMinutes: null }) as EventRow));
+	await db.update(davCalendarObjects).set({ rowsHash: hash }).where(eq(davCalendarObjects.id, eventId));
+}
+
+/** PUT /contacts?userId=&name=&sourceKey= with a text/vcard body: one contact or one contact group (KIND:group). */
+export async function putContact(ctx: ImportContext): Promise<Response> {
+	const params = ctx.url.searchParams;
+	const sourceKey = validSourceKey(params.get("sourceKey"));
+	const name = params.get("name") ?? "";
+	if (!sourceKey) return fail(400, "sourceKey is required");
+	if (!RESOURCE_NAME.test(name) || !name.endsWith(".vcf")) return fail(400, "name must be a resource name ending in .vcf");
+	const user = await targetUser(ctx, params.get("userId"));
+	const known = await findImportItem(ctx.env, sourceKey);
+	const { request, bytes } = await bodyRequest(ctx, "text/vcard", !!known);
+	const response = await putCard(davContext(ctx, user), name, request);
+	if (response.status !== 201 && response.status !== 204) {
+		const detail = await response.text().catch(() => "");
+		return json({ error: "Contact refused", status: response.status, detail: detail.slice(0, 300) }, response.status === 507 ? 507 : response.status === 412 ? 409 : 422);
+	}
+	if (known) await touchImportItem(ctx.env, sourceKey);
+	else await saveImportItem(ctx.env, { sourceKey, kind: "card", targetId: name, userId: user.id, bytes, credentialId: ctx.auth.credential.id });
+	ctx.audit.items = 1;
+	ctx.audit.bytes = bytes;
+	return json({ name, created: response.status === 201 }, response.status === 201 ? 201 : 200);
+}

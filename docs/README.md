@@ -33,6 +33,7 @@ Guides for setting up and running Mailflare. Looking for how to use the app? See
 - [Email assistant and MCP](email-assistant-and-mcp.md)
 - [Promotions and subscriptions](promotions.md)
 - [Importing from Google Takeout](import.md)
+- [Operator import API (moving a company in)](import-api.md)
 
 ## Developers
 

@@ -695,10 +695,10 @@
     {
       "name": "9004_oidc_offboarding.sql",
       "statements": [
-        "CREATE TABLE `oidc_identities` (\n\t`user_id` varchar(191) NOT NULL,\n\t`issuer` varchar(191) NOT NULL,\n\t`subject` varchar(191) NOT NULL,\n\t`state` varchar(191) NOT NULL DEFAULT 'active',\n\t`bound_at` bigint NOT NULL,\n\t`last_sign_in_at` bigint,\n\t`last_checked_at` bigint,\n\t`last_ok_at` bigint,\n\t`check_due_at` bigint,\n\t`suspect_since` bigint,\n\t`suspect_count` bigint NOT NULL DEFAULT 0,\n\t`suspect_ambiguous` boolean NOT NULL DEFAULT false,\n\t`indeterminate_at` bigint,\n\t`logout_at` bigint,\n\t`suspended_at` bigint,\n\t`suspended_reason` longtext,\n\t`disabled_by_offboarding` boolean NOT NULL DEFAULT false,\n\t`last_error` longtext,\n\t`lease_until` bigint,\n\tCONSTRAINT `oidc_identities_user_id` PRIMARY KEY(`user_id`),\n\tCONSTRAINT `oidc_identities_subject_idx` UNIQUE(`issuer`,`subject`)\n);",
-        "CREATE TABLE `oidc_refresh_tokens` (\n\t`user_id` varchar(191) NOT NULL,\n\t`token` longtext NOT NULL,\n\t`version` bigint NOT NULL DEFAULT 0,\n\t`obtained_at` bigint NOT NULL,\n\t`expires_at` bigint,\n\tCONSTRAINT `oidc_refresh_tokens_user_id` PRIMARY KEY(`user_id`)\n);",
-        "CREATE TABLE `oidc_sessions` (\n\t`session_id` varchar(191) NOT NULL,\n\t`user_id` varchar(191) NOT NULL,\n\t`sid` varchar(191),\n\t`created_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_sessions_session_id` PRIMARY KEY(`session_id`)\n);",
-        "CREATE TABLE `oidc_logout_jtis` (\n\t`id` varchar(191) NOT NULL,\n\t`expires_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_logout_jtis_id` PRIMARY KEY(`id`)\n);",
+        "CREATE TABLE `oidc_identities` (\r\n\t`user_id` varchar(191) NOT NULL,\r\n\t`issuer` varchar(191) NOT NULL,\r\n\t`subject` varchar(191) NOT NULL,\r\n\t`state` varchar(191) NOT NULL DEFAULT 'active',\r\n\t`bound_at` bigint NOT NULL,\r\n\t`last_sign_in_at` bigint,\r\n\t`last_checked_at` bigint,\r\n\t`last_ok_at` bigint,\r\n\t`check_due_at` bigint,\r\n\t`suspect_since` bigint,\r\n\t`suspect_count` bigint NOT NULL DEFAULT 0,\r\n\t`suspect_ambiguous` boolean NOT NULL DEFAULT false,\r\n\t`indeterminate_at` bigint,\r\n\t`logout_at` bigint,\r\n\t`suspended_at` bigint,\r\n\t`suspended_reason` longtext,\r\n\t`disabled_by_offboarding` boolean NOT NULL DEFAULT false,\r\n\t`last_error` longtext,\r\n\t`lease_until` bigint,\r\n\tCONSTRAINT `oidc_identities_user_id` PRIMARY KEY(`user_id`),\r\n\tCONSTRAINT `oidc_identities_subject_idx` UNIQUE(`issuer`,`subject`)\r\n);",
+        "CREATE TABLE `oidc_refresh_tokens` (\r\n\t`user_id` varchar(191) NOT NULL,\r\n\t`token` longtext NOT NULL,\r\n\t`version` bigint NOT NULL DEFAULT 0,\r\n\t`obtained_at` bigint NOT NULL,\r\n\t`expires_at` bigint,\r\n\tCONSTRAINT `oidc_refresh_tokens_user_id` PRIMARY KEY(`user_id`)\r\n);",
+        "CREATE TABLE `oidc_sessions` (\r\n\t`session_id` varchar(191) NOT NULL,\r\n\t`user_id` varchar(191) NOT NULL,\r\n\t`sid` varchar(191),\r\n\t`created_at` bigint NOT NULL,\r\n\tCONSTRAINT `oidc_sessions_session_id` PRIMARY KEY(`session_id`)\r\n);",
+        "CREATE TABLE `oidc_logout_jtis` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`expires_at` bigint NOT NULL,\r\n\tCONSTRAINT `oidc_logout_jtis_id` PRIMARY KEY(`id`)\r\n);",
         "ALTER TABLE `oidc_identities` ADD CONSTRAINT `oidc_identities_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
         "ALTER TABLE `oidc_refresh_tokens` ADD CONSTRAINT `oidc_refresh_tokens_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
         "ALTER TABLE `oidc_sessions` ADD CONSTRAINT `oidc_sessions_session_id_sessions_id_fk` FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON DELETE cascade ON UPDATE no action;",
@@ -710,9 +710,21 @@
       ]
     },
     {
+      "name": "9005_import_api.sql",
+      "statements": [
+        "CREATE TABLE `import_credentials` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`name` longtext NOT NULL,\r\n\t`prefix` longtext NOT NULL,\r\n\t`key_sha256` varchar(191) NOT NULL,\r\n\t`scopes` longtext NOT NULL,\r\n\t`created_by_user_id` varchar(191) NOT NULL,\r\n\t`created_at` bigint NOT NULL,\r\n\t`expires_at` bigint NOT NULL,\r\n\t`revoked_at` bigint,\r\n\t`last_used_at` bigint,\r\n\t`rate_per_minute` bigint NOT NULL DEFAULT 1200,\r\n\tCONSTRAINT `import_credentials_id` PRIMARY KEY(`id`),\r\n\tCONSTRAINT `import_credentials_key_sha256_idx` UNIQUE(`key_sha256`)\r\n);",
+        "CREATE TABLE `import_audit` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`credential_id` varchar(191) NOT NULL,\r\n\t`action` longtext NOT NULL,\r\n\t`target_user_id` longtext,\r\n\t`outcome` longtext NOT NULL,\r\n\t`items` bigint NOT NULL DEFAULT 0,\r\n\t`bytes` bigint NOT NULL DEFAULT 0,\r\n\t`detail` longtext,\r\n\t`ip` longtext,\r\n\t`created_at` bigint NOT NULL,\r\n\tCONSTRAINT `import_audit_id` PRIMARY KEY(`id`)\r\n);",
+        "CREATE TABLE `import_items` (\r\n\t`source_key` varchar(191) NOT NULL,\r\n\t`kind` varchar(191) NOT NULL,\r\n\t`target_id` varchar(191) NOT NULL,\r\n\t`user_id` varchar(191),\r\n\t`bytes` bigint NOT NULL DEFAULT 0,\r\n\t`credential_id` longtext NOT NULL,\r\n\t`created_at` bigint NOT NULL,\r\n\t`updated_at` bigint NOT NULL,\r\n\tCONSTRAINT `import_items_source_key` PRIMARY KEY(`source_key`)\r\n);",
+        "ALTER TABLE `import_credentials` ADD CONSTRAINT `import_credentials_created_by_user_id_users_id_fk` FOREIGN KEY (`created_by_user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX `import_audit_credential_idx` ON `import_audit` (`credential_id`,`created_at`);",
+        "CREATE INDEX `import_items_user_kind_idx` ON `import_items` (`user_id`,`kind`);",
+        "CREATE INDEX `import_items_target_idx` ON `import_items` (`target_id`);"
+      ]
+    },
+    {
       "name": "9010_outbound_delivery.sql",
       "statements": [
-        "CREATE TABLE `outbound_delivery` (\n\t`job_id` varchar(191) NOT NULL,\n\t`message_id` varchar(191),\n\t`state` varchar(191) NOT NULL DEFAULT 'pending',\n\t`attempts` bigint NOT NULL DEFAULT 0,\n\t`first_attempt_at` bigint,\n\t`next_attempt_at` bigint,\n\t`deadline_at` bigint,\n\t`lease_owner` varchar(191),\n\t`lease_expires_at` bigint,\n\t`call_started_at` bigint,\n\t`ambiguous_since` bigint,\n\t`ambiguous_provider` varchar(64),\n\t`last_outcome` varchar(64),\n\t`last_error` longtext,\n\t`provider` varchar(64),\n\t`rfc_message_id` longtext,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `outbound_delivery_job_id` PRIMARY KEY(`job_id`)\n);",
+        "CREATE TABLE `outbound_delivery` (\r\n\t`job_id` varchar(191) NOT NULL,\r\n\t`message_id` varchar(191),\r\n\t`state` varchar(191) NOT NULL DEFAULT 'pending',\r\n\t`attempts` bigint NOT NULL DEFAULT 0,\r\n\t`first_attempt_at` bigint,\r\n\t`next_attempt_at` bigint,\r\n\t`deadline_at` bigint,\r\n\t`lease_owner` varchar(191),\r\n\t`lease_expires_at` bigint,\r\n\t`call_started_at` bigint,\r\n\t`ambiguous_since` bigint,\r\n\t`ambiguous_provider` varchar(64),\r\n\t`last_outcome` varchar(64),\r\n\t`last_error` longtext,\r\n\t`provider` varchar(64),\r\n\t`rfc_message_id` longtext,\r\n\t`updated_at` bigint NOT NULL,\r\n\tCONSTRAINT `outbound_delivery_job_id` PRIMARY KEY(`job_id`)\r\n);",
         "ALTER TABLE `outbound_delivery` ADD CONSTRAINT `outbound_delivery_job_id_outbound_jobs_id_fk` FOREIGN KEY (`job_id`) REFERENCES `outbound_jobs`(`id`) ON DELETE cascade ON UPDATE no action;",
         "CREATE INDEX `outbound_delivery_due_idx` ON `outbound_delivery` (`state`,`next_attempt_at`);",
         "CREATE INDEX `outbound_delivery_lease_idx` ON `outbound_delivery` (`state`,`lease_expires_at`);"
@@ -721,24 +733,24 @@
     {
       "name": "9011_outbound_usage.sql",
       "statements": [
-        "CREATE TABLE `outbound_usage` (\n\t`id` varchar(191) NOT NULL,\n\t`period` varchar(32) NOT NULL,\n\t`provider` varchar(64) NOT NULL,\n\t`messages` bigint NOT NULL DEFAULT 0,\n\t`recipients` bigint NOT NULL DEFAULT 0,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `outbound_usage_id` PRIMARY KEY(`id`)\n);",
-        "CREATE TABLE `outbound_quota` (\n\t`provider` varchar(64) NOT NULL,\n\t`daily_limit` bigint,\n\t`daily_used` bigint,\n\t`monthly_limit` bigint,\n\t`monthly_used` bigint,\n\t`exhausted_until` bigint,\n\t`source` varchar(64),\n\t`observed_at` bigint NOT NULL,\n\tCONSTRAINT `outbound_quota_provider` PRIMARY KEY(`provider`)\n);",
-        "CREATE TABLE `outbound_alerts` (\n\t`id` varchar(191) NOT NULL,\n\t`provider` varchar(64) NOT NULL,\n\t`scope` varchar(32) NOT NULL,\n\t`period` varchar(32) NOT NULL,\n\t`threshold` bigint NOT NULL,\n\t`detail` longtext NOT NULL,\n\t`created_at` bigint NOT NULL,\n\t`acknowledged_at` bigint,\n\tCONSTRAINT `outbound_alerts_id` PRIMARY KEY(`id`)\n);",
+        "CREATE TABLE `outbound_usage` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`period` varchar(32) NOT NULL,\r\n\t`provider` varchar(64) NOT NULL,\r\n\t`messages` bigint NOT NULL DEFAULT 0,\r\n\t`recipients` bigint NOT NULL DEFAULT 0,\r\n\t`updated_at` bigint NOT NULL,\r\n\tCONSTRAINT `outbound_usage_id` PRIMARY KEY(`id`)\r\n);",
+        "CREATE TABLE `outbound_quota` (\r\n\t`provider` varchar(64) NOT NULL,\r\n\t`daily_limit` bigint,\r\n\t`daily_used` bigint,\r\n\t`monthly_limit` bigint,\r\n\t`monthly_used` bigint,\r\n\t`exhausted_until` bigint,\r\n\t`source` varchar(64),\r\n\t`observed_at` bigint NOT NULL,\r\n\tCONSTRAINT `outbound_quota_provider` PRIMARY KEY(`provider`)\r\n);",
+        "CREATE TABLE `outbound_alerts` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`provider` varchar(64) NOT NULL,\r\n\t`scope` varchar(32) NOT NULL,\r\n\t`period` varchar(32) NOT NULL,\r\n\t`threshold` bigint NOT NULL,\r\n\t`detail` longtext NOT NULL,\r\n\t`created_at` bigint NOT NULL,\r\n\t`acknowledged_at` bigint,\r\n\tCONSTRAINT `outbound_alerts_id` PRIMARY KEY(`id`)\r\n);",
         "CREATE INDEX `outbound_alerts_open_idx` ON `outbound_alerts` (`acknowledged_at`,`created_at`);"
       ]
     },
     {
       "name": "9012_outbound_failover.sql",
       "statements": [
-        "CREATE TABLE `domain_sending_fallback` (\n\t`domain_id` varchar(191) NOT NULL,\n\t`provider` varchar(64) NOT NULL,\n\t`verified_at` bigint NOT NULL,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `domain_sending_fallback_domain_id` PRIMARY KEY(`domain_id`)\n);",
-        "CREATE TABLE `outbound_breaker` (\n\t`provider` varchar(64) NOT NULL,\n\t`failures` bigint NOT NULL DEFAULT 0,\n\t`opens` bigint NOT NULL DEFAULT 0,\n\t`open_until` bigint,\n\t`probe_until` bigint,\n\t`last_error` longtext,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `outbound_breaker_provider` PRIMARY KEY(`provider`)\n);",
+        "CREATE TABLE `domain_sending_fallback` (\r\n\t`domain_id` varchar(191) NOT NULL,\r\n\t`provider` varchar(64) NOT NULL,\r\n\t`verified_at` bigint NOT NULL,\r\n\t`updated_at` bigint NOT NULL,\r\n\tCONSTRAINT `domain_sending_fallback_domain_id` PRIMARY KEY(`domain_id`)\r\n);",
+        "CREATE TABLE `outbound_breaker` (\r\n\t`provider` varchar(64) NOT NULL,\r\n\t`failures` bigint NOT NULL DEFAULT 0,\r\n\t`opens` bigint NOT NULL DEFAULT 0,\r\n\t`open_until` bigint,\r\n\t`probe_until` bigint,\r\n\t`last_error` longtext,\r\n\t`updated_at` bigint NOT NULL,\r\n\tCONSTRAINT `outbound_breaker_provider` PRIMARY KEY(`provider`)\r\n);",
         "ALTER TABLE `domain_sending_fallback` ADD CONSTRAINT `domain_sending_fallback_domain_id_domains_id_fk` FOREIGN KEY (`domain_id`) REFERENCES `domains`(`id`) ON DELETE cascade ON UPDATE no action;"
       ]
     },
     {
       "name": "9013_outbound_ceiling.sql",
       "statements": [
-        "CREATE TABLE `outbound_sends` (\n\t`id` varchar(191) NOT NULL,\n\t`user_id` varchar(191) NOT NULL,\n\t`recipients` bigint NOT NULL,\n\t`created_at` bigint NOT NULL,\n\tCONSTRAINT `outbound_sends_id` PRIMARY KEY(`id`)\n);",
+        "CREATE TABLE `outbound_sends` (\r\n\t`id` varchar(191) NOT NULL,\r\n\t`user_id` varchar(191) NOT NULL,\r\n\t`recipients` bigint NOT NULL,\r\n\t`created_at` bigint NOT NULL,\r\n\tCONSTRAINT `outbound_sends_id` PRIMARY KEY(`id`)\r\n);",
         "ALTER TABLE `outbound_sends` ADD CONSTRAINT `outbound_sends_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
         "CREATE INDEX `outbound_sends_created_idx` ON `outbound_sends` (`created_at`);",
         "CREATE INDEX `outbound_sends_user_idx` ON `outbound_sends` (`user_id`,`created_at`);"

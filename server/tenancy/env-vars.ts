@@ -126,6 +126,8 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	OIDC_OFFBOARDING_AUTO_REINSTATE: "tenant",
 	OIDC_OFFBOARDING_PRIMARY_ADMIN: "tenant",
 	OIDC_BACKCHANNEL_LOGOUT: "tenant",
+	// Fork (docs/import-api.md): the operator import API is switched on per install, for the migration window only.
+	MAILFLARE_IMPORT_API: "tenant",
 
 	// Per tenant when set, else the process value: the Turnstile site key is baked into the image, so its secret is shared by default.
 	TURNSTILE_SECRET_KEY: "inherit",

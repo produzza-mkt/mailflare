@@ -130,6 +130,11 @@ export const INTERNAL_TABLES = [
 	"outbound_breaker",
 	// Fork: the last hour of sends, for the sending ceiling.
 	"outbound_sends",
+	// Fork (docs/import-api.md): import credentials are bearer secrets for a migration window, the audit trail and the
+	// source-id map belong to that one migration. A restored install starts without them.
+	"import_credentials",
+	"import_audit",
+	"import_items",
 ];
 
 /**

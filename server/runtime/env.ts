@@ -131,6 +131,8 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime
 		OUTBOUND_MAX_PER_HOUR: optional("OUTBOUND_MAX_PER_HOUR"),
 		OUTBOUND_MAX_RECIPIENTS_PER_HOUR: optional("OUTBOUND_MAX_RECIPIENTS_PER_HOUR"),
 		OUTBOUND_TENANT_MAX_PER_HOUR: optional("OUTBOUND_TENANT_MAX_PER_HOUR"),
+		// Fork (docs/import-api.md): the operator import API switch.
+		MAILFLARE_IMPORT_API: optional("MAILFLARE_IMPORT_API"),
 	} as unknown as CloudflareEnv;
 	const storageEnv = withDatabase(withStorage(env));
 	realtime.bindEnv(storageEnv);

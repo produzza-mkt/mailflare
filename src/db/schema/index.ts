@@ -2258,3 +2258,52 @@ export const schema = {
 	outboundBreaker,
 	outboundSends,
 };
+
+/**
+ * Fork (docs/import-api.md): credentials of the operator import API, which writes another provider's data into this
+ * install's accounts during a migration. A credential can only append and update what it imported; it reads no mail.
+ * Kept apart from `api_keys`, so no other authentication path (v1, JMAP, MCP, DAV, IMAP, submission) ever accepts one.
+ */
+export const importCredentials = sqliteTable("import_credentials", {
+	id: text("id").primaryKey(),
+	name: text("name").notNull(),
+	prefix: text("prefix").notNull(),
+	keySha256: text("key_sha256").notNull(),
+	/** JSON array of import scopes (src/lib/import-api/scopes.ts). */
+	scopes: text("scopes").notNull(),
+	createdByUserId: text("created_by_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+	expiresAt: timestamp("expires_at").notNull(),
+	revokedAt: timestamp("revoked_at"),
+	lastUsedAt: timestamp("last_used_at"),
+	ratePerMinute: integer("rate_per_minute").notNull().default(1200),
+}, (t) => [uniqueIndex("import_credentials_key_sha256_idx").on(t.keySha256)]);
+
+/** Fork: one row per import API call (a batch counts once), refused calls included. Survives the credential. */
+export const importAudit = sqliteTable("import_audit", {
+	id: text("id").primaryKey(),
+	credentialId: text("credential_id").notNull(),
+	action: text("action").notNull(),
+	targetUserId: text("target_user_id"),
+	outcome: text("outcome").notNull(),
+	items: integer("items").notNull().default(0),
+	bytes: integer("bytes").notNull().default(0),
+	detail: text("detail"),
+	ip: text("ip"),
+	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+}, (t) => [index("import_audit_credential_idx").on(t.credentialId, t.createdAt)]);
+
+/** Fork: what the import API created, keyed by the caller's source id, so a retried or repeated call never duplicates. */
+export const importItems = sqliteTable("import_items", {
+	sourceKey: text("source_key").primaryKey(),
+	kind: text("kind").notNull(),
+	targetId: text("target_id").notNull(),
+	userId: text("user_id"),
+	bytes: integer("bytes").notNull().default(0),
+	credentialId: text("credential_id").notNull(),
+	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+}, (t) => [
+	index("import_items_user_kind_idx").on(t.userId, t.kind),
+	index("import_items_target_idx").on(t.targetId),
+]);

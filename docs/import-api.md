@@ -1,0 +1,91 @@
+# Operator import API (fork)
+
+Moves a company's data in from another provider (first user: the Google Workspace migrator) without anyone signing in
+as the people being migrated. An operator tool calls it with an **import credential**, which can create accounts and
+append mail, events, contacts and files, and can change only what it created. It cannot read mail, events, contacts or
+files: nothing it answers contains content, only ids, names of accounts and labels, and counts.
+
+The API is off by default. With multi-tenancy on, it is per tenant: each tenant enables it, issues its own credentials,
+and is reached on its own host.
+
+## Turning it on and issuing a credential
+
+1. Set `MAILFLARE_IMPORT_API=1` (single install: environment; tenancy: `config set <tenant> MAILFLARE_IMPORT_API=1`,
+   then restart the tenant). Without it every `/api/migration/v1/*` path answers `404`.
+2. As the primary admin, issue a credential:
+
+   ```http
+   POST /api/admin/import-credentials
+   {"name": "Google migration", "scopes": ["accounts","mail","settings","calendar","contacts","drive","sharing","reconcile"], "days": 14}
+   ```
+
+   The answer holds the secret (`mfi_` + 64 hex characters) **once**. Hand it to the operator like a password.
+3. When the migration is over: `DELETE /api/admin/import-credentials?id=<id>`, and unset `MAILFLARE_IMPORT_API`.
+
+`GET /api/admin/import-credentials` lists credentials (never secrets); `GET ...?audit=<id>` lists one credential's
+audit trail. Issuing and revoking are also written to the admin audit log (`import.credential_issued`,
+`import.credential_revoked`). There is no screen for this yet.
+
+## The credential
+
+| Property | Rule |
+| --- | --- |
+| Storage | `import_credentials` (SHA-256 of the secret only). Separate from `api_keys`: no other authentication path (v1 API, JMAP, MCP, CalDAV/CardDAV, IMAP, submission, sessions) accepts it, and an API key is never accepted here. |
+| Tenant | Lives in the tenant's own database. Another tenant's host does not know it (`401`). |
+| Expiry | 1 to 30 days, fixed at issue. Expired or revoked: `401`. |
+| Issuer | Acts as the primary admin who issued it, and only on that admin's domains. If the issuer is no longer an active admin: `403`. |
+| Rate | Per credential per minute (default 1200, 60 to 6000). Over it: `429`; clients back off. |
+| Audit | One `import_audit` row per call (operation, outcome, target account, item and byte counts, client IP), refusals included. Kept after the credential is revoked; not in backups. |
+| Scopes | `accounts`, `mail`, `settings`, `calendar`, `contacts`, `drive`, `sharing`, `reconcile`. Missing scope: `403`. |
+
+## Operations
+
+All under `/api/migration/v1/`. Every create takes a `sourceKey` (the source's id, at most 191 characters) and is
+**idempotent** on it (`import_items`): a repeat answers `200` with the existing id and changes nothing.
+
+| Method and path | Scope | What it does |
+| --- | --- | --- |
+| `GET whoami` | any | The credential's name, scopes, expiry and rate. |
+| `GET directory` | accounts | Domains, accounts (id, email, name), mailboxes and aliases on the issuer's domains. |
+| `POST domains` | accounts | Adds a domain without DNS changes (`pending`; the DNS step is the cut-over). |
+| `POST accounts` | accounts | Account and personal mailbox through `createAccountResponse` (seats, licence, conflicts), with a random password nobody is shown: people sign in through SSO, and the first provider sign-in binds the account (docs/sso-oidc.md). |
+| `POST aliases` | accounts | An alias of a mailbox. A domain still `pending` is accepted (mail reaches it only after the cut-over). |
+| `POST shared-mailboxes` | accounts | A shared inbox owned by the issuer (Team licence), for a group or list. |
+| `POST mailbox-access` | sharing | Access of an account to a shared inbox. Personal mailboxes cannot be shared in Mailflare: `422`. |
+| `POST folders` | mail | The label with this name (any case), created if missing. |
+| `POST messages?...` | mail | One raw message (body, up to 64 MiB). Query: `mailboxId`, `sourceKey`, `status` (received, sent, draft, spam, trash, archived), `folderId` (with received), `labels` (label ids for the conversation), `read`, `starred`, `important` (IMAP keyword `$Important`), `promotions`, `receivedAt` (ISO), `threadKey` (the source's conversation id). |
+| `POST messages/state` | mail | Delta: read, starred, important, status, folder and labels of a message this API imported. |
+| `POST messages/delete` | mail | Delta: moves an imported message to Trash (never purges). |
+| `POST mailbox-settings` | settings | Signature and vacation responder of a mailbox. |
+| `POST forwarding` | settings | Account-level forwarding address (or null). |
+| `POST filters` | settings | One mailbox rule, validated like the dashboard's. |
+| `PUT calendar?userId=&name=&sourceKey=&reminderMinutes=` | calendar | One iCalendar resource through the CalDAV PUT path. |
+| `PUT contacts?userId=&name=&sourceKey=` | contacts | One vCard through the CardDAV PUT path. |
+| `POST drive/folders` | drive | A folder (with the source's dates). |
+| `PUT drive/files?ownerId=&parentId=&name=&contentType=&size=&sourceKey=&createdAt=&modifiedAt=&replaces=` | drive | One file, streamed to storage in 16 MiB parts; a body whose length differs from `size` is discarded. `replaces` (an item this API imported): the newer version takes over its public link (same URL) and shares, and the old one moves to Trash. |
+| `POST drive/shares` | sharing | View or edit for another account, on an imported item. |
+| `POST drive/link` | sharing | The read-only "anyone with the link" URL of an imported item. |
+| `GET reconcile?userId=` | reconcile | Counts and sizes for one account (messages by state, labels, events, cards, Drive items, shares, links, imported items). |
+
+## What imported data does and does not do
+
+- **Mail** is stored like the existing mail import stores it: raw MIME under `imports/`, so the message's
+  authentication panel says it cannot be verified (it was not received here) instead of showing a result. It never
+  enters the inbound pipeline: no routing or forwarding rule, account forwarding, auto-reply, spam analysis, webhook,
+  push or realtime notification, contact harvesting or outbound mail. Drafts and sent mail belong to the mailbox owner.
+  The date is `receivedAt`, else the `Date` header. Messages with the same `threadKey` are one conversation; replies that
+  arrive later join it through `In-Reply-To`/`References` as usual.
+- **Labels**: a message keeps one place (`status`, and a folder for filed mail, which IMAP clients see), and every
+  label of its conversation shows in the web app. A label is per conversation in Mailflare, not per message.
+- **Calendar and contacts** are stored as a phone's PUT would store them: the whole body is kept (every reminder,
+  attendee answer, attachment link, custom repeat rule; every phone and address, contacts without an email address,
+  group cards). The web app shows what its columns hold (one reminder; contacts that have an address). No invitation
+  or reply is sent. Limits of those paths apply: 40 events per resource, 1 MiB per PUT, 50 MiB of calendar and 20 MiB
+  or 5000 cards per account.
+- **Drive** has no guest access for outside addresses. Shares with outside people cannot be represented, and the API
+  does not turn them into public links (that would be more public than the source). The caller reports them.
+
+## Data
+
+Migration `9005_import_api` (all three dialects) adds `import_credentials`, `import_audit` and `import_items`. They are in
+`INTERNAL_TABLES` (not backed up). Tests: `tests/import-api.test.mjs`.
