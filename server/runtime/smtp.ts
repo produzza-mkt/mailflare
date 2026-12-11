@@ -29,17 +29,20 @@ const UNTRUSTED_HEADERS = ["authentication-results", "received-spf", "arc-authen
  * With multi-tenancy on, `tenantFor` routes each recipient by its domain: the recipient's checks, intake and forwards
  * run in that tenant's context with its env and mailer, so one message to several tenants is taken in by each.
  */
+const UNKNOWN_TENANT = Symbol("unknown tenant");
+const UNAVAILABLE_TENANT = Symbol("unavailable tenant");
+
 export function startSmtpListener(
 	env: CloudflareEnv,
 	mailer: Mailer | null,
 	options: { port: number; host?: string; maxSize: number; hostname?: string; tls: { keyPath: string; certPath: string } | null; tenantFor?: InboundTenantResolver },
 ) {
-	/** Runs one recipient's work with the env and mailer it belongs to; null when its domain is unknown, "unavailable" when its tenant cannot take mail now. */
-	const forRecipient = async <T>(address: string, work: (env: CloudflareEnv, mailer: Mailer) => Promise<T>): Promise<T | null | "unavailable"> => {
+	/** Runs one recipient's work with the env and mailer it belongs to; UNKNOWN_TENANT when its domain belongs to no tenant, UNAVAILABLE_TENANT when its tenant cannot take mail now. */
+	const forRecipient = async <T>(address: string, work: (env: CloudflareEnv, mailer: Mailer) => Promise<T>): Promise<T | typeof UNKNOWN_TENANT | typeof UNAVAILABLE_TENANT> => {
 		if (!options.tenantFor) return work(env, mailer!);
 		const scope = await options.tenantFor(address);
-		if (scope === "unknown") return null;
-		if (scope === "unavailable") return "unavailable";
+		if (scope === "unknown") return UNKNOWN_TENANT;
+		if (scope === "unavailable") return UNAVAILABLE_TENANT;
 		return scope.run(() => work(scope.env, scope.mailer));
 	};
 	// STARTTLS is only offered with a real certificate; smtp-server's built-in
@@ -77,9 +80,9 @@ export function startSmtpListener(
 			const from = session.envelope.mailFrom ? session.envelope.mailFrom.address : "";
 			forRecipient(address.address, (recipientEnv) => recipientRejectReason(recipientEnv, from, address.address)).then(
 				(reason) => {
-					if (reason === "unavailable") return callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
+					if (reason === UNAVAILABLE_TENANT) return callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
 					// An unknown domain in tenancy mode is refused exactly like one this install does not have.
-					if (reason === null && options.tenantFor) return callback(Object.assign(new Error("Relay access denied"), { responseCode: 550 }));
+					if (reason === UNKNOWN_TENANT) return callback(Object.assign(new Error("Relay access denied"), { responseCode: 550 }));
 					callback(reason ? Object.assign(new Error(reason), { responseCode: 550 }) : undefined);
 				},
 				(error) => {
@@ -150,7 +153,7 @@ export function startSmtpListener(
 						console.error(`SMTP intake failed for ${recipient.address}`, error);
 						return null;
 					});
-					if (!result || result === "unavailable") {
+					if (!result || result === UNKNOWN_TENANT || result === UNAVAILABLE_TENANT) {
 						callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
 						return;
 					}
