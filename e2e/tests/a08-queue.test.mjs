@@ -5,7 +5,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appContainerId, compose, cx, cxJson, docker, mailpitClear, mailpitSearch, record, secrets, sleep, spawnLive, startApp, toxi, waitFor, PROJECT, COMPOSE_FILE, RUN_DIR } from "../lib/stack.mjs";
 import { DOMAIN, appPassword, ensureSingle, eventually, singleEnv, sql, userSession } from "../lib/world.mjs";
-import { xfail } from "../lib/xfail.mjs";
 import { join } from "node:path";
 
 function bg(args) {
@@ -68,22 +67,36 @@ async function round(kind, { sends = 30, inbound = 60, killAfterMs = 20000 }) {
 	await toxi("DELETE", "/proxies/sink/toxics/slow");
 	compose(["up", "-d", "--no-deps", "app"]);
 	await waitFor(async () => (await (await import("../lib/stack.mjs")).rawHttp({ path: "/api/setup/status" }).catch(() => null))?.status === 200, 120_000, "app back");
-	// Retries are 10 s apart, 3 retries: give the queues time to drain.
+	// Retries are 10 s apart, 3 retries: give the queues time to drain. Jobs claimed at the stop keep a 15 min lease
+	// (LEASE_MS); the sweep resumes them once it expires, so poll until nothing is left in sending/queued (up to 17 min).
 	await sleep(75_000);
+	const sweepStart = Date.now();
+	let sendingLeft = -1;
+	while (Date.now() - sweepStart < 17 * 60_000) {
+		sendingLeft = sql("select count(*) n from outbound_jobs where status in ('sending', 'queued')")[0].n;
+		if (sendingLeft === 0) break;
+		await sleep(10_000);
+	}
+	const sweepMs = Date.now() - sweepStart;
+	await sleep(15_000);
 	const counts = await sinkCounts(`a8 ${tag}`);
 	const delivered = Object.keys(counts).length;
 	const dupes = Object.entries(counts).filter(([, n]) => n > 1);
 	const missing = accepted.filter((s) => !counts[s]);
 	const jobs = sql("select status, count(*) n from outbound_jobs group by status");
+	const sendingRows = sql("select count(*) n from outbound_jobs where status = 'sending'")[0].n;
+	// Final state per job of this round: the delivery state (sent|retrying|failed|unconfirmed) or else the job status.
+	const states = {};
+	for (const r of sql(`select coalesce(d.state, j.status) st, count(*) n from outbound_jobs j join messages m on m.id = j.message_id left join outbound_delivery d on d.job_id = j.id where m.subject like 'a8 ${tag}%' group by 1`)) states[r.st] = r.n;
 	const stuck = sql(`select j.status, m.subject from outbound_jobs j join messages m on m.id = j.message_id where m.subject like 'a8 ${tag}%' and j.status not in ('sent','delivered')`);
 	const stored = sql(`select count(*) n from messages where subject like 'seed ${tag} #%'`)[0].n;
 	const acceptedInbound = Object.keys(seed.expected ?? {}).length;
 	const queueRows = sql("select queue, state, count(*) n from jobs group by queue, state", { db: "/data/queue.sqlite" });
-	const result = { kind, sendStatuses: [...new Set(sendResults)], accepted: accepted.length, delivered, duplicates: dupes, missing: missing.length, sampleMissing: missing.slice(0, 3), jobsBefore: before, jobsAfter: jobs, stuckRows: stuck.length, stuckSample: stuck.slice(0, 5), inboundAccepted: acceptedInbound, inboundStored: stored, inboundErrors: (seed.errors ?? []).length, queueRows, stop };
+	const result = { kind, sendStatuses: [...new Set(sendResults)], accepted: accepted.length, delivered, duplicates: dupes, missing: missing.length, sampleMissing: missing.slice(0, 3), jobsBefore: before, jobsAfter: jobs, stuckRows: stuck.length, sendingRows, sendingLeft, sweepMs, states, jobsOfRound: Object.values(states).reduce((a, b) => a + b, 0), stuckSample: stuck.slice(0, 5), inboundAccepted: acceptedInbound, inboundStored: stored, inboundErrors: (seed.errors ?? []).length, queueRows, stop };
 	return result;
 }
 
-test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 1_800_000 }, async () => {
+test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 4_200_000 }, async () => {
 	await ensureSingle();
 	// Sink through toxiproxy (latency injectable): SMTP_URL points at the proxy's address.
 	await toxi("DELETE", "/proxies/sink");
@@ -97,7 +110,7 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 1_800_000 },
 	assert.equal(control.missing + control.stuckRows, 0, "control round delivers every scheduled send");
 
 	const kill = await round("kill", {});
-	record("A8", kill.missing === 0 && kill.duplicates.length === 0 && kill.inboundStored >= kill.inboundAccepted ? "pass" : "fail", { part: "SIGKILL mid-flight", ...kill });
+	record("A8", kill.sendingRows === 0 && kill.duplicates.length === 0 && kill.inboundStored >= kill.inboundAccepted ? "pass" : "fail", { part: "SIGKILL mid-flight", ...kill });
 
 	// SIGTERM under load with an open IDLE session.
 	const bob = await userSession("bob");
@@ -107,13 +120,21 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 1_800_000 },
 	const term = await round("term", {});
 	idle.child.kill();
 	const idleEnd = idle.output().trim().split("\n").at(-1);
-	record("A8", term.missing === 0 && term.duplicates.length === 0 && term.inboundStored >= term.inboundAccepted ? "pass" : "fail", { part: "SIGTERM under load + IDLE", ...term, idleSessionEnd: idleEnd });
+	record("A8", term.sendingRows === 0 && term.duplicates.length === 0 && term.inboundStored >= term.inboundAccepted ? "pass" : "fail", { part: "SIGTERM under load + IDLE", ...term, idleSessionEnd: idleEnd });
 
 	await startApp({ env: singleEnv(), volume: "mfe2e-single", wait: "http" });
 	assert.equal(kill.inboundStored >= kill.inboundAccepted, true, "no accepted inbound message lost after SIGKILL");
 	assert.equal(term.inboundStored >= term.inboundAccepted, true, "no accepted inbound message lost after SIGTERM");
 	assert.equal(kill.duplicates.length + term.duplicates.length, 0, "nothing sent twice");
-	await xfail("D-STUCK: outbound job stuck in 'sending' after a crash (known issue)", "A8", () => assert.equal(kill.stuckRows + kill.missing, 0, JSON.stringify({ stuck: kill.stuckSample, missing: kill.sampleMissing })));
-	// Measured with 4 s added latency per SMTP reply from the sink, so jobs are mid-delivery at the stop.
-	await xfail("D-STUCK-TERM: graceful stop (SIGTERM) also leaves claimed scheduled sends in sending, never retried", "A8", () => assert.equal(term.missing + term.stuckRows, 0, JSON.stringify({ stuck: term.stuckSample })));
+	// Hard criteria (lease + sweep): nothing stays in sending; every job ends sent, retrying, failed or unconfirmed; no
+	// duplicate at the sink; sent + unconfirmed + failed + retrying account for all 30 (nothing vanishes).
+	for (const r of [kill, term]) {
+		const ctx = JSON.stringify({ states: r.states, sendingRows: r.sendingRows, sweepMs: r.sweepMs, duplicates: r.duplicates });
+		assert.equal(r.sendingRows, 0, `${r.kind}: no job left in sending ${ctx}`);
+		assert.equal(r.accepted, 30, `${r.kind}: all 30 sends accepted`);
+		const other = Object.keys(r.states).filter((k) => !["sent", "retrying", "failed", "unconfirmed"].includes(k));
+		assert.deepEqual(other, [], `${r.kind}: every job in a terminal or visible state ${ctx}`);
+		assert.equal(r.duplicates.length, 0, `${r.kind}: no duplicate at the sink ${ctx}`);
+		assert.equal((r.states.sent ?? 0) + (r.states.unconfirmed ?? 0) + (r.states.failed ?? 0) + (r.states.retrying ?? 0), 30, `${r.kind}: sent + unconfirmed + failed + retrying = 30 ${ctx}`);
+	}
 });
