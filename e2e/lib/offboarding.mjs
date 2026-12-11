@@ -8,7 +8,8 @@ export async function probeAll(creds) {
 	const out = {};
 	const t = Date.now();
 	out.web = creds.session ? (await web({ host: HOST, path: "/api/auth/me", headers: { Cookie: `ep_session=${creds.session}` } })).status === 200 : null;
-	out.apiKey = creds.apiKey ? (await web({ host: HOST, path: "/api/v1/mailboxes", headers: { Authorization: `Bearer ${creds.apiKey}` } })).status === 200 : null;
+	// A user API key works on /api/v1/messages and /api/v1/send (/api/v1/mailboxes is the admin API).
+	out.apiKey = creds.apiKey ? (await web({ host: HOST, path: "/api/v1/messages?limit=1", headers: { Authorization: `Bearer ${creds.apiKey}` } })).status === 200 : null;
 	if (creds.appKey) {
 		out.jmap = (await jmapSession(creds.email, creds.appKey)).status === 200;
 		out.dav = (cxJson(["python3", "/e2e/scripts/dav_tool.py", "probe", creds.email, creds.appKey], { allowFail: true }).status ?? 0) === 207;

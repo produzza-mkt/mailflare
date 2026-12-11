@@ -91,7 +91,7 @@ export async function configureAuthentik({ authorizationFlow = "default-provider
 		const existing = await one("/providers/oauth2/", { name: body.name });
 		const provider = existing ? await ak("PUT", `/providers/oauth2/${existing.pk}/`, body) : await ak("POST", "/providers/oauth2/", body);
 		const appBody = { name: `mfe2e ${key}`, slug: app.slug, provider: provider.pk, policy_engine_mode: "any" };
-		const existingApp = await one("/core/applications/", { slug: app.slug });
+		const existingApp = await one("/core/applications/", { slug: app.slug, superuser_full_list: "true" }); // the list hides apps bound to groups the token user is not in
 		const application = existingApp ? await ak("PUT", `/core/applications/${app.slug}/`, appBody) : await ak("POST", "/core/applications/", appBody);
 		result[key] = { provider, application };
 	}

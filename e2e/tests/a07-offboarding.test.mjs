@@ -45,7 +45,7 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 		const groupName = "mfe2e-mail-users";
 		let group = (await ak("GET", `/core/groups/?name=${groupName}`)).results[0];
 		if (!group) group = await ak("POST", "/core/groups/", { name: groupName });
-		const app = (await ak("GET", "/core/applications/?slug=mf-single")).results[0];
+		const app = (await ak("GET", "/core/applications/?slug=mf-single&superuser_full_list=true")).results[0];
 		const bindings = (await ak("GET", `/policies/bindings/?target=${app.pk}`)).results;
 		if (!bindings.some((b) => b.group === group.pk)) await ak("POST", "/policies/bindings/", { target: app.pk, group: group.pk, order: 0, enabled: true, negate: false, timeout: 30 });
 		ctx.group = group;
