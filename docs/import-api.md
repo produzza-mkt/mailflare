@@ -93,7 +93,8 @@ sign in through SSO. The import binds it beforehand instead (rc2 P6):
   identity that has signed in since keeps its state.
 - Sending `oidcSubject` to an account that already exists binds it too, which is how an account imported earlier
   without it gets bound. Only an account an import credential created (`import_audit` has its `POST accounts` answered
-  `201`), that nobody has ever signed in to and that is not an admin, can be bound this way: an import credential is a
+  `201`), that nobody has ever signed in to (on the web, or with an API key, device key or app password, and no device
+  key exists) and that is not an admin, can be bound this way: an import credential is a
   bearer token and must not be able to point someone's provider identity at an account another person can sign in
   to. Any other account is bound by the primary admin, with step-up.
 
