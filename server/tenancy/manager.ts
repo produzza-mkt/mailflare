@@ -30,6 +30,11 @@ export type TenantRuntime = {
 	scope: TenantScope;
 	/** The registry generation it was opened at; a runtime of an older generation is replaced. */
 	generation: number;
+	/**
+	 * When the tenant record it was opened for was created. A tenant deleted and created again with the same id starts
+	 * at generation 0 again, so this tells the two apart (rc2 B9): the old runtime is never served to the new tenant.
+	 */
+	createdAt: number;
 	/** Ends the tenant's open sessions, stops what `start` started (queue consumers, scheduler) and closes the files. */
 	close: () => Promise<void>;
 	/**
@@ -76,7 +81,12 @@ function bindQueueToTenant(queue: InProcessQueue, scope: TenantScope): void {
 	);
 }
 
-type Opening = { generation: number; pending: Promise<TenantRuntime> };
+type Opening = { generation: number; createdAt: number; pending: Promise<TenantRuntime> };
+
+/** Whether a runtime opened at (generation, createdAt) still belongs to the tenant record. */
+function sameRecord(record: { generation: number; createdAt: number } | undefined, opened: { generation: number; createdAt: number }): boolean {
+	return !!record && record.generation === opened.generation && record.createdAt === opened.createdAt;
+}
 
 export class TenantManager {
 	readonly registry: TenantRegistry;
@@ -132,7 +142,7 @@ export class TenantManager {
 		for (const id of [...this.failed.keys()]) if (!snapshot.tenants.has(id)) this.failed.delete(id);
 		for (const [id, opening] of [...this.opened]) {
 			const record = snapshot.tenants.get(id);
-			if (record?.status !== "active" || record.generation !== opening.generation) await this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
+			if (record?.status !== "active" || !sameRecord(record, opening)) await this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
 		}
 		for (const tenant of snapshot.tenants.values()) {
 			if (tenant.status === "active" && !this.opened.has(tenant.id) && !this.failed.has(tenant.id)) {
@@ -150,13 +160,13 @@ export class TenantManager {
 		if (!record || record.status !== "active") return Promise.reject(new Error(`Tenant ${id} is not active`));
 		if (this.stopping) return Promise.reject(new Error("Shutting down"));
 		const current = this.opened.get(id);
-		if (current && current.generation === record.generation) return current.pending;
+		if (current && sameRecord(record, current)) return current.pending;
 		if (current) void this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
-		const generation = record.generation;
+		const { generation, createdAt } = record;
 		const after = this.closing.get(id) ?? Promise.resolve();
 		// Opened outside any request's context: timers and queue pumps created here must not inherit a caller's tenant.
-		const pending = after.then(() => runWithoutTenant(() => this.openNow(id, generation)));
-		const opening: Opening = { generation, pending };
+		const pending = after.then(() => runWithoutTenant(() => this.openNow(id, generation, createdAt)));
+		const opening: Opening = { generation, createdAt, pending };
 		this.opened.set(id, opening);
 		pending.then(
 			(opened) => {
@@ -178,7 +188,7 @@ export class TenantManager {
 		this.failed.delete(id);
 	}
 
-	private async openNow(id: string, generation: number): Promise<TenantRuntime> {
+	private async openNow(id: string, generation: number, createdAt: number): Promise<TenantRuntime> {
 		const dataDir = this.registry.tenantDir(id);
 		if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 		const config = this.registry.config(id);
@@ -227,7 +237,7 @@ export class TenantManager {
 			await Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()]);
 			closeFiles();
 		};
-		return { id, runtime, scope, generation, close, onClose, notifier, migrated };
+		return { id, runtime, scope, generation, createdAt, close, onClose, notifier, migrated };
 	}
 
 	/**
@@ -308,7 +318,7 @@ export class TenantManager {
 	 */
 	isServing(opened: TenantRuntime): boolean {
 		const record = this.refresh().tenants.get(opened.id);
-		return record?.status === "active" && record.generation === opened.generation && this.live.get(opened.id) === opened;
+		return record?.status === "active" && sameRecord(record, opened) && this.live.get(opened.id) === opened;
 	}
 
 	/** The scope an IMAP/SMTP session works in once it knows its tenant. */
