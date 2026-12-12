@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ensureUser } from "../lib/authentik.mjs";
 import { appHealth, ax, compose, cx, cxJson, docker, login, record, secrets, startApp, web, RUN_DIR } from "../lib/stack.mjs";
 import { TENANTS, registerBody, tcli, tenancyEnv, tenantAdmin } from "../lib/tenancy.mjs";
 import { DOMAIN, HOST, appPassword, ensureSingle, eventually, inbox, singleEnv, sql, userSession } from "../lib/world.mjs";
@@ -46,6 +47,8 @@ test("B16 adopt: a single-tenant install becomes tenant 'single'", { timeout: 1_
 	const alice2 = await userSession("alice").catch((e) => String(e.message).slice(0, 200));
 	const aliceInbox = typeof alice2 === "string" ? null : (await inbox(alice2)).messageTotal;
 	const imap = imapLogin(`alice@${DOMAIN}`, key);
+	// The Authentik account of alice is normally created by A6; make B16 independent of it.
+	await ensureUser({ username: "alice", email: `alice@${DOMAIN}`, name: "Alice", password: secrets().USER_PASSWORD });
 	const sso = browser({ op: "login", appHost: HOST, user: "alice", pass: secrets().USER_PASSWORD });
 	const subject = `b16 after adopt ${Date.now().toString(36)}`;
 	cx(["swaks", "--server", "mx.e2e.test", "--port", "25", "--to", `alice@${DOMAIN}`, "--from", "x@sender.example", "--header", `Subject: ${subject}`, "--body", "after adopt"], { allowFail: true });
