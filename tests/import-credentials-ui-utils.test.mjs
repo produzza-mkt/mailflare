@@ -10,7 +10,7 @@ const fixture = await loadFixture({
 		"@/lib/auth/client": "export async function authFetch(url, init){globalThis.importUi.calls.push({url, init}); return globalThis.importUi.respond(url, init)}",
 	},
 });
-const { IMPORT_SCOPE_OPTIONS, importCredentialNeedsStepUp, loadImportApiEnabled, requestImportCredential } = await fixture.import();
+const { importScopeOptions, importCredentialNeedsStepUp, loadImportApiEnabled, requestImportCredential } = await fixture.import();
 after(() => { delete globalThis.importUi; fixture.dispose(); });
 
 function respond(status, body) {
@@ -18,9 +18,9 @@ function respond(status, body) {
 }
 
 test("every import scope is offered and has a description in every catalog", () => {
-	assert.deepEqual(IMPORT_SCOPE_OPTIONS.map((scope) => scope.value), ["accounts", "mail", "settings", "calendar", "contacts", "drive", "sharing", "reconcile"]);
+	assert.deepEqual(importScopeOptions().map((scope) => scope.value), ["accounts", "mail", "settings", "calendar", "contacts", "drive", "sharing", "reconcile"]);
 	const en = JSON.parse(readFileSync(new URL("../src/lib/i18n/en.json", import.meta.url), "utf8"));
-	for (const scope of IMPORT_SCOPE_OPTIONS) assert.ok(en[scope.descriptionKey]?.trim(), scope.descriptionKey);
+	for (const scope of importScopeOptions()) assert.ok(en[scope.descriptionKey]?.trim(), scope.descriptionKey);
 	const pt = JSON.parse(readFileSync(new URL("../public/locales/pt-BR.json", import.meta.url), "utf8"));
 	for (const key of Object.keys(en).filter((key) => key.startsWith("importCredentials.") || key.startsWith("ssoAccounts."))) assert.ok(pt[key]?.trim(), key);
 });

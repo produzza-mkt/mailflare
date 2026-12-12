@@ -10,7 +10,7 @@ import { StepUpDialog } from "@/components/settings/step-up-dialog";
 import { ClientRequestError } from "@/lib/http/client-error";
 import type { ImportScope } from "@/lib/import-api/scopes";
 import type { IssuedImportCredential } from "./types";
-import { IMPORT_SCOPE_OPTIONS, importCredentialNeedsStepUp, loadImportApiEnabled, requestImportCredential } from "./utils";
+import { importScopeOptions, importCredentialNeedsStepUp, loadImportApiEnabled, requestImportCredential } from "./utils";
 
 /**
  * Fork (docs/import-api.md): the primary admin issues a credential for the operator import API. The secret is shown
@@ -92,7 +92,7 @@ export default function ImportCredentialsPage() {
 					</div>
 					<fieldset className="space-y-2">
 						<legend className="text-sm font-medium">{t("importCredentials.scopes")}</legend>
-						{IMPORT_SCOPE_OPTIONS.map((scope) => (
+						{importScopeOptions().map((scope) => (
 							<label key={scope.value} className="flex items-start gap-3 text-sm">
 								<Checkbox
 									checked={scopes.includes(scope.value)}

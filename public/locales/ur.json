@@ -3299,7 +3299,7 @@
 	"ssoAccounts.error.failed": "Unable to link the account.",
 	"ssoAccounts.error.rateLimitedWait": "Too many attempts. Try again in {seconds} seconds.",
 	"importCredentials.title": "Import credentials",
-	"importCredentials.description": "Issue a credential for the operator import API, used by the migration tool. It expires in 24 hours.",
+	"importCredentials.description": "Issue a credential for the operator import API, used by the migration tool.",
 	"importCredentials.apiDisabled": "The import API is turned off on this server (MAILFLARE_IMPORT_API). A credential issued now cannot be used until it is turned on.",
 	"importCredentials.name": "Name",
 	"importCredentials.scopes": "Scopes",

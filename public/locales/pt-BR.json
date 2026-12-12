@@ -3320,7 +3320,7 @@
 	"ssoAccounts.error.failed": "Não foi possível vincular a conta.",
 	"ssoAccounts.error.rateLimitedWait": "Muitas tentativas. Tente de novo em {seconds} segundos.",
 	"importCredentials.title": "Credenciais de importação",
-	"importCredentials.description": "Emita uma credencial para a API de importação do operador, usada pela ferramenta de migração. Ela vence em 24 horas.",
+	"importCredentials.description": "Emita uma credencial para a API de importação do operador, usada pela ferramenta de migração.",
 	"importCredentials.apiDisabled": "A API de importação está desligada neste servidor (MAILFLARE_IMPORT_API). Uma credencial emitida agora só funciona depois que ela for ligada.",
 	"importCredentials.name": "Nome",
 	"importCredentials.scopes": "Escopos",

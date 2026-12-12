@@ -4,10 +4,10 @@ import { IMPORT_SCOPES, type ImportScope } from "@/lib/import-api/scopes";
 import type { TranslationKey } from "@/lib/i18n/types";
 import type { IssuedImportCredential } from "./types";
 
-export const IMPORT_SCOPE_OPTIONS: { value: ImportScope; descriptionKey: TranslationKey }[] = IMPORT_SCOPES.map((value) => ({
-	value,
-	descriptionKey: `importCredentials.scope.${value}` as TranslationKey,
-}));
+/** Each import scope with the key of its description. */
+export function importScopeOptions(): { value: ImportScope; descriptionKey: TranslationKey }[] {
+	return IMPORT_SCOPES.map((value) => ({ value, descriptionKey: `importCredentials.scope.${value}` as TranslationKey }));
+}
 
 /** The `accounts` scope creates accounts and pre-binds them to provider identities, so issuing it needs a step-up (rc2 F1). */
 export function importCredentialNeedsStepUp(scopes: readonly ImportScope[]): boolean {
