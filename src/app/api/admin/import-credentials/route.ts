@@ -6,7 +6,7 @@ import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
 import { getEnv } from "@/lib/cloudflare";
 import { readJsonBody } from "@/lib/http/request";
 import { issueImportCredential, listImportAudit, listImportCredentials, revokeImportCredential } from "@/lib/import-api/credentials";
-import { IMPORT_SCOPES, isImportApiEnabled, MAX_IMPORT_CREDENTIAL_DAYS } from "@/lib/import-api/scopes";
+import { DEFAULT_IMPORT_CREDENTIAL_HOURS, IMPORT_SCOPES, isImportApiEnabled, MAX_IMPORT_CREDENTIAL_HOURS, MAX_IMPORT_CREDENTIAL_IPS, normalizeAllowedIps } from "@/lib/import-api/scopes";
 import { createAuditLog } from "@/lib/mailboxes/audit";
 
 /**
@@ -18,7 +18,8 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const issueSchema = z.object({
 	name: z.string().trim().min(1).max(100),
 	scopes: z.array(z.enum(IMPORT_SCOPES)).min(1),
-	days: z.number().int().min(1).max(MAX_IMPORT_CREDENTIAL_DAYS).default(14),
+	hours: z.number().int().min(1).max(MAX_IMPORT_CREDENTIAL_HOURS).default(DEFAULT_IMPORT_CREDENTIAL_HOURS),
+	allowedIps: z.array(z.string().trim().min(2).max(64)).max(MAX_IMPORT_CREDENTIAL_IPS).optional(),
 	ratePerMinute: z.number().int().min(60).max(6000).optional(),
 });
 const revokeSchema = z.object({ id: z.string().min(1).max(191) });
@@ -45,8 +46,13 @@ export async function POST(request: Request) {
 	if (!hasValidSessionMutationOrigin(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 	const parsed = issueSchema.safeParse(await readJsonBody(request, 16_384).catch(() => null));
 	if (!parsed.success) return NextResponse.json({ error: "Invalid credential request" }, { status: 400 });
+	try {
+		normalizeAllowedIps(parsed.data.allowedIps);
+	} catch (ipError) {
+		return NextResponse.json({ error: ipError instanceof Error ? ipError.message : "Invalid credential request" }, { status: 400 });
+	}
 	const issued = await issueImportCredential(env, { ...parsed.data, createdByUserId: user.id });
-	await createAuditLog(env, { actorUserId: user.id, action: "import.credential_issued", metadata: { credentialId: issued.credential.id, scopes: issued.credential.scopes, expiresAt: issued.credential.expiresAt } });
+	await createAuditLog(env, { actorUserId: user.id, action: "import.credential_issued", metadata: { credentialId: issued.credential.id, scopes: issued.credential.scopes, expiresAt: issued.credential.expiresAt, allowedIps: issued.credential.allowedIps } });
 	return NextResponse.json(issued, { status: 201, headers: NO_STORE });
 }
 

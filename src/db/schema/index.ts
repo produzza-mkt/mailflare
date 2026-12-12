@@ -4,7 +4,7 @@ import { kit } from "./kits";
 
 // Written once against the dialect kit (see kits.ts): SQLite by default, PostgreSQL or MySQL when
 // DATABASE_URL selects one. Everything below is typed as SQLite, which is the shape the app queries.
-const { table: sqliteTable, text, integer, bool, timestamp, autoId, index, uniqueIndex, desc, nowSeconds } = kit;
+const { table: sqliteTable, text, integer, bool, timestamp, autoId, index, uniqueIndex, primaryKey, desc, nowSeconds } = kit;
 
 export const users = sqliteTable("users", {
 	id: text("id").primaryKey(),
@@ -2316,6 +2316,8 @@ export const importCredentials = sqliteTable("import_credentials", {
 	revokedAt: timestamp("revoked_at"),
 	lastUsedAt: timestamp("last_used_at"),
 	ratePerMinute: integer("rate_per_minute").notNull().default(1200),
+	/** JSON array of client IP addresses allowed to use it (rc2, migration 9009); null means any. */
+	allowedIps: text("allowed_ips"),
 }, (t) => [uniqueIndex("import_credentials_key_sha256_idx").on(t.keySha256)]);
 
 /** Fork: one row per import API call (a batch counts once), refused calls included. Survives the credential. */
@@ -2332,17 +2334,22 @@ export const importAudit = sqliteTable("import_audit", {
 	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
 }, (t) => [index("import_audit_credential_idx").on(t.credentialId, t.createdAt)]);
 
-/** Fork: what the import API created, keyed by the caller's source id, so a retried or repeated call never duplicates. */
+/**
+ * Fork: what the import API created, keyed by owner, kind and the caller's source id, so a retried or repeated call
+ * never duplicates, and a source id never reaches another owner's item or another kind (rc2, migration 9009).
+ * `user_id` is the account the item belongs to ('' for rows recorded without one before 9009).
+ */
 export const importItems = sqliteTable("import_items", {
-	sourceKey: text("source_key").primaryKey(),
+	sourceKey: text("source_key").notNull(),
 	kind: text("kind").notNull(),
 	targetId: text("target_id").notNull(),
-	userId: text("user_id"),
+	userId: text("user_id").notNull(),
 	bytes: integer("bytes").notNull().default(0),
 	credentialId: text("credential_id").notNull(),
 	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
 	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
 }, (t) => [
+	primaryKey({ columns: [t.userId, t.kind, t.sourceKey] }),
 	index("import_items_user_kind_idx").on(t.userId, t.kind),
 	index("import_items_target_idx").on(t.targetId),
 ]);

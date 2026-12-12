@@ -16,7 +16,7 @@ and is reached on its own host.
 
    ```http
    POST /api/admin/import-credentials
-   {"name": "Google migration", "scopes": ["accounts","mail","settings","calendar","contacts","drive","sharing","reconcile"], "days": 14}
+   {"name": "Google migration", "scopes": ["accounts","mail","settings","calendar","contacts","drive","sharing","reconcile"], "hours": 24, "allowedIps": ["203.0.113.10"]}
    ```
 
    The answer holds the secret (`mfi_` + 64 hex characters) **once**. Hand it to the operator like a password.
@@ -32,33 +32,38 @@ audit trail. Issuing and revoking are also written to the admin audit log (`impo
 | --- | --- |
 | Storage | `import_credentials` (SHA-256 of the secret only). Separate from `api_keys`: no other authentication path (v1 API, JMAP, MCP, CalDAV/CardDAV, IMAP, submission, sessions) accepts it, and an API key is never accepted here. |
 | Tenant | Lives in the tenant's own database. Another tenant's host does not know it (`401`). |
-| Expiry | 1 to 30 days, fixed at issue. Expired or revoked: `401`. |
+| Expiry | `hours`: 1 to 72, 24 by default, fixed at issue (a real Google import takes about 3.5 hours; issue a new one for a later delta run). Expired or revoked: `401`. |
+| Client address | Optional `allowedIps` (up to 20 IPv4/IPv6 addresses, no ranges). With a list, a call from another address, or one whose client address is unknown, answers `403`. Without a list, any address. |
 | Issuer | Acts as the primary admin who issued it, and only on that admin's domains. If the issuer is no longer an active admin: `403`. |
 | Rate | Per credential per minute (default 1200, 60 to 6000). Over it: `429`; clients back off. |
-| Audit | One `import_audit` row per call (operation, outcome, target account, item and byte counts, client IP), refusals included. Kept after the credential is revoked; not in backups. |
+| Audit | Settings writes (`mailbox-settings`, `forwarding`, `filters`) also go to the main audit log (`import.mailbox_settings_changed`, `import.forwarding_changed`, `import.filter_created`, with the credential id). One `import_audit` row per call (operation, outcome, target account, item and byte counts, client IP), refusals included. Kept after the credential is revoked; not in backups. |
 | Scopes | `accounts`, `mail`, `settings`, `calendar`, `contacts`, `drive`, `sharing`, `reconcile`. Missing scope: `403`. |
 
 ## Operations
 
 All under `/api/migration/v1/`. Every create takes a `sourceKey` (the source's id, at most 191 characters) and is
-**idempotent** on it (`import_items`): a repeat answers `200` with the existing id and changes nothing.
+**idempotent** on it (`import_items`): a repeat answers `200` with the existing id and changes nothing. The key is the
+`sourceKey` within one account and one kind of item: the same `sourceKey` under another account, or for another kind,
+is a different item. A `sourceKey` that already names another calendar event or contact of the account (a different
+resource name) is refused with `409`, so nothing the person created is replaced. `messages/state` and
+`messages/delete` name only the `sourceKey`: if it exists under more than one reachable account they answer `409`.
 
 | Method and path | Scope | What it does |
 | --- | --- | --- |
 | `GET whoami` | any | The credential's name, scopes, expiry and rate. |
 | `GET directory` | accounts | Domains, accounts (id, email, name), mailboxes and aliases on the issuer's domains. |
 | `POST domains` | accounts | Adds a domain without DNS changes (`pending`; the DNS step is the cut-over). |
-| `POST accounts` | accounts | Account and personal mailbox through `createAccountResponse` (seats, licence, conflicts), with a random password nobody is shown: people sign in through SSO, and the first provider sign-in binds the account (docs/sso-oidc.md). |
+| `POST accounts` | accounts | Account and personal mailbox through `createAccountResponse` (seats, licence, conflicts), with a random password nobody is shown: people sign in through SSO, and the first provider sign-in binds the account (docs/sso-oidc.md). The mailbox answers on its own domain only unless `useAllDomains: true` is sent. |
 | `POST aliases` | accounts | An alias of a mailbox. A domain still `pending` is accepted (mail reaches it only after the cut-over). |
-| `POST shared-mailboxes` | accounts | A shared inbox owned by the issuer (Team licence), for a group or list. |
+| `POST shared-mailboxes` | accounts | A shared inbox owned by the issuer (Team licence), for a group or list. Own domain only unless `useAllDomains: true`. |
 | `POST mailbox-access` | sharing | Access of an account to a shared inbox. Personal mailboxes cannot be shared in Mailflare: `422`. |
 | `POST folders` | mail | The label with this name (any case), created if missing. |
 | `POST messages?...` | mail | One raw message (body, up to 64 MiB). Query: `mailboxId`, `sourceKey`, `status` (received, sent, draft, spam, trash, archived), `folderId` (with received), `labels` (label ids for the conversation), `read`, `starred`, `important` (IMAP keyword `$Important`), `promotions`, `receivedAt` (ISO), `threadKey` (the source's conversation id). |
 | `POST messages/state` | mail | Delta: read, starred, important, status, folder and labels of a message this API imported. |
 | `POST messages/delete` | mail | Delta: moves an imported message to Trash (never purges). |
 | `POST mailbox-settings` | settings | Signature and vacation responder of a mailbox. |
-| `POST forwarding` | settings | Account-level forwarding address (or null). |
-| `POST filters` | settings | One mailbox rule, validated like the dashboard's. |
+| `POST forwarding` | settings | Account-level forwarding address (or null), only to a mailbox or alias that exists on the issuer's domains (owning the domain is not enough). Any other address: `422` with `"code": "external_forwarding_refused"`; the admin turns it on in the app, where it needs step-up. A change raises the account's security version. |
+| `POST filters` | settings | One mailbox rule, validated like the dashboard's. A forward rule follows the forwarding rule above (`422`, same code). |
 | `PUT calendar?userId=&name=&sourceKey=&reminderMinutes=` | calendar | One iCalendar resource through the CalDAV PUT path. |
 | `PUT contacts?userId=&name=&sourceKey=` | contacts | One vCard through the CardDAV PUT path. |
 | `POST drive/folders` | drive | A folder (with the source's dates). |

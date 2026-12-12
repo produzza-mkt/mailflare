@@ -22,6 +22,7 @@ const sqliteKit = {
 	autoId: (name: string) => sqlite.integer(name).primaryKey({ autoIncrement: true }),
 	index: sqlite.index,
 	uniqueIndex: sqlite.uniqueIndex,
+	primaryKey: sqlite.primaryKey,
 	desc: (column: unknown): SQL | never => sql`${column} desc` as never,
 	nowSeconds: sql`(unixepoch())` as SQL,
 };
@@ -45,6 +46,7 @@ const pgKit = {
 	autoId: (name: string) => pg.bigserial(name, { mode: "number" }).primaryKey(),
 	index: pg.index,
 	uniqueIndex: pg.uniqueIndex,
+	primaryKey: pg.primaryKey,
 	desc: (column: unknown) => sql`${column} desc`,
 	nowSeconds: sql`(extract(epoch from now())::bigint)` as SQL,
 };
@@ -194,6 +196,7 @@ const mysqlKit = {
 	autoId: (name: string) => mysql.bigint(name, { mode: "number" }).primaryKey().autoincrement(),
 	index: mysqlIndex,
 	uniqueIndex: mysqlUniqueIndex,
+	primaryKey: mysql.primaryKey,
 	// Descending key parts are only a sort hint; MySQL builds the index ascending and scans it backwards.
 	desc: (column: unknown) => column,
 	nowSeconds: sql`(unix_timestamp())` as SQL,

@@ -14,7 +14,8 @@ export type ImportContext = {
 };
 
 export const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-export const fail = (status: number, error: string) => json({ error }, status);
+/** `code` is a stable, machine-readable reason for refusals a client handles on its own (e.g. `external_forwarding_refused`). */
+export const fail = (status: number, error: string, code?: string) => json(code ? { error, code } : { error }, status);
 
 export class ImportRequestError extends Error {
 	constructor(readonly status: number, message: string) {

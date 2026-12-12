@@ -5,12 +5,12 @@ import { hashApiKey, timingSafeEqualText } from "@/lib/api-keys";
 import { getClientIp } from "@/lib/auth/client-ip";
 import { newId } from "@/lib/ids";
 import { TenantMap } from "@/lib/tenancy";
-import { IMPORT_CREDENTIAL_PREFIX, MAX_IMPORT_CREDENTIAL_DAYS, normalizeImportScopes, type ImportScope } from "./scopes";
+import { DEFAULT_IMPORT_CREDENTIAL_HOURS, IMPORT_CREDENTIAL_PREFIX, MAX_IMPORT_CREDENTIAL_HOURS, normalizeAllowedIps, normalizeImportScopes, normalizeIp, type ImportScope } from "./scopes";
 
 /**
  * Fork (docs/import-api.md): credentials of the operator import API. A credential belongs to the tenant database it
- * was issued in (there is no other copy), names the admin who issued it, expires (30 days at most), can be revoked,
- * and is rate limited per minute. Only the import API accepts it: it lives in its own table, and every other
+ * was issued in (there is no other copy), names the admin who issued it, expires in hours (24 by default, 72 at
+ * most), may be tied to a list of client IP addresses, can be revoked, and is rate limited per minute. Only the import API accepts it: it lives in its own table, and every other
  * authentication path reads `api_keys`.
  */
 
@@ -29,10 +29,12 @@ function randomSecret(): string {
 	return `${IMPORT_CREDENTIAL_PREFIX}${text}`;
 }
 
-export async function issueImportCredential(env: CloudflareEnv, input: { name: string; scopes: string[]; days: number; ratePerMinute?: number; createdByUserId: string }) {
+export async function issueImportCredential(env: CloudflareEnv, input: { name: string; scopes: string[]; hours?: number; allowedIps?: string[] | null; ratePerMinute?: number; createdByUserId: string }) {
 	const scopes = normalizeImportScopes(input.scopes);
 	if (!scopes.length) throw new Error("Choose at least one import scope");
-	const days = Math.min(Math.max(1, Math.floor(input.days)), MAX_IMPORT_CREDENTIAL_DAYS);
+	const requested = Number.isFinite(input.hours) ? Math.floor(input.hours as number) : DEFAULT_IMPORT_CREDENTIAL_HOURS;
+	const hours = Math.min(Math.max(1, requested), MAX_IMPORT_CREDENTIAL_HOURS);
+	const allowedIps = normalizeAllowedIps(input.allowedIps);
 	const secret = randomSecret();
 	const now = new Date();
 	const row = {
@@ -43,10 +45,11 @@ export async function issueImportCredential(env: CloudflareEnv, input: { name: s
 		scopes: JSON.stringify(scopes),
 		createdByUserId: input.createdByUserId,
 		createdAt: now,
-		expiresAt: new Date(now.getTime() + days * 86_400_000),
+		expiresAt: new Date(now.getTime() + hours * 3_600_000),
 		revokedAt: null,
 		lastUsedAt: null,
 		ratePerMinute: Math.min(Math.max(60, Math.floor(input.ratePerMinute ?? 1200)), 6000),
+		allowedIps: allowedIps ? JSON.stringify(allowedIps) : null,
 	};
 	await getDb(env).insert(importCredentials).values(row);
 	return { credential: describeCredential(row), secret };
@@ -64,6 +67,7 @@ export function describeCredential(row: ImportCredentialRow) {
 		revokedAt: row.revokedAt?.toISOString() ?? null,
 		lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
 		ratePerMinute: row.ratePerMinute,
+		allowedIps: parseAllowedIps(row.allowedIps),
 		active: !row.revokedAt && row.expiresAt.getTime() > Date.now(),
 	};
 }
@@ -72,6 +76,17 @@ export function parseImportScopes(value: string): ImportScope[] {
 	try {
 		const parsed: unknown = JSON.parse(value);
 		return Array.isArray(parsed) ? normalizeImportScopes(parsed.filter((item): item is string => typeof item === "string")) : [];
+	} catch {
+		return [];
+	}
+}
+
+/** The stored address list; null (any address) when unset. A list that cannot be read allows nothing. */
+export function parseAllowedIps(value: string | null): string[] | null {
+	if (!value) return null;
+	try {
+		const parsed: unknown = JSON.parse(value);
+		return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
 	} catch {
 		return [];
 	}
@@ -105,7 +120,8 @@ function allowRequest(credentialId: string, perMinute: number, now = Date.now())
 
 /**
  * Resolves `Authorization: Bearer mfi_...` to its credential and issuing admin. Refused: no or malformed key, unknown,
- * revoked or expired key (401), an issuing admin that is no longer an active admin (403), over the rate (429).
+ * revoked or expired key (401), a client address outside the credential's list, or none known while it has one (403),
+ * an issuing admin that is no longer an active admin (403), over the rate (429).
  */
 export async function authenticateImportRequest(env: CloudflareEnv, request: Request): Promise<ImportAuth | ImportAuthFailure> {
 	const header = request.headers.get("Authorization") ?? "";
@@ -117,6 +133,12 @@ export async function authenticateImportRequest(env: CloudflareEnv, request: Req
 	const [credential] = await db.select().from(importCredentials).where(eq(importCredentials.keySha256, digest)).limit(1);
 	if (!credential || !timingSafeEqualText(credential.keySha256, digest)) return { status: 401, error: "Unauthorized" };
 	if (credential.revokedAt || credential.expiresAt.getTime() <= Date.now()) return { status: 401, error: "Credential revoked or expired", credentialId: credential.id };
+	const ip = getClientIp(request);
+	const allowedIps = parseAllowedIps(credential.allowedIps);
+	if (allowedIps) {
+		const client = ip ? normalizeIp(ip) : null;
+		if (!client || !allowedIps.includes(client)) return { status: 403, error: "This credential is not allowed from this address", credentialId: credential.id };
+	}
 	const [actor] = await db.select().from(users).where(eq(users.id, credential.createdByUserId)).limit(1);
 	if (!actor || actor.role !== "admin" || actor.disabled || actor.deletedAt) return { status: 403, error: "The admin who issued this credential is no longer an active admin", credentialId: credential.id };
 	if (!allowRequest(credential.id, credential.ratePerMinute)) return { status: 429, error: "Too many requests", credentialId: credential.id };
@@ -126,7 +148,7 @@ export async function authenticateImportRequest(env: CloudflareEnv, request: Req
 		credential,
 		actor: { id: actor.id, email: actor.email, role: actor.role, createdByUserId: actor.createdByUserId ?? null, canManageMailboxes: actor.canManageMailboxes ?? false },
 		scopes: parseImportScopes(credential.scopes),
-		ip: getClientIp(request),
+		ip,
 	};
 }
 
