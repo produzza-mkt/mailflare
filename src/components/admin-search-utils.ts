@@ -14,6 +14,8 @@ const pageKeyPrefixes: Record<string, string[]> = {
 	"/general": ["general."],
 	"/agent": ["agentAdmin."],
 	"/accounts": ["accounts."],
+	"/sso-accounts": ["ssoAccounts."],
+	"/import-credentials": ["importCredentials."],
 	"/activity": ["activity."],
 	"/backups": ["backups."],
 	"/branding": ["branding."],

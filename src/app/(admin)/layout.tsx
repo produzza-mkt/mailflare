@@ -32,6 +32,7 @@ import { RouteTitle } from "@/components/route-title";
 const primaryOnlyPrefixes = [
   "/agent",
   "/api-keys",
+  "/import-credentials",
   "/webhooks",
   "/spam-filter",
   "/backups",
