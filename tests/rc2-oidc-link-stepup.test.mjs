@@ -146,10 +146,10 @@ async function sso({ error } = {}) {
 	const location = new URL(started.headers.get("Location"));
 	provider.lastNonce = location.searchParams.get("nonce");
 	const query = new URLSearchParams(error ? { error, state: location.searchParams.get("state") } : { code: "good-code", state: location.searchParams.get("state") });
-	return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow") }) } }));
+	return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ "__Host-ep_oidc_flow": cookieValue(started, "__Host-ep_oidc_flow") }) } }));
 }
 async function claim(callbackResponse) {
-	const response = await app.handover(post("/api/auth/oidc/handover", { kind: "login" }, { Cookie: cookieHeader({ ep_oidc_result: cookieValue(callbackResponse, "ep_oidc_result"), ep_session: cookieValue(callbackResponse, "ep_session") }) }));
+	const response = await app.handover(post("/api/auth/oidc/handover", { kind: "login" }, { Cookie: cookieHeader({ "__Host-ep_oidc_result": cookieValue(callbackResponse, "__Host-ep_oidc_result"), ep_session: cookieValue(callbackResponse, "ep_session") }) }));
 	return { status: response.status, body: await response.json() };
 }
 /** SSO up to the password confirmation: the link token the page would get. */
@@ -183,7 +183,7 @@ async function providerStepUp(token, action = "app_password.create", between = (
 	provider.lastNonce = url.searchParams.get("nonce");
 	between();
 	const query = new URLSearchParams({ code: "good-code", state: url.searchParams.get("state") });
-	return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow"), ep_session: token }) } }));
+	return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ "__Host-ep_oidc_flow": cookieValue(started, "__Host-ep_oidc_flow"), ep_session: token }) } }));
 }
 
 test("admin com sessão aberta se vincula pelo step-up", async () => {
@@ -199,7 +199,7 @@ test("admin com sessão aberta se vincula pelo step-up", async () => {
 		const location = new URL(started.headers.get("Location"));
 		provider.lastNonce = location.searchParams.get("nonce");
 		const query = new URLSearchParams({ code: "good-code", state: location.searchParams.get("state") });
-		return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow") }) } }));
+		return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ "__Host-ep_oidc_flow": cookieValue(started, "__Host-ep_oidc_flow") }) } }));
 	})();
 	assert.equal(sso.headers.get("Location"), "/login/sso");
 	assert.equal(await userIdOf(cookieValue(sso, "ep_session")), "admin");

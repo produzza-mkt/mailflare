@@ -92,7 +92,7 @@ export type OidcStepUpBinding = {
 	returnTo: string;
 };
 
-/** Signed, short-lived state kept in the `ep_oidc_flow` cookie between start and callback. */
+/** Signed, short-lived state kept in the `__Host-ep_oidc_flow` cookie between start and callback. */
 export type OidcFlowState = {
 	v: 1;
 	mode: "login" | "step_up";
@@ -109,7 +109,7 @@ export type OidcFlowState = {
 	stepUp?: OidcStepUpBinding;
 };
 
-/** Signed, short-lived result the callback leaves in `ep_oidc_result` for the claim endpoint. */
+/** Signed, short-lived result the callback leaves in `__Host-ep_oidc_result` for the claim endpoint. */
 export type OidcResult =
 	| { v: 1; kind: "session"; userId: string; next: string; exp: number }
 	| { v: 1; kind: "mfa"; userId: string; challengeToken: string; methods: string[]; next: string; add?: boolean; exp: number }

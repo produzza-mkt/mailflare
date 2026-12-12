@@ -8,15 +8,21 @@ import { pkceChallenge, randomToken, readRequestCookie, serializeCookie, signVal
  * Flow state between `/api/auth/oidc/start` (or the step-up start) and the callback lives in one
  * signed cookie, not the database: state, nonce, PKCE verifier, where to return, and for a step-up
  * the session and security version it is bound to. It is httpOnly, SameSite=Lax (the provider's
- * redirect back is a top-level GET, which Lax cookies accompany), Secure in production, scoped to
- * `/api/auth/oidc` and lives ten minutes. One flow per browser at a time: a second start replaces it.
+ * redirect back is a top-level GET, which Lax cookies accompany), Secure, and lives ten minutes. One
+ * flow per browser at a time: a second start replaces it.
+ *
+ * Fork (rc2 L5, B7): both cookies carry the `__Host-` prefix (Secure, Path=/, no Domain), so a site on a
+ * sibling subdomain cannot plant a validly signed flow of its own and sign the victim into its account
+ * (login CSRF). The old unprefixed names (`ep_oidc_flow`, `ep_oidc_result`, Path=/api/auth/oidc) are
+ * never read: a flow in progress across the upgrade ends as "expired" and the person starts again; the
+ * old cookies expire on their own (ten and five minutes).
  *
  * Integrity comes from an HMAC keyed by the installation's signing secret (`getServerSecret`, the
  * same secret calendar confirmations and undo tokens use), so no new secret has to be configured.
  */
-export const FLOW_COOKIE = "ep_oidc_flow";
-export const RESULT_COOKIE = "ep_oidc_result";
-export const OIDC_COOKIE_PATH = "/api/auth/oidc";
+export const FLOW_COOKIE = "__Host-ep_oidc_flow";
+export const RESULT_COOKIE = "__Host-ep_oidc_result";
+export const OIDC_COOKIE_PATH = "/";
 const FLOW_SECONDS = 10 * 60;
 const RESULT_SECONDS = 5 * 60;
 
@@ -97,6 +103,19 @@ export async function finishOidcFlow(config: OidcConfig, flow: OidcFlowState, pa
 	const providerError = params.get("error");
 	const state = params.get("state");
 	if (!state || !sameString(state, flow.state)) throw new OidcFlowError("invalid", "state mismatch");
+	// Fork (rc2 L5, B11): RFC 9207. When the response names its issuer (on success and on error), it must be
+	// exactly the discovered issuer, the same value the ID token's `iss` is held to. Absent is accepted.
+	const responseIssuer = params.get("iss");
+	if (responseIssuer !== null) {
+		let issuer: string;
+		try {
+			issuer = (await getProviderMetadata(config)).issuer;
+		} catch (error) {
+			console.warn(`OIDC sign-in refused: ${error instanceof Error ? error.message : "discovery failed"}`);
+			throw new OidcFlowError("unavailable", "discovery failed");
+		}
+		if (params.getAll("iss").length !== 1 || !sameString(responseIssuer, issuer)) throw new OidcFlowError("invalid", "issuer mismatch");
+	}
 	if (providerError) {
 		// Only the error code is kept; `error_description` is provider text and is never echoed.
 		const cancelled = ["access_denied", "login_required", "interaction_required", "consent_required", "account_selection_required"].includes(providerError);

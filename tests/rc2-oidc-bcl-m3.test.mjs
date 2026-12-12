@@ -135,9 +135,9 @@ async function ssoUntilSecondStep() {
 	const location = new URL(started.headers.get("Location"));
 	provider.lastNonce = location.searchParams.get("nonce");
 	const query = new URLSearchParams({ code: "good-code", state: location.searchParams.get("state") });
-	const response = await app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow") }) } }));
+	const response = await app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ "__Host-ep_oidc_flow": cookieValue(started, "__Host-ep_oidc_flow") }) } }));
 	assert.equal(response.headers.get("Location"), "/login?sso=mfa");
-	const claimed = await app.handover(post("/api/auth/oidc/handover", { kind: "login" }, { Cookie: cookieHeader({ ep_oidc_result: cookieValue(response, "ep_oidc_result") }) }));
+	const claimed = await app.handover(post("/api/auth/oidc/handover", { kind: "login" }, { Cookie: cookieHeader({ "__Host-ep_oidc_result": cookieValue(response, "__Host-ep_oidc_result") }) }));
 	const body = await claimed.json();
 	assert.equal(body.mfaRequired, true);
 	return body.challengeToken;

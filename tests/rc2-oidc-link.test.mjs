@@ -159,10 +159,10 @@ async function sso({ error } = {}) {
 	const location = new URL(started.headers.get("Location"));
 	provider.lastNonce = location.searchParams.get("nonce");
 	const query = new URLSearchParams(error ? { error, state: location.searchParams.get("state") } : { code: "good-code", state: location.searchParams.get("state") });
-	return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow") }) } }));
+	return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}`, { headers: { Cookie: cookieHeader({ "__Host-ep_oidc_flow": cookieValue(started, "__Host-ep_oidc_flow") }) } }));
 }
 async function claim(callbackResponse) {
-	const response = await app.handover(post("/api/auth/oidc/handover", { kind: "login" }, { Cookie: cookieHeader({ ep_oidc_result: cookieValue(callbackResponse, "ep_oidc_result"), ep_session: cookieValue(callbackResponse, "ep_session") }) }));
+	const response = await app.handover(post("/api/auth/oidc/handover", { kind: "login" }, { Cookie: cookieHeader({ "__Host-ep_oidc_result": cookieValue(callbackResponse, "__Host-ep_oidc_result"), ep_session: cookieValue(callbackResponse, "ep_session") }) }));
 	return { status: response.status, body: await response.json() };
 }
 /** SSO up to the password confirmation: the link token the page would get. */
