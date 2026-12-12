@@ -75,9 +75,9 @@ export function LoginClient({ adding = false, sso = null }: { adding?: boolean; 
     setLoading(true);
     setError(null);
     try {
-      const { ok, data } = await submitSsoLink(linkPending.linkToken, linkPassword, new FormData(e.currentTarget).get("turnstileToken"));
-      // A failed Turnstile check leaves the link token unspent (rc2 F1): try again on this screen.
-      if (!ok && data.code === "verification_failed") {
+      const { ok, status, data } = await submitSsoLink(linkPending.linkToken, linkPassword, new FormData(e.currentTarget).get("turnstileToken"));
+      // A failed Turnstile check (400) leaves the link token unspent (rc2 F1): try again on this screen.
+      if (!ok && status === 400 && data.code === "verification_failed") {
         setError(authErrorText(data.code, t, "auth.loginFailed"));
         setTurnstileReset((value) => value + 1);
         return;
