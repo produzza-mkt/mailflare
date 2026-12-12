@@ -118,6 +118,8 @@ export async function createFilter(ctx: ImportContext): Promise<Response> {
 	if ("error" in target) return fail(target.status, target.error);
 	if (target.action === "forward" && !(await onOwnDomain(ctx, target.forwardTo ?? ""))) return refuseExternal();
 	const id = newId("rule");
+	// rc2 F2: a rule that forwards is a forwarding change like the account's, so it raises the security version too.
+	const forwards = target.action === "forward";
 	await db.insert(routingRules).values({
 		id,
 		userId: mailbox.userId,
@@ -134,6 +136,7 @@ export async function createFilter(ctx: ImportContext): Promise<Response> {
 		keepCopy: target.keepCopy,
 		priority: parsed.data.priority,
 	});
+	if (forwards) await bumpSecurityVersion(db, mailbox.userId);
 	await saveImportItem(ctx.env, { sourceKey, kind: "filter", targetId: id, userId: mailbox.userId, credentialId: ctx.auth.credential.id });
 	await audit(ctx, "import.filter_created", { userId: mailbox.userId, mailboxId: mailbox.id }, { ruleId: id, action: target.action, forwardTo: target.forwardTo });
 	ctx.audit.items = 1;

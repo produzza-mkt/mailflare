@@ -217,7 +217,8 @@ export async function ensureSharedMailbox(ctx: ImportContext): Promise<Response>
 	]);
 	const same = boxes.find((row) => normalizeRecipientLocalPart(row.localPart) === normalized);
 	if (same?.type === "shared") {
-		await saveImportItem(ctx.env, { sourceKey, kind: "shared_mailbox", targetId: same.id, userId: same.userId, credentialId: ctx.auth.credential.id });
+		// Recorded under the owner the key was looked up by above (rc2 F2), or the next call would not find it.
+		await saveImportItem(ctx.env, { sourceKey, kind: "shared_mailbox", targetId: same.id, userId: ctx.auth.actor.id, credentialId: ctx.auth.credential.id });
 		return json({ mailboxId: same.id, created: false });
 	}
 	if (same || aliases.some((row) => normalizeRecipientLocalPart(row.localPart) === normalized)) return fail(409, "The address is already used by a mailbox or alias");

@@ -28,9 +28,9 @@ export async function findImportItem(env: CloudflareEnv, key: ImportItemKey) {
 	return row ?? null;
 }
 
-/** Every owner's item of this kind under this source id, for the calls that name only the source id (message deltas). */
+/** Every owner's item of this kind under this source id, for the calls that name only the source id (message deltas). No limit (rc2 F2): a reachable owner must not be cut off behind others. */
 export async function findImportItemsBySource(env: CloudflareEnv, kind: ImportItemKind, sourceKey: string) {
-	return getDb(env).select().from(importItems).where(and(eq(importItems.kind, kind), eq(importItems.sourceKey, sourceKey))).limit(10);
+	return getDb(env).select().from(importItems).where(and(eq(importItems.kind, kind), eq(importItems.sourceKey, sourceKey)));
 }
 
 /** Records a created item. A concurrent insert of the same key keeps the first row; the caller re-reads it. */
