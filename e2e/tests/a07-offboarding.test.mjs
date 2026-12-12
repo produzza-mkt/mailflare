@@ -236,6 +236,17 @@ test("A7 offboarding against Authentik", { timeout: 5 * 3_600_000 }, async (t) =
 	});
 
 	await t.test("refresh-token threshold: Authentik answers a refresh without a new refresh token (Q9)", async () => {
+		// Q5 deliberately ends with the bystanders suspect (D-ROTLOST, still open): their refresh tokens were revoked by
+		// rotations whose answers were cut. Q9 is about the threshold only, so it starts from a clean state: each bystander
+		// signs in again (as in the reinstatement test) and must be active before the threshold is raised. The security
+		// assertion is unchanged: nobody may be suspended/suspect after 11 minutes at days=29.
+		await patchProvider("single", { refresh_token_threshold: "seconds=0" });
+		for (const u of BYSTANDERS) {
+			const r = browser({ op: "login", appHost: HOST, user: u, pass: PW() });
+			assert.ok(r.ok, `${u} signs in again: ${JSON.stringify(r)}`);
+		}
+		const fresh = await listingStates(BYSTANDERS);
+		assert.deepEqual(Object.entries(fresh).filter(([, s]) => s?.state !== "active").map(([u]) => u), [], "precondition: bystanders active before Q9");
 		await patchProvider("single", { refresh_token_threshold: "days=29" });
 		const t0 = Date.now();
 		await sleep(11 * 60_000);
