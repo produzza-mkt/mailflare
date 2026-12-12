@@ -152,6 +152,7 @@ links issued before the upgrade stop working once. With tenancy off nothing chan
 | `MAX_HTTP_HEADER_SIZE` | process | Process, network and listeners |
 | `MIGRATIONS_DIR` | process | Process, network and listeners |
 | `TRUST_PROXY` | process | Process, network and listeners |
+| `OUTBOUND_DRAIN_SECONDS` | process | Process, network and listeners (drain at shutdown, docs/outbound-delivery.md) |
 | `MAIL_HOSTNAME` | process | Process, network and listeners |
 | `SMTP_INBOUND_PORT` | process | Process, network and listeners |
 | `SMTP_INBOUND_HOST` | process | Process, network and listeners |

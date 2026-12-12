@@ -148,6 +148,7 @@ export class InProcessQueue {
 	private readonly maxRetries: number;
 	private readonly retryDelayMs: number;
 	private readonly inFlight = new Map<number, Promise<void>>();
+	private readonly held = new Set<Promise<void>>();
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private stopped = false;
 	private pumping = false;
@@ -186,12 +187,27 @@ export class InProcessQueue {
 		return { backlogCount: row.n };
 	}
 
-	/** Stops starting deliveries and waits for the ones running. Pending jobs stay on disk. */
+	/** Stops starting deliveries and waits for the ones running, and for the work handed to `hold()`. Pending jobs stay on disk. */
 	async stop() {
 		this.stopped = true;
 		if (this.timer) clearTimeout(this.timer);
 		this.timer = null;
-		await Promise.allSettled([...this.inFlight.values()]);
+		// Fork (drain): work can still be handed over while this waits (a claim that was already under way).
+		while (this.inFlight.size || this.held.size) await Promise.allSettled([...this.inFlight.values(), ...this.held]);
+	}
+
+	/** Fork (drain, docs/outbound-delivery.md): true once `stop()` was called. Outbound sends no longer claim a job then. */
+	get stopping(): boolean {
+		return this.stopped;
+	}
+
+	/**
+	 * Fork (drain): work running outside the queue that `stop()` must wait for, such as an immediate send claimed inside
+	 * a request or an SMTP submission session. It stays held until it settles.
+	 */
+	hold(work: Promise<unknown>) {
+		const held: Promise<void> = work.then(() => undefined, () => undefined).finally(() => this.held.delete(held));
+		this.held.add(held);
 	}
 
 	private insert(body: unknown, delaySeconds?: number) {

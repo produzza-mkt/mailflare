@@ -22,6 +22,8 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	MAX_HTTP_HEADER_SIZE: "process",
 	MIGRATIONS_DIR: "process",
 	TRUST_PROXY: "process",
+	// Fork (drain, docs/outbound-delivery.md): how long the SIGTERM handler waits for running sends before it exits.
+	OUTBOUND_DRAIN_SECONDS: "process",
 	MAIL_HOSTNAME: "process",
 	SMTP_INBOUND_PORT: "process",
 	SMTP_INBOUND_HOST: "process",

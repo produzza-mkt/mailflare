@@ -7,6 +7,7 @@ This page covers:
 - delivery states and what the user sees;
 - the retry schedule and the rule for ambiguous outcomes;
 - the lease and the sweep;
+- draining at shutdown;
 - the optional secondary provider;
 - usage counters and quota alerts;
 - Amazon SES tenant isolation;
@@ -127,6 +128,21 @@ The **delivery sweep** runs once, one second after the server starts, and then e
 - **`queued` job never claimed**: the sweep wakes it after 2 minutes for an immediate send, or 5 minutes for a scheduled one.
 - **Job from before this feature** that is `sending` with no delivery row: the sweep treats it as an expired lease with the provider called, so it ends `unconfirmed`.
 
+## Draining at shutdown
+
+On SIGTERM or SIGINT the self-hosted server drains outbound mail before it exits (`server/runtime/shutdown.ts`):
+
+1. **Nothing new is claimed.** The queues stop starting jobs and the scheduler stops. Once the runtime's outbound queue is stopped, no send claims a job, whatever started it.
+2. **Queued jobs stay queued.** A send that arrives during the drain (a request on a connection still open, an SMTP submission session finishing, an automatic reply from inbound mail being processed) is stored as usual and answered as accepted (`retrying: true`, SMTP `250`), but not claimed. Its wake-up is written to `queue.sqlite`, so it goes out right after the restart. A queue consumer that had started just before the signal does the same. The delivery sweep is the fallback.
+3. **Claimed sends get to finish.** Sends already `sending`, from the queue or from a request, have up to `OUTBOUND_DRAIN_SECONDS` (default 25) to end. One that finishes in time is `sent` (or `retrying`, `failed`, `unconfirmed`, as usual).
+4. **Then the process exits**, sooner if nothing is left. A send still running then keeps its lease: after the restart the sweep settles it as described above (ambiguous if the provider was called, so never sent twice).
+
+IMAP, SMTP submission and the HTTP server close as before (IMAP up to 4 s, submission up to 2 s, everything within 8 s of the signal); they neither shorten the drain nor stretch it: an open WebSocket keeps the HTTP server from closing, so with no send in flight the process still exits after 8 s. Once the drain settles, the HTTP side gets about a second more so the answer of a send it waited for is written. `OUTBOUND_DRAIN_SECONDS=0` waits for no send. A second signal exits at once.
+
+Why accept during the drain instead of answering `503`: the claim is the one point every channel goes through (web, API, JMAP, SMTP submission, automatic replies), and a send that is stored but not claimed cannot be duplicated. A `503` would only cover HTTP, and the HTTP listener already stops accepting connections at the signal.
+
+**The orchestrator must wait longer than the drain.** Docker's default stop timeout is 10 s: set `stop_grace_period` above `OUTBOUND_DRAIN_SECONDS` (for example `40s` for the default 25), or the container is killed mid-drain and what was in flight ends `unconfirmed`.
+
 ## Secondary provider and circuit breaker
 
 A domain may name a secondary provider: Resend or SES, other than its primary.
@@ -231,6 +247,7 @@ SMTP submission keeps its in-memory `SubmissionLimiter` as well. The ceiling liv
 | Variable | Scope | Default |
 |---|---|---|
 | `OUTBOUND_RETRY_HOURS` | inherit | 24 |
+| `OUTBOUND_DRAIN_SECONDS` | process | 25 |
 | `OUTBOUND_QUOTA_ALERTS` | inherit | `80,100` |
 | `OUTBOUND_MAX_PER_HOUR` | inherit | 200 |
 | `OUTBOUND_MAX_RECIPIENTS_PER_HOUR` | inherit | 5 × the above |

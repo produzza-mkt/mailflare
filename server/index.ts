@@ -26,6 +26,7 @@ import { serveFetch } from "./runtime/fetch-adapter";
 import { installPublicFetch } from "./runtime/public-fetch";
 import { applyMigrations } from "./runtime/migrate";
 import { startScheduler } from "./runtime/scheduler";
+import { createShutdown, drainMsFrom } from "./runtime/shutdown";
 import { startSmtpListener } from "./runtime/smtp";
 import { readCertificate, watchCertificate } from "./runtime/tls-files";
 import type { NodeRuntime } from "./runtime/types";
@@ -275,27 +276,30 @@ async function main() {
 	// In tenancy mode each tenant's scheduler was started with its runtime.
 	const stopScheduler = runtime ? startScheduler(env) : () => {};
 
-	let shuttingDown = false;
-	const shutdown = () => {
-		// A second signal (Ctrl+C twice) exits at once, as before; unfinished jobs then run again at the next boot.
-		if (shuttingDown) process.exit(0);
-		shuttingDown = true;
-		stopScheduler();
-		stopCertificateWatch();
-		// Mail apps: both listeners stop accepting at once, and open sessions get a moment to finish (IMAP up to 4 s,
-		// submission up to 2 s) before they are closed. A message submitted meanwhile is still queued: queue.send
-		// persists after stop() and the job runs at the next boot.
-		const listeners = Promise.allSettled([imapServer?.stop(), submissionServer?.stop()]);
-		// Running jobs get to finish; pending ones stay in queue.sqlite for the next boot, and a job cut off by
-		// the deadline is delivered again then. The deadline stays under Docker's default 10 s stop grace period.
-		// With tenancy, each tenant's queues and scheduler are stopped the same way.
-		const drained = runtime
-			? Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()])
-			: Promise.allSettled([tenancy!.stop()]);
-		const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-		void Promise.all([listeners, drained, closed]).then(() => process.exit(0));
-		setTimeout(() => process.exit(0), 8000).unref();
-	};
+	// Fork (drain, docs/outbound-delivery.md): stop starting work, wait up to OUTBOUND_DRAIN_SECONDS for the queues and the
+	// claimed sends (the listeners and the HTTP server keep their 8 s), exit.
+	const shutdown = createShutdown({
+		drainMs: drainMsFrom(process.env.OUTBOUND_DRAIN_SECONDS),
+		exit: (code) => process.exit(code),
+		stop: () => {
+			stopScheduler();
+			stopCertificateWatch();
+			// Mail apps: both listeners stop accepting at once, and open sessions get a moment to finish (IMAP up to 4 s,
+			// submission up to 2 s) before they are closed. A message submitted meanwhile is still queued: queue.send
+			// persists after stop() and the job runs at the next boot.
+			const listeners = Promise.allSettled([imapServer?.stop(), submissionServer?.stop()]);
+			// The queues stop starting jobs and wait for the running ones; pending ones stay in queue.sqlite for the next
+			// boot. Once the outbound queue is stopped no send claims a job (it stays queued for the next boot), and a send
+			// already claimed, in a job or in a request, is waited for. With tenancy, each tenant's queues and scheduler
+			// are stopped the same way. What is still running at the drain time is cut off: a queue job runs again at the
+			// next boot, and a claimed send is settled by its lease and the delivery sweep.
+			const drained = runtime
+				? Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()])
+				: Promise.allSettled([tenancy!.stop()]);
+			const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+			return { draining: [drained], closing: [listeners, closed] };
+		},
+	});
 	process.on("SIGTERM", shutdown);
 	process.on("SIGINT", shutdown);
 }
