@@ -1,9 +1,10 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { domains, mailboxes, routingRules, users } from "@/db/schema";
+import { domains, mailboxAliases, mailboxes, routingRules, users } from "@/db/schema";
 import { resolveRuleTarget } from "@/app/api/routing-rules/utils";
 import { bumpSecurityVersion } from "@/lib/auth/webauthn/grants";
 import { getEmailAddress } from "@/lib/email/address";
+import { normalizeRecipientLocalPart } from "@/lib/email/recipient-address";
 import { newId } from "@/lib/ids";
 import { getLicenseEntitlements } from "@/lib/licenses/service";
 import { createAuditLog } from "@/lib/mailboxes/audit";
@@ -16,20 +17,30 @@ import { findImportItem, saveImportItem, validSourceKey } from "./items";
  * forwarding and filters. They take effect for mail that arrives after the cut-over; imported messages never pass
  * through them.
  *
- * rc2 (A3): forwarding, of the account or by a filter, only to an address on a domain of the issuing admin. Anything
+ * rc2 (A3): forwarding, of the account or by a filter, only to a mailbox or alias that exists on a domain of the issuing
+ * admin. Owning the domain is not enough: `POST domains` registers any unclaimed hostname to the issuer without DNS,
+ * and an unclaimed address on a real domain may be routed anywhere (see src/lib/routing/forward-proof.ts). Anything
  * else is refused with `code: "external_forwarding_refused"`, and the migrator lists it for the admin to turn on in
  * the app, where it needs step-up. Every write here also goes to the main audit log.
  */
 
 export const EXTERNAL_FORWARDING_REFUSED = "external_forwarding_refused";
 
-/** True when the address is on a domain the issuing admin owns (the same domains the credential can write to). */
+/** True when the address is a mailbox or an alias that exists on a domain the issuing admin owns. */
 async function onOwnDomain(ctx: ImportContext, address: string): Promise<boolean> {
 	const email = getEmailAddress(address).trim().toLowerCase();
 	const at = email.lastIndexOf("@");
 	if (at < 1 || at === email.length - 1) return false;
-	const [row] = await getDb(ctx.env).select({ id: domains.id }).from(domains).where(and(eq(domains.hostname, email.slice(at + 1)), inArray(domains.userId, ownerIds(ctx)))).limit(1);
-	return !!row;
+	const localPart = normalizeRecipientLocalPart(email.slice(0, at));
+	if (!localPart) return false;
+	const db = getDb(ctx.env);
+	const [domain] = await db.select({ id: domains.id }).from(domains).where(and(eq(domains.hostname, email.slice(at + 1)), inArray(domains.userId, ownerIds(ctx)))).limit(1);
+	if (!domain) return false;
+	const [boxes, aliases] = await Promise.all([
+		db.select({ localPart: mailboxes.localPart }).from(mailboxes).where(eq(mailboxes.domainId, domain.id)),
+		db.select({ localPart: mailboxAliases.localPart }).from(mailboxAliases).where(eq(mailboxAliases.domainId, domain.id)),
+	]);
+	return [...boxes, ...aliases].some((row) => normalizeRecipientLocalPart(row.localPart) === localPart);
 }
 
 const refuseExternal = () => fail(422, "Forwarding outside this install's domains is not imported: turn it on in the app", EXTERNAL_FORWARDING_REFUSED);

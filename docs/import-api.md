@@ -62,7 +62,7 @@ resource name) is refused with `409`, so nothing the person created is replaced.
 | `POST messages/state` | mail | Delta: read, starred, important, status, folder and labels of a message this API imported. |
 | `POST messages/delete` | mail | Delta: moves an imported message to Trash (never purges). |
 | `POST mailbox-settings` | settings | Signature and vacation responder of a mailbox. |
-| `POST forwarding` | settings | Account-level forwarding address (or null), only to an address on the issuer's domains. Any other address: `422` with `"code": "external_forwarding_refused"`; the admin turns it on in the app, where it needs step-up. A change raises the account's security version. |
+| `POST forwarding` | settings | Account-level forwarding address (or null), only to a mailbox or alias that exists on the issuer's domains (owning the domain is not enough). Any other address: `422` with `"code": "external_forwarding_refused"`; the admin turns it on in the app, where it needs step-up. A change raises the account's security version. |
 | `POST filters` | settings | One mailbox rule, validated like the dashboard's. A forward rule follows the forwarding rule above (`422`, same code). |
 | `PUT calendar?userId=&name=&sourceKey=&reminderMinutes=` | calendar | One iCalendar resource through the CalDAV PUT path. |
 | `PUT contacts?userId=&name=&sourceKey=` | contacts | One vCard through the CardDAV PUT path. |
