@@ -729,6 +729,19 @@
       ]
     },
     {
+      "name": "9007_oidc_step_up_sessions.sql",
+      "statements": [
+        "CREATE TABLE `oidc_retired_sids` (\n\t`id` varchar(191) NOT NULL,\n\t`sid` varchar(191) NOT NULL,\n\t`session_id` varchar(191) NOT NULL,\n\t`user_id` varchar(191) NOT NULL,\n\t`expires_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_retired_sids_id` PRIMARY KEY(`id`)\n);",
+        "CREATE TABLE `oidc_pending_logins` (\n\t`challenge_hash` varchar(191) NOT NULL,\n\t`user_id` varchar(191) NOT NULL,\n\t`sid` varchar(191),\n\t`issuer` varchar(191),\n\t`subject` varchar(191),\n\t`refresh_token` longtext,\n\t`refresh_expires_at` bigint,\n\t`expires_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_pending_logins_challenge_hash` PRIMARY KEY(`challenge_hash`)\n);",
+        "ALTER TABLE `oidc_retired_sids` ADD CONSTRAINT `oidc_retired_sids_session_id_sessions_id_fk` FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `oidc_retired_sids` ADD CONSTRAINT `oidc_retired_sids_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `oidc_pending_logins` ADD CONSTRAINT `oidc_pending_logins_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX `oidc_retired_sids_sid_idx` ON `oidc_retired_sids` (`sid`);",
+        "CREATE INDEX `oidc_retired_sids_expires_idx` ON `oidc_retired_sids` (`expires_at`);",
+        "CREATE INDEX `oidc_pending_logins_expires_idx` ON `oidc_pending_logins` (`expires_at`);"
+      ]
+    },
+    {
       "name": "9010_outbound_delivery.sql",
       "statements": [
         "CREATE TABLE `outbound_delivery` (\n\t`job_id` varchar(191) NOT NULL,\n\t`message_id` varchar(191),\n\t`state` varchar(191) NOT NULL DEFAULT 'pending',\n\t`attempts` bigint NOT NULL DEFAULT 0,\n\t`first_attempt_at` bigint,\n\t`next_attempt_at` bigint,\n\t`deadline_at` bigint,\n\t`lease_owner` varchar(191),\n\t`lease_expires_at` bigint,\n\t`call_started_at` bigint,\n\t`ambiguous_since` bigint,\n\t`ambiguous_provider` varchar(64),\n\t`last_outcome` varchar(64),\n\t`last_error` longtext,\n\t`provider` varchar(64),\n\t`rfc_message_id` longtext,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `outbound_delivery_job_id` PRIMARY KEY(`job_id`)\n);",

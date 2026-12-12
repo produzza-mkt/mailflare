@@ -2096,6 +2096,39 @@ export const oidcLogoutJtis = sqliteTable("oidc_logout_jtis", {
 }, (t) => [index("oidc_logout_jtis_expires_idx").on(t.expiresAt)]);
 
 /**
+ * Fork (docs/sso-oidc.md, "Step-up and back-channel logout"): provider session ids a step-up moved a web session away
+ * from. The provider's logout for such a `sid` can arrive after the step-up finished; for the same account, with no
+ * session still bound to that `sid`, it is a no-op. Kept while a logout token for it could still be accepted.
+ */
+export const oidcRetiredSids = sqliteTable("oidc_retired_sids", {
+	id: text("id").primaryKey(),
+	sid: text("sid").notNull(),
+	sessionId: text("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	expiresAt: timestamp("expires_at").notNull(),
+}, (t) => [
+	index("oidc_retired_sids_sid_idx").on(t.sid),
+	index("oidc_retired_sids_expires_idx").on(t.expiresAt),
+]);
+
+/**
+ * Fork: a provider sign-in waiting for the account's own second step (keyed by the hash of the login challenge), so
+ * the route that finishes it records the web session as a provider session, with its `sid`. The issuer, subject and
+ * refresh token columns are for binding and storing them only once the sign-in is complete (rc2 lot L3).
+ */
+export const oidcPendingLogins = sqliteTable("oidc_pending_logins", {
+	challengeHash: text("challenge_hash").primaryKey(),
+	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	sid: text("sid"),
+	issuer: text("issuer"),
+	subject: text("subject"),
+	/** Encrypted like `oidc_refresh_tokens.token`. */
+	refreshToken: text("refresh_token"),
+	refreshExpiresAt: timestamp("refresh_expires_at"),
+	expiresAt: timestamp("expires_at").notNull(),
+}, (t) => [index("oidc_pending_logins_expires_idx").on(t.expiresAt)]);
+
+/**
  * Fork (docs/outbound-delivery.md): the delivery state of one outbound job, beside the upstream `outbound_jobs` row.
  * Holds the retry schedule, the lease that lets exactly one worker talk to the provider, and what the last attempt
  * learned. Not backed up: a restored lease or schedule would be stale; a restored job without a row starts afresh.
@@ -2254,6 +2287,8 @@ export const schema = {
 	oidcRefreshTokens,
 	oidcSessions,
 	oidcLogoutJtis,
+	oidcRetiredSids,
+	oidcPendingLogins,
 	outboundDelivery,
 	outboundUsage,
 	outboundQuota,
