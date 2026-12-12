@@ -116,10 +116,13 @@ export const INTERNAL_TABLES = [
 	"imap_message_cache",
 	// Fork (docs/sso-oidc.md, "Offboarding"): provider refresh tokens are this installation's bearer secrets, restored
 	// sessions are not provider sessions, and logout token ids guard against replays for minutes only. The identity
-	// binding itself (oidc_identities) is backed up.
+	// binding itself (oidc_identities) is backed up. Retired provider session ids and sign-ins waiting for a second step
+	// live for minutes and point at sessions or challenges a restore does not bring back.
 	"oidc_refresh_tokens",
 	"oidc_sessions",
 	"oidc_logout_jtis",
+	"oidc_retired_sids",
+	"oidc_pending_logins",
 	// Fork (docs/outbound-delivery.md): leases and retry schedules of the jobs in flight. A restored job without its
 	// row is picked up afresh by the delivery sweep.
 	"outbound_delivery",

@@ -1,6 +1,6 @@
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { auditLogs, oidcIdentities, oidcLogoutJtis, oidcRefreshTokens, oidcSessions, sessions, users } from "@/db/schema";
+import { auditLogs, oidcIdentities, oidcLogoutJtis, oidcPendingLogins, oidcRefreshTokens, oidcRetiredSids, oidcSessions, sessions, users } from "@/db/schema";
 import { getAccountSeatError } from "@/lib/licenses/seats";
 import { createAuditLog } from "@/lib/mailboxes/audit";
 import { getUserMailRevision } from "@/lib/realtime/revision";
@@ -68,6 +68,8 @@ export async function runOidcAccessChecks(env: CloudflareEnv, now = new Date()):
 	const report: AccessCheckReport = { checked: 0, ok: 0, refused: 0, unknown: 0, suspended: 0, held: 0, lapsed: 0 };
 	await reconcileAdminReinstatements(env, now);
 	await db(env).delete(oidcLogoutJtis).where(lt(oidcLogoutJtis.expiresAt, now));
+	await db(env).delete(oidcRetiredSids).where(lt(oidcRetiredSids.expiresAt, now));
+	await db(env).delete(oidcPendingLogins).where(lt(oidcPendingLogins.expiresAt, now));
 	let metadata: OidcProviderMetadata;
 	try {
 		metadata = await getProviderMetadata(config);
@@ -305,45 +307,71 @@ async function reconcileAdminReinstatements(env: CloudflareEnv, now: Date): Prom
 	}
 }
 
+type ProviderSessionRow = { sessionId: string; userId: string; stepUpUntil: Date | null };
+const providerSessionColumns = { sessionId: oidcSessions.sessionId, userId: oidcSessions.userId, stepUpUntil: oidcSessions.stepUpUntil };
+
 /**
- * A validated back-channel logout token: ends the web sessions of that provider session (`sid`), or, without a known
- * `sid`, every provider-created web session of the account bound to `sub`. When offboarding is on, the account's access
- * check is moved to the next run: a logout alone never suspends anyone (Authentik also sends one for an ordinary
- * sign-out or an expired session), but a refusal right after it is corroborated.
+ * A validated back-channel logout token (docs/sso-oidc.md, "Signing out" and "Step-up and back-channel logout").
  *
- * Fork: a step-up re-authenticates at the provider, which ends its old session and sends a logout token for the old
- * `sid`. While a session has a step-up pending (`oidc_sessions.step_up_until`), a logout by `sid` of that session,
- * for the same account, is held back (`logout_deferred_at`) instead of deleting it: the step-up callback re-binds the
- * session to the new `sid` and drops the hold, and a failed or abandoned step-up applies the held logout
- * (`applyDeferredLogouts`). A logout by `sub` alone, and a logout by the `sid` of any other session, apply at once.
+ * - With a `sid`, the token names one provider session, never the whole account:
+ *   1. the web sessions bound to that `sid` (of the account named by `sub`, when the token has one) end, except one
+ *      with a step-up pending, whose logout is held back (`logout_deferred_at`): the step-up callback re-binds it to the
+ *      new `sid`, and a failed or abandoned step-up applies the held logout (`applyDeferredLogouts`);
+ *   2. only when no web session is bound to it: a `sid` a step-up of the same account retired (`oidc_retired_sids`)
+ *      is the provider ending the session that step-up replaced, which can arrive after the callback. Nothing ends,
+ *      and neither `logout_at` nor `check_due_at` move, so it cannot corroborate a refusal; only audited;
+ *   3. otherwise the `sid` is unknown here: for a bound account, its provider web sessions recorded without a `sid`
+ *      (an ID token without one) are the ones it can name, and they end (held back while in step-up, as above).
+ * - Without a `sid`, every provider-made web session of the account bound to `sub` ends at once.
+ *
+ * Whenever something was logged out (not only held back, not a retired `sid`), the account's access check moves to
+ * the next run when offboarding is on: a logout alone never suspends anyone (Authentik also sends one for an ordinary
+ * sign-out or an expired session), but a refusal right after it is corroborated.
  */
 export async function applyBackchannelLogout(env: CloudflareEnv, claims: { iss: string; sub?: string; sid?: string }, now = new Date()): Promise<void> {
 	const bound = claims.sub ? await findIdentityBySubject(env, claims.iss, claims.sub) : null;
-	if (claims.sub && !bound && !claims.sid) return;
-	let rows: { sessionId: string; userId: string; stepUpUntil?: Date | null }[] = [];
-	let heldBack = 0;
-	if (claims.sid) {
-		const found = await db(env).select({ sessionId: oidcSessions.sessionId, userId: oidcSessions.userId, stepUpUntil: oidcSessions.stepUpUntil }).from(oidcSessions).where(eq(oidcSessions.sid, claims.sid));
-		// With both claims, both must name the same account.
-		rows = claims.sub ? (bound ? found.filter((row) => row.userId === bound.userId) : []) : found;
-		// A session with a step-up pending keeps living: the provider ended its old session on purpose.
-		const pending = rows.filter((row) => row.stepUpUntil && row.stepUpUntil.getTime() > now.getTime());
-		if (pending.length > 0) {
-			const held = new Set(pending.map((row) => row.sessionId));
-			for (const row of pending) {
-				await db(env).update(oidcSessions).set({ logoutDeferredAt: now }).where(eq(oidcSessions.sessionId, row.sessionId));
-				await createAuditLog(env, { targetUserId: row.userId, action: "auth.oidc_backchannel_logout_deferred", metadata: { sessions: 1, until: row.stepUpUntil?.toISOString() ?? null } });
-			}
-			heldBack = pending.length;
-			rows = rows.filter((row) => !held.has(row.sessionId));
-		}
+	// A `sub` that names no account here: with both claims, both must name the same account, so nothing matches.
+	if (claims.sub && !bound) return;
+	if (!claims.sid) {
+		if (!bound) return;
+		const rows = await db(env).select(providerSessionColumns).from(oidcSessions).where(eq(oidcSessions.userId, bound.userId));
+		await endProviderSessions(env, rows, [bound.userId], now);
+		return;
 	}
-	// The sub-wide fallback is for tokens without a (known) `sid`; a held-back logout is not an unknown one.
-	if (rows.length === 0 && heldBack === 0 && bound) {
-		rows = await db(env).select({ sessionId: oidcSessions.sessionId, userId: oidcSessions.userId }).from(oidcSessions).where(eq(oidcSessions.userId, bound.userId));
+	const found = await db(env).select(providerSessionColumns).from(oidcSessions).where(and(eq(oidcSessions.sid, claims.sid), bound ? eq(oidcSessions.userId, bound.userId) : undefined));
+	if (found.length > 0) {
+		const { held, rest } = await holdPendingStepUps(env, found, now);
+		if (rest.length > 0) await endProviderSessions(env, rest, new Set(rest.map((row) => row.userId)), now);
+		return;
 	}
-	const userIds = new Set(rows.map((row) => row.userId));
-	if (bound && !(heldBack > 0 && rows.length === 0)) userIds.add(bound.userId);
+	const [retired] = await db(env)
+		.select({ userId: oidcRetiredSids.userId })
+		.from(oidcRetiredSids)
+		.where(and(eq(oidcRetiredSids.sid, claims.sid), gt(oidcRetiredSids.expiresAt, now), bound ? eq(oidcRetiredSids.userId, bound.userId) : undefined))
+		.limit(1);
+	if (retired) {
+		await createAuditLog(env, { targetUserId: retired.userId, action: "auth.oidc_backchannel_logout_retired_sid", metadata: { sessions: 0 } });
+		return;
+	}
+	if (!bound) return;
+	const unnamed = await db(env).select(providerSessionColumns).from(oidcSessions).where(and(eq(oidcSessions.userId, bound.userId), isNull(oidcSessions.sid)));
+	const { held, rest } = await holdPendingStepUps(env, unnamed, now);
+	if (rest.length > 0 || held === 0) await endProviderSessions(env, rest, [bound.userId], now);
+}
+
+/** Holds back the logout of the sessions with a step-up pending (audited per session); returns the others. */
+async function holdPendingStepUps(env: CloudflareEnv, rows: ProviderSessionRow[], now: Date): Promise<{ held: number; rest: ProviderSessionRow[] }> {
+	const pending = rows.filter((row) => row.stepUpUntil && row.stepUpUntil.getTime() > now.getTime());
+	for (const row of pending) {
+		await db(env).update(oidcSessions).set({ logoutDeferredAt: now }).where(eq(oidcSessions.sessionId, row.sessionId));
+		await createAuditLog(env, { targetUserId: row.userId, action: "auth.oidc_backchannel_logout_deferred", metadata: { sessions: 1, until: row.stepUpUntil?.toISOString() ?? null } });
+	}
+	const held = new Set(pending.map((row) => row.sessionId));
+	return { held: pending.length, rest: rows.filter((row) => !held.has(row.sessionId)) };
+}
+
+/** Deletes `rows` and does the logout bookkeeping (`logout_at`, next access check, audit, realtime) for `userIds`. */
+async function endProviderSessions(env: CloudflareEnv, rows: { sessionId: string; userId: string }[], userIds: Iterable<string>, now: Date): Promise<void> {
 	for (let index = 0; index < rows.length; index += 90) {
 		await db(env).delete(sessions).where(inArray(sessions.id, rows.slice(index, index + 90).map((row) => row.sessionId)));
 	}

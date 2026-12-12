@@ -1,8 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import { getDb } from "@/db";
-import { oidcIdentities, oidcRefreshTokens, oidcSessions, sessions } from "@/db/schema";
-import { hashSessionToken } from "@/lib/auth/session";
+import { oidcIdentities, oidcPendingLogins, oidcRefreshTokens, oidcRetiredSids, oidcSessions, sessions } from "@/db/schema";
+import { newId } from "@/lib/ids";
+import { hashSessionToken, SESSION_COOKIE } from "@/lib/auth/session";
 import { getServerSecret } from "@/lib/security/server-secret";
+import { LOGOUT_TOKEN_MAX_AGE_SECONDS } from "./logout-token";
 import { base64UrlDecode } from "./utils";
 
 /**
@@ -135,16 +137,71 @@ export async function deleteRefreshToken(env: CloudflareEnv, userId: string): Pr
 
 // ---- Provider sessions --------------------------------------------------------------------------
 
+const sidValue = (sid: unknown): string | null => (typeof sid === "string" && sid.length > 0 && sid.length <= 191 ? sid : null);
+
 /**
  * Remembers that the web session behind `sessionToken` came from a provider sign-in, with the provider's session id
- * (`sid` claim) when the ID token carried one, so a back-channel logout can end exactly that session.
+ * (`sid` claim) when the ID token carried one, so a back-channel logout can end exactly that session. False when
+ * there is no such web session: the caller fails closed, since a provider session a logout cannot reach must not live.
  */
-export async function recordOidcSession(env: CloudflareEnv, userId: string, sessionToken: string, sid: unknown): Promise<void> {
+export async function recordOidcSession(env: CloudflareEnv, userId: string, sessionToken: string, sid: unknown): Promise<boolean> {
 	const db = getDb(env);
 	const [session] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.tokenHash, await hashSessionToken(sessionToken))).limit(1);
-	if (!session) return;
-	const value = typeof sid === "string" && sid.length > 0 && sid.length <= 191 ? sid : null;
+	if (!session) return false;
+	const value = sidValue(sid);
 	await db.insert(oidcSessions).values({ sessionId: session.id, userId, sid: value }).onConflictDoUpdate({ target: oidcSessions.sessionId, set: { sid: value } });
+	return true;
+}
+
+/**
+ * Records the web session of a provider sign-in (`recordOidcSession`), or, when that cannot be done, deletes it and
+ * returns false: the caller refuses the sign-in (rc2 M3, fail closed).
+ */
+export async function recordOidcSessionOrDiscard(env: CloudflareEnv, userId: string, sessionToken: string | null, sid: unknown): Promise<boolean> {
+	const recorded = !!sessionToken && (await recordOidcSession(env, userId, sessionToken, sid).catch((error) => {
+		console.error("OIDC session record failed", error instanceof Error ? error.name : "error");
+		return false;
+	}));
+	if (recorded) return true;
+	console.error("OIDC sign-in refused: its web session could not be recorded as a provider session");
+	if (sessionToken) await getDb(env).delete(sessions).where(eq(sessions.tokenHash, await hashSessionToken(sessionToken))).catch(() => undefined);
+	return false;
+}
+
+/** The session token a `completeLogin` response sets as its cookie. */
+export function sessionTokenFromLogin(response: Response): string | null {
+	const cookies = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
+	const value = cookies.find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1).split(";")[0];
+	return value ? decodeURIComponent(value) : null;
+}
+
+// ---- Provider sign-in waiting for the account's own second step (rc2 M3) --------------------------------
+
+/** Longer than a login challenge lives (5 minutes), so the row outlasts the challenge it belongs to. */
+const PENDING_LOGIN_MS = 10 * 60_000;
+
+/**
+ * Fork: a provider sign-in whose account asks for its own second step finishes in another route
+ * (`/api/auth/mfa/verify`, `/api/auth/passkey/mfa/verify`). Remember, under the challenge, that it came from the
+ * provider and with which `sid`, so that route records the web session as a provider session.
+ */
+export async function rememberPendingSsoLogin(env: CloudflareEnv, challengeToken: string, userId: string, sid: unknown, now = new Date()): Promise<void> {
+	const db = getDb(env);
+	await db.delete(oidcPendingLogins).where(lt(oidcPendingLogins.expiresAt, now));
+	await db.insert(oidcPendingLogins).values({ challengeHash: await hashSessionToken(challengeToken), userId, sid: sidValue(sid), expiresAt: new Date(now.getTime() + PENDING_LOGIN_MS) });
+}
+
+/**
+ * Called once the second step consumed `challengeToken` and `completeLogin` made `login`. A challenge the provider
+ * sign-in issued records the new web session as a provider session; when that cannot be done, the session is deleted
+ * and false is returned (fail closed: a logout at the provider would not reach it). True otherwise, including for a
+ * challenge that did not come from the provider.
+ */
+export async function finishPendingSsoLogin(env: CloudflareEnv, challengeToken: string, userId: string, login: Response, now = new Date()): Promise<boolean> {
+	const db = getDb(env);
+	const [pending] = await db.delete(oidcPendingLogins).where(and(eq(oidcPendingLogins.challengeHash, await hashSessionToken(challengeToken)), gt(oidcPendingLogins.expiresAt, now))).returning();
+	if (!pending) return true;
+	return recordOidcSessionOrDiscard(env, userId, pending.userId === userId ? sessionTokenFromLogin(login) : null, pending.sid);
 }
 
 /** How long a step-up at the provider holds back the logout of the session that started it. */
@@ -158,27 +215,42 @@ export const STEP_UP_LOGOUT_WINDOW_MS = 10 * 60_000;
  */
 export async function markStepUpPending(env: CloudflareEnv, sessionHash: string, now = new Date()): Promise<boolean> {
 	const db = getDb(env);
-	const [session] = await db.select({ id: sessions.id, deferred: oidcSessions.logoutDeferredAt }).from(sessions).leftJoin(oidcSessions, eq(oidcSessions.sessionId, sessions.id)).where(eq(sessions.tokenHash, sessionHash)).limit(1);
-	if (!session) return true;
+	const [session] = await db.select({ id: sessions.id, provider: oidcSessions.sessionId, deferred: oidcSessions.logoutDeferredAt }).from(sessions).leftJoin(oidcSessions, eq(oidcSessions.sessionId, sessions.id)).where(eq(sessions.tokenHash, sessionHash)).limit(1);
+	if (!session || !session.provider) return true;
 	// A logout already held back for this session is applied, never cleared or pushed out by a new step-up: otherwise a
 	// session the provider ended could stay alive by starting step-up after step-up.
 	if (session.deferred) {
 		await db.delete(sessions).where(eq(sessions.id, session.id));
 		return false;
 	}
-	await db.update(oidcSessions).set({ stepUpUntil: new Date(now.getTime() + STEP_UP_LOGOUT_WINDOW_MS) }).where(eq(oidcSessions.sessionId, session.id));
-	return true;
+	// Fail closed: a provider session that could not be marked would lose its session to the step-up's own logout.
+	const marked = await db.update(oidcSessions).set({ stepUpUntil: new Date(now.getTime() + STEP_UP_LOGOUT_WINDOW_MS) }).where(eq(oidcSessions.sessionId, session.id)).returning({ sessionId: oidcSessions.sessionId });
+	return marked.length > 0;
 }
 
 /**
- * The step-up succeeded: the session now belongs to the provider session the step-up created (`sid` of the new ID
- * token, or none when it carried none, so a late logout for the old `sid` cannot match it), and the hold is over.
+ * How long a `sid` retired by a step-up is remembered: as long as a logout token for it can be accepted
+ * (`LOGOUT_TOKEN_MAX_AGE_SECONDS` after it was issued, which is about when the step-up finished), plus slack for
+ * clock skew and the provider's asynchronous delivery.
  */
-export async function finishStepUpSession(env: CloudflareEnv, sessionHash: string, sid: unknown): Promise<void> {
+export const RETIRED_SID_MS = (LOGOUT_TOKEN_MAX_AGE_SECONDS + 5 * 60) * 1000;
+
+/**
+ * The step-up succeeded: the session now belongs to the provider session the step-up created (`sid` of the new ID
+ * token, or none when it carried none), and the hold is over. The old `sid` is remembered as retired by this session
+ * (`oidc_retired_sids`), because the provider's logout for it can arrive after this point: for the same account, with
+ * no session still bound to it, that logout is a no-op (`applyBackchannelLogout`). It is recorded before the session
+ * moves, so a logout arriving in between still finds the session held back.
+ */
+export async function finishStepUpSession(env: CloudflareEnv, sessionHash: string, sid: unknown, now = new Date()): Promise<void> {
 	const db = getDb(env);
-	const [session] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.tokenHash, sessionHash)).limit(1);
+	const [session] = await db.select({ id: sessions.id, userId: oidcSessions.userId, sid: oidcSessions.sid }).from(sessions).innerJoin(oidcSessions, eq(oidcSessions.sessionId, sessions.id)).where(eq(sessions.tokenHash, sessionHash)).limit(1);
 	if (!session) return;
-	const value = typeof sid === "string" && sid.length > 0 && sid.length <= 191 ? sid : null;
+	const value = sidValue(sid);
+	if (session.sid && session.sid !== value) {
+		await db.delete(oidcRetiredSids).where(lt(oidcRetiredSids.expiresAt, now));
+		await db.insert(oidcRetiredSids).values({ id: newId("ors"), sid: session.sid, sessionId: session.id, userId: session.userId, expiresAt: new Date(now.getTime() + RETIRED_SID_MS) });
+	}
 	await db.update(oidcSessions).set({ sid: value, stepUpUntil: null, logoutDeferredAt: null }).where(eq(oidcSessions.sessionId, session.id));
 }
 

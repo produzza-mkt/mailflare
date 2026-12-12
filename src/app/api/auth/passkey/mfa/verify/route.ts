@@ -17,6 +17,7 @@ import { completeLogin } from "@/lib/auth/login-response";
 import { recordAuthActivity } from "@/lib/auth/activity";
 import { authError } from "@/lib/http/auth-error";
 import { PasskeyVerificationError } from "@/lib/auth/webauthn/errors";
+import { finishPendingSsoLogin } from "@/lib/auth/oidc/identities";
 
 /** Finishes a password + passkey sign-in. */
 export async function POST(request: Request) {
@@ -58,6 +59,12 @@ export async function POST(request: Request) {
 			return authError("passkey_expired", 401);
 		}
 		const response = await completeLogin(env, request, user.id, { activity: "auth.passkey_verified", body: { method: "passkey" } });
+		// Fork (rc2 M3): a provider sign-in that needed this step becomes a provider session, or is refused.
+		if (!(await finishPendingSsoLogin(env, parsed.data.challengeToken, user.id, response))) {
+			const refused = authError("session_expired", 503);
+			removeCeremonyCookie(refused.headers, request, challenge.binding);
+			return refused;
+		}
 		await recordAuthActivity(env, { action: "auth.mfa_verified", userId: user.id, request });
 		removeCeremonyCookie(response.headers, request, challenge.binding);
 		return response;

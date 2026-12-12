@@ -13,6 +13,7 @@ import { clearSecondFactorAttempt, reserveSecondFactorAttempt } from "@/lib/auth
 import { completeLogin } from "@/lib/auth/login-response";
 import { authError } from "@/lib/http/auth-error";
 import { isForeignBrowserRequest } from "@/lib/auth/origin";
+import { finishPendingSsoLogin } from "@/lib/auth/oidc/identities";
 
 /** Second step of a login: trade a challenge plus a TOTP or recovery code for a session. */
 export async function POST(request: Request) {
@@ -49,6 +50,8 @@ export async function POST(request: Request) {
 	// The factor is proven; the single challenge is burned so a replay cannot
 	// mint a second session.
 	const response = await completeLogin(env, request, user.id, { body: { method } });
+	// Fork (rc2 M3): a provider sign-in that needed this step becomes a provider session, or is refused.
+	if (!(await finishPendingSsoLogin(env, parsed.data.challengeToken, user.id, response))) return authError("session_expired", 503);
 	await recordAuthActivity(env, { action: "auth.mfa_verified", userId: user.id, request });
 	return response;
 }
