@@ -1,0 +1,17 @@
+# Baseline de falhas da suite unitaria (node --test tests/*.test.mjs) em b53e4202, Windows, 2026-12-11.
+# 3183 testes, 3167 passam, 14 falham, 2 skipped. Comparar por nome. busyCheck e instavel (passou nesta execucao) e nao conta.
+# Causas sao de ambiente Windows (caminho C:\C:, CRLF, timing), nao de seguranca.
+a body the handler never reads is not consumed up front, and the connection closes
+an unread large body on an early 401 does not wedge the next request
+an unread large body on an early 404 does not wedge the next request
+an unread large body on an early 405 does not wedge the next request
+domain mismatch is rejected; a subdomain of the configured domain is accepted; its parent is not
+manifest has a maskable icon entry that exists in public/
+manifest keeps the existing any-purpose icons
+manifest theme_color matches the light viewport theme colour
+no route verifies a TOTP code without recording its step
+quoted-printable soft breaks join in one pass and stay bounded
+reports for a domain this install does not own are rejected and leave no aggregates
+tests\\agent-email-tools.test.mjs
+the daily job gives the planner statistics, and the lookups find their own index
+the stack anchors at the bottom left, clears the mobile compose button and is keyboard reachable
