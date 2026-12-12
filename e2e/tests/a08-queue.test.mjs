@@ -1,11 +1,18 @@
 // A8. Durable queue under crash and stop. Outbound goes to the sink through toxiproxy with added latency, so jobs are
 // really in flight when the container is killed. Counts at the sink detect loss and duplicates; outbound_jobs shows
 // stuck rows. Then SIGTERM under load with an open IMAP IDLE session: stop duration vs the stop timeout.
+// Lote DRAIN: SIGTERM drains (docs/outbound-delivery.md, "Draining at shutdown"): nothing is claimed after the signal,
+// sends already claimed get OUTBOUND_DRAIN_SECONDS (25 s by default) and the container exits by itself before the
+// compose stop_grace_period (40 s). So after SIGTERM every job that had not reached the provider by the end of the stop
+// is sent after the restart; only a send cut off mid-call may end unconfirmed. SIGKILL is unchanged.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appContainerId, compose, cx, cxJson, docker, mailpitClear, mailpitSearch, record, secrets, sleep, spawnLive, startApp, toxi, waitFor, PROJECT, COMPOSE_FILE, RUN_DIR } from "../lib/stack.mjs";
 import { DOMAIN, appPassword, ensureSingle, eventually, singleEnv, sql, userSession } from "../lib/world.mjs";
 import { join } from "node:path";
+
+/** OUTBOUND_DRAIN_SECONDS of the app (its default: singleEnv does not set it). */
+const DRAIN_SECONDS = 25;
 
 function bg(args) {
 	const child = spawnLive("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "--env-file", join(RUN_DIR, "stack.env"), "exec", "-T", "clients", ...args]);
@@ -49,15 +56,18 @@ async function round(kind, { sends = 30, inbound = 60, killAfterMs = 20000 }) {
 	const before = { all: sql("select status, count(*) n from outbound_jobs group by status"), thisRound: inFlight, acceptedAtKill: accepted.length };
 	const t0 = Date.now();
 	let stop;
+	let stopEndSec = Math.ceil(Date.now() / 1000);
 	if (kind === "none") {
 		stop = { none: true };
 	} else if (kind === "kill") {
 		docker(["kill", "-s", "KILL", appContainerId()]);
 		stop = { ms: Date.now() - t0 };
+		stopEndSec = Math.ceil(Date.now() / 1000);
 	} else {
 		const id = appContainerId();
 		docker(["stop", id]);
 		const ms = Date.now() - t0;
+		stopEndSec = Math.ceil(Date.now() / 1000);
 		const exitCode = docker(["inspect", "-f", "{{.State.ExitCode}}", id]).stdout.trim();
 		stop = { ms, exitCode, killedByTimeout: exitCode === "137" };
 	}
@@ -89,10 +99,16 @@ async function round(kind, { sends = 30, inbound = 60, killAfterMs = 20000 }) {
 	const states = {};
 	for (const r of sql(`select coalesce(d.state, j.status) st, count(*) n from outbound_jobs j join messages m on m.id = j.message_id left join outbound_delivery d on d.job_id = j.id where m.subject like 'a8 ${tag}%' group by 1`)) states[r.st] = r.n;
 	const stuck = sql(`select j.status, m.subject from outbound_jobs j join messages m on m.id = j.message_id where m.subject like 'a8 ${tag}%' and j.status not in ('sent','delivered')`);
+	// Per job: a job that did not end sent must have reached the provider (first_attempt_at, unix seconds) before the
+	// stop ended: what was still queued, or claimed but not yet at the provider, goes out after the restart (2 s of
+	// clock skew between the host and the Docker VM allowed). Every sent job is at the sink.
+	const perJob = sql(`select coalesce(d.state, j.status) st, d.first_attempt_at fa, m.subject s from outbound_jobs j join messages m on m.id = j.message_id left join outbound_delivery d on d.job_id = j.id where m.subject like 'a8 ${tag}%'`);
+	const lateNotSent = perJob.filter((r) => r.st !== "sent" && (r.fa === null || r.fa > stopEndSec + 2));
+	const sentNotAtSink = perJob.filter((r) => r.st === "sent" && !counts[r.s]).length;
 	const stored = sql(`select count(*) n from messages where subject like 'seed ${tag} #%'`)[0].n;
 	const acceptedInbound = Object.keys(seed.expected ?? {}).length;
 	const queueRows = sql("select queue, state, count(*) n from jobs group by queue, state", { db: "/data/queue.sqlite" });
-	const result = { kind, sendStatuses: [...new Set(sendResults)], accepted: accepted.length, delivered, duplicates: dupes, missing: missing.length, sampleMissing: missing.slice(0, 3), jobsBefore: before, jobsAfter: jobs, stuckRows: stuck.length, sendingRows, sendingLeft, sweepMs, states, jobsOfRound: Object.values(states).reduce((a, b) => a + b, 0), stuckSample: stuck.slice(0, 5), inboundAccepted: acceptedInbound, inboundStored: stored, inboundErrors: (seed.errors ?? []).length, queueRows, stop };
+	const result = { kind, sendStatuses: [...new Set(sendResults)], accepted: accepted.length, delivered, duplicates: dupes, missing: missing.length, sampleMissing: missing.slice(0, 3), jobsBefore: before, jobsAfter: jobs, stuckRows: stuck.length, sendingRows, sendingLeft, sweepMs, states, jobsOfRound: Object.values(states).reduce((a, b) => a + b, 0), stuckSample: stuck.slice(0, 5), lateNotSent: lateNotSent.length, lateNotSentSample: lateNotSent.slice(0, 5), sentNotAtSink, stopEndSec, inboundAccepted: acceptedInbound, inboundStored: stored, inboundErrors: (seed.errors ?? []).length, queueRows, stop };
 	return result;
 }
 
@@ -120,7 +136,8 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 4_200_000 },
 	const term = await round("term", {});
 	idle.child.kill();
 	const idleEnd = idle.output().trim().split("\n").at(-1);
-	record("A8", term.sendingRows === 0 && term.duplicates.length === 0 && term.inboundStored >= term.inboundAccepted ? "pass" : "fail", { part: "SIGTERM under load + IDLE", ...term, idleSessionEnd: idleEnd });
+	const termDrained = term.stop.killedByTimeout === false && term.stop.exitCode === "0" && term.stop.ms <= DRAIN_SECONDS * 1000 + 10_000 && term.lateNotSent === 0 && term.sentNotAtSink === 0;
+	record("A8", term.sendingRows === 0 && term.duplicates.length === 0 && term.inboundStored >= term.inboundAccepted && termDrained ? "pass" : "fail", { part: "SIGTERM under load + IDLE (drain)", ...term, idleSessionEnd: idleEnd });
 
 	await startApp({ env: singleEnv(), volume: "mfe2e-single", wait: "http" });
 	assert.equal(kill.inboundStored >= kill.inboundAccepted, true, "no accepted inbound message lost after SIGKILL");
@@ -137,4 +154,12 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 4_200_000 },
 		assert.equal(r.duplicates.length, 0, `${r.kind}: no duplicate at the sink ${ctx}`);
 		assert.equal((r.states.sent ?? 0) + (r.states.unconfirmed ?? 0) + (r.states.failed ?? 0) + (r.states.retrying ?? 0), 30, `${r.kind}: sent + unconfirmed + failed + retrying = 30 ${ctx}`);
 	}
+	// Drain (SIGTERM only): the app exits by itself within the drain time (not killed at the grace period), nothing that
+	// had not reached the provider before the stop ended is lost or unconfirmed, and every sent job is at the sink.
+	const termCtx = JSON.stringify({ stop: term.stop, states: term.states, lateNotSentSample: term.lateNotSentSample, sentNotAtSink: term.sentNotAtSink });
+	assert.equal(term.stop.killedByTimeout, false, `term: the app exits by itself, not killed at the stop timeout ${termCtx}`);
+	assert.equal(term.stop.exitCode, "0", `term: exit code 0 ${termCtx}`);
+	assert.ok(term.stop.ms <= DRAIN_SECONDS * 1000 + 10_000, `term: stopped within the drain time + 10 s ${termCtx}`);
+	assert.equal(term.lateNotSent, 0, `term: every job queued (or not yet at the provider) at the stop is sent after the restart ${termCtx}`);
+	assert.equal(term.sentNotAtSink, 0, `term: every sent job is at the sink ${termCtx}`);
 });

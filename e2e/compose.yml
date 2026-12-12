@@ -109,7 +109,8 @@ services:
     mem_limit: ${APP_MEM_LIMIT:-1g}
     # Same as mem_limit: no swap on top, so a memory limit means what it says (the Docker VM has 4 GB of swap).
     memswap_limit: ${APP_MEM_LIMIT:-1g}
-    stop_grace_period: ${APP_STOP_GRACE:-10s}
+    # Above the app's OUTBOUND_DRAIN_SECONDS (25 s): SIGTERM drains the sends in flight, then the app exits by itself.
+    stop_grace_period: ${APP_STOP_GRACE:-40s}
     volumes:
       - appdata:/data
       - certs:/certs:ro
