@@ -4,12 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link2, Users } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { List, ListRow } from "@/components/ui/list";
+import { Alert, Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input, Label, List, ListRow, Panel } from "@/design-system";
 import { SectionRowSkeleton } from "@/components/page-skeletons";
 import { useSecurityStatus } from "@/components/settings/security-status-store";
 import { StepUpDialog } from "@/components/settings/step-up-dialog";
@@ -73,28 +68,28 @@ export default function SsoAccountsPage() {
 		<div className="space-y-6">
 			<div>
 				<h1 className="text-2xl md:text-3xl font-medium">{t("ssoAccounts.title")}</h1>
-				<p className="mt-2 text-sm text-neutral-500">{t("ssoAccounts.description")}</p>
+				<p className="mt-2 text-sm text-fg-muted">{t("ssoAccounts.description")}</p>
 			</div>
-			{linked && <p role="status" className="rounded-2xl bg-green-50 px-5 py-4 text-sm text-green-800">{t("ssoAccounts.linked", { email: linked })}</p>}
+			{linked && <Alert tone="success" role="status">{t("ssoAccounts.linked", { email: linked })}</Alert>}
 			<section className="space-y-3">
 				{isLoading && <SectionRowSkeleton />}
-				{isError && <p role="alert" className="text-sm text-red-600">{loadError instanceof Error ? loadError.message : t("ssoAccounts.loadFailed")}</p>}
+				{isError && <Alert tone="danger" role="alert">{loadError instanceof Error ? loadError.message : t("ssoAccounts.loadFailed")}</Alert>}
 				{data && !data.oidcEnabled && (
-					<p className="rounded-2xl bg-white px-5 py-4 text-sm text-neutral-500">{t("ssoAccounts.notConfigured")}</p>
+					<Panel radius="2xl" padding="md" className="text-sm text-fg-muted">{t("ssoAccounts.notConfigured")}</Panel>
 				)}
 				{data?.oidcEnabled && unlinked.length === 0 && (
-					<p className="rounded-2xl bg-white px-5 py-4 text-sm text-neutral-500">{t("ssoAccounts.none")}</p>
+					<Panel radius="2xl" padding="md" className="text-sm text-fg-muted">{t("ssoAccounts.none")}</Panel>
 				)}
 				{unlinked.length > 0 && (
 					<List>
 						{unlinked.map((account) => (
 							<ListRow key={account.userId} className="px-5 py-4">
-								<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700">
+								<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent">
 									<Users className="h-5 w-5" />
 								</span>
 								<span className="min-w-0 flex-1">
 									<span className="flex min-w-0 flex-wrap items-center gap-2">
-										<strong className="truncate text-sm font-semibold text-neutral-900">{account.email}</strong>
+										<strong className="truncate text-sm font-semibold text-fg">{account.email}</strong>
 										{account.isPrimaryAdmin && <Badge variant="outline">{t("ssoAccounts.primaryAdmin")}</Badge>}
 									</span>
 								</span>
@@ -138,9 +133,9 @@ export default function SsoAccountsPage() {
 								required
 								autoFocus
 							/>
-							<p id="sso-bind-subject-hint" className="text-xs leading-5 text-neutral-500">{t("ssoAccounts.subjectHint")}</p>
+							<p id="sso-bind-subject-hint" className="text-xs leading-5 text-fg-muted">{t("ssoAccounts.subjectHint")}</p>
 						</div>
-						{error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+						{error && <Alert tone="danger" role="alert">{error}</Alert>}
 						<div className="flex gap-2">
 							<Button type="submit" disabled={!trimmed || confirming}>{t("ssoAccounts.bindConfirm")}</Button>
 							<Button type="button" variant="ghost" onClick={closeBind} disabled={confirming}>{t("common.cancel")}</Button>

@@ -4,10 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { AlertTriangle, Copy } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Alert, Button, Checkbox, Input, Label, Panel } from "@/design-system";
 import { useSecurityStatus } from "@/components/settings/security-status-store";
 import { StepUpDialog } from "@/components/settings/step-up-dialog";
 import { ClientRequestError } from "@/lib/http/client-error";
@@ -56,20 +53,20 @@ export default function ImportCredentialsPage() {
 		<div className="space-y-6">
 			<div>
 				<h1 className="text-2xl md:text-3xl font-medium">{t("importCredentials.title")}</h1>
-				<p className="mt-2 text-sm text-neutral-500">{t("importCredentials.description")}</p>
+				<p className="mt-2 text-sm text-fg-muted">{t("importCredentials.description")}</p>
 			</div>
 			{enabled === false && (
-				<p role="status" className="rounded-2xl bg-amber-50 px-5 py-4 text-sm text-amber-800">{t("importCredentials.apiDisabled")}</p>
+				<Alert tone="warning" role="status">{t("importCredentials.apiDisabled")}</Alert>
 			)}
 			{issued ? (
-				<section aria-labelledby="import-credential-issued" className="space-y-3 rounded-3xl border border-blue-200 bg-blue-50 p-6">
-					<h2 id="import-credential-issued" className="text-base font-semibold text-neutral-900">{t("importCredentials.issuedTitle", { name: issued.credential.name })}</h2>
-					<p role="alert" className="flex items-start gap-2 text-sm text-amber-800">
+				<section aria-labelledby="import-credential-issued" className="space-y-3 rounded-3xl border border-line bg-accent-surface p-6">
+					<h2 id="import-credential-issued" className="text-base font-semibold text-fg">{t("importCredentials.issuedTitle", { name: issued.credential.name })}</h2>
+					<Alert tone="warning" role="alert" className="flex items-start gap-2">
 						<AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
 						{t("importCredentials.shownOnce")}
-					</p>
-					<code className="block break-all rounded bg-white p-2 text-xs">{issued.secret}</code>
-					<p className="text-xs text-neutral-500">{t("importCredentials.issuedScopes", { scopes: issued.credential.scopes.join(", "), expiresAt: new Date(issued.credential.expiresAt).toLocaleString() })}</p>
+					</Alert>
+					<code className="block break-all rounded bg-surface p-2 text-xs">{issued.secret}</code>
+					<p className="text-xs text-fg-muted">{t("importCredentials.issuedScopes", { scopes: issued.credential.scopes.join(", "), expiresAt: new Date(issued.credential.expiresAt).toLocaleString() })}</p>
 					<div className="flex gap-2">
 						<Button type="button" size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(issued.secret).then(() => setCopied(true))}>
 							<Copy className="h-4 w-4" />
@@ -77,11 +74,11 @@ export default function ImportCredentialsPage() {
 						</Button>
 						<Button type="button" size="sm" variant="ghost" onClick={() => { setIssued(null); setCopied(false); }}>{t("common.done")}</Button>
 					</div>
-					<p aria-live="polite" className="text-xs text-neutral-500">{copied ? t("common.copied") : ""}</p>
+					<p aria-live="polite" className="text-xs text-fg-muted">{copied ? t("common.copied") : ""}</p>
 				</section>
 			) : (
+				<Panel asChild className="space-y-5">
 				<form
-					className="space-y-5 rounded-3xl bg-white p-6"
 					onSubmit={(event) => {
 						event.preventDefault();
 						if (!canIssue) return;
@@ -104,14 +101,15 @@ export default function ImportCredentialsPage() {
 										setScopes((current) => (event.target.checked ? [...current, scope.value] : current.filter((item) => item !== scope.value)))
 									}
 								/>
-								<span><strong>{scope.value}</strong><span className="block text-neutral-500">{t(scope.descriptionKey)}</span></span>
+								<span><strong>{scope.value}</strong><span className="block text-fg-muted">{t(scope.descriptionKey)}</span></span>
 							</label>
 						))}
 					</fieldset>
-					{needsStepUp && <p className="text-xs leading-5 text-neutral-500">{t("importCredentials.stepUpHint")}</p>}
-					{error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+					{needsStepUp && <p className="text-xs leading-5 text-fg-muted">{t("importCredentials.stepUpHint")}</p>}
+					{error && <Alert tone="danger" role="alert">{error}</Alert>}
 					<Button type="submit" disabled={!canIssue}>{issuing ? t("importCredentials.issuing") : t("importCredentials.issue")}</Button>
 				</form>
+				</Panel>
 			)}
 			<StepUpDialog
 				open={confirming}
