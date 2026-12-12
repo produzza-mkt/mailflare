@@ -80,7 +80,8 @@ type PreparedDelivery = {
 };
 
 function toRecipientList(value: string | string[] | undefined): string[] {
-	const entries = Array.isArray(value) ? value : splitEmailAddressList(value);
+	// Fork rc2 (M5): every entry is split too, so an entry holding a list counts (and is capped) as its addresses.
+	const entries = (Array.isArray(value) ? value : [value]).flatMap((entry) => splitEmailAddressList(entry));
 	const seen = new Set<string>();
 	const result: string[] = [];
 	for (const entry of entries) {
