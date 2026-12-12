@@ -2,17 +2,18 @@
 // really in flight when the container is killed. Counts at the sink detect loss and duplicates; outbound_jobs shows
 // stuck rows. Then SIGTERM under load with an open IMAP IDLE session: stop duration vs the stop timeout.
 // Lote DRAIN: SIGTERM drains (docs/outbound-delivery.md, "Draining at shutdown"): nothing is claimed after the signal,
-// sends already claimed get OUTBOUND_DRAIN_SECONDS (25 s by default) and the container exits by itself before the
-// compose stop_grace_period (40 s). So after SIGTERM every job that had not reached the provider by the end of the stop
-// is sent after the restart; only a send cut off mid-call may end unconfirmed. SIGKILL is unchanged.
+// sends already claimed get OUTBOUND_DRAIN_SECONDS and the container exits by itself before the compose
+// stop_grace_period (40 s). This test sets the drain to 30 s: one send through the 4 s latency toxic takes about 24 s
+// (six SMTP replies), so every send in flight at the signal ends sent, and the rest go out after the restart. SIGKILL
+// is unchanged.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appContainerId, compose, cx, cxJson, docker, mailpitClear, mailpitSearch, record, secrets, sleep, spawnLive, startApp, toxi, waitFor, PROJECT, COMPOSE_FILE, RUN_DIR } from "../lib/stack.mjs";
 import { DOMAIN, appPassword, ensureSingle, eventually, singleEnv, sql, userSession } from "../lib/world.mjs";
 import { join } from "node:path";
 
-/** OUTBOUND_DRAIN_SECONDS of the app (its default: singleEnv does not set it). */
-const DRAIN_SECONDS = 25;
+/** OUTBOUND_DRAIN_SECONDS of the app in this test: above the ~24 s of one send through the toxic, under the 40 s stop grace. */
+const DRAIN_SECONDS = 30;
 
 function bg(args) {
 	const child = spawnLive("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "--env-file", join(RUN_DIR, "stack.env"), "exec", "-T", "clients", ...args]);
@@ -117,7 +118,7 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 4_200_000 },
 	// Sink through toxiproxy (latency injectable): SMTP_URL points at the proxy's address.
 	await toxi("DELETE", "/proxies/sink");
 	await toxi("POST", "/proxies", { name: "sink", listen: "0.0.0.0:1025", upstream: "mailpit:1025", enabled: true });
-	await startApp({ env: singleEnv({ SMTP_URL: "smtp://10.231.77.20:1025" }), volume: "mfe2e-single", wait: "http" });
+	await startApp({ env: singleEnv({ SMTP_URL: "smtp://10.231.77.20:1025", OUTBOUND_DRAIN_SECONDS: String(DRAIN_SECONDS) }), volume: "mfe2e-single", wait: "http" });
 	await mailpitClear();
 
 	// Control: the same scheduled sends under the same latency, no stop. Must deliver everything, or the rounds below prove nothing.
@@ -136,7 +137,7 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 4_200_000 },
 	const term = await round("term", {});
 	idle.child.kill();
 	const idleEnd = idle.output().trim().split("\n").at(-1);
-	const termDrained = term.stop.killedByTimeout === false && term.stop.exitCode === "0" && term.stop.ms <= DRAIN_SECONDS * 1000 + 10_000 && term.lateNotSent === 0 && term.sentNotAtSink === 0;
+	const termDrained = term.stop.killedByTimeout === false && term.stop.exitCode === "0" && term.stop.ms <= DRAIN_SECONDS * 1000 + 10_000 && term.lateNotSent === 0 && term.sentNotAtSink === 0 && (term.states.sent ?? 0) === 30;
 	record("A8", term.sendingRows === 0 && term.duplicates.length === 0 && term.inboundStored >= term.inboundAccepted && termDrained ? "pass" : "fail", { part: "SIGTERM under load + IDLE (drain)", ...term, idleSessionEnd: idleEnd });
 
 	await startApp({ env: singleEnv(), volume: "mfe2e-single", wait: "http" });
@@ -162,4 +163,8 @@ test("A8 durable queue: SIGKILL and SIGTERM under load", { timeout: 4_200_000 },
 	assert.ok(term.stop.ms <= DRAIN_SECONDS * 1000 + 10_000, `term: stopped within the drain time + 10 s ${termCtx}`);
 	assert.equal(term.lateNotSent, 0, `term: every job queued (or not yet at the provider) at the stop is sent after the restart ${termCtx}`);
 	assert.equal(term.sentNotAtSink, 0, `term: every sent job is at the sink ${termCtx}`);
+	// The drain itself: the sends in flight at the signal finished within it, and the queued ones went out after the
+	// restart, so nothing is unconfirmed. (Before the drain, the same round ended 30 of 30 unconfirmed.)
+	assert.equal(term.states.unconfirmed ?? 0, 0, `term: no send cut off by the stop ${termCtx}`);
+	assert.equal(term.states.sent ?? 0, 30, `term: all 30 sent ${termCtx}`);
 });

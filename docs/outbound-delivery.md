@@ -137,7 +137,7 @@ On SIGTERM or SIGINT the self-hosted server drains outbound mail before it exits
 3. **Claimed sends get to finish.** Sends already `sending`, from the queue or from a request, have up to `OUTBOUND_DRAIN_SECONDS` (default 25) to end. One that finishes in time is `sent` (or `retrying`, `failed`, `unconfirmed`, as usual).
 4. **Then the process exits**, sooner if nothing is left. A send still running then keeps its lease: after the restart the sweep settles it as described above (ambiguous if the provider was called, so never sent twice).
 
-IMAP, SMTP submission and the HTTP server close as before (IMAP up to 4 s, submission up to 2 s); they do not shorten the drain. A second signal exits at once.
+IMAP, SMTP submission and the HTTP server close as before (IMAP up to 4 s, submission up to 2 s, everything within 8 s of the signal); they neither shorten the drain nor stretch it: an open WebSocket keeps the HTTP server from closing, so with no send in flight the process still exits after 8 s. Once the drain settles, the HTTP side gets about a second more so the answer of a send it waited for is written. `OUTBOUND_DRAIN_SECONDS=0` waits for no send. A second signal exits at once.
 
 Why accept during the drain instead of answering `503`: the claim is the one point every channel goes through (web, API, JMAP, SMTP submission, automatic replies), and a send that is stored but not claimed cannot be duplicated. A `503` would only cover HTTP, and the HTTP listener already stops accepting connections at the signal.
 

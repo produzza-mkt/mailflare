@@ -276,7 +276,8 @@ async function main() {
 	// In tenancy mode each tenant's scheduler was started with its runtime.
 	const stopScheduler = runtime ? startScheduler(env) : () => {};
 
-	// Fork (drain, docs/outbound-delivery.md): stop starting work, wait up to OUTBOUND_DRAIN_SECONDS for what runs, exit.
+	// Fork (drain, docs/outbound-delivery.md): stop starting work, wait up to OUTBOUND_DRAIN_SECONDS for the queues and the
+	// claimed sends (the listeners and the HTTP server keep their 8 s), exit.
 	const shutdown = createShutdown({
 		drainMs: drainMsFrom(process.env.OUTBOUND_DRAIN_SECONDS),
 		exit: (code) => process.exit(code),
@@ -296,7 +297,7 @@ async function main() {
 				? Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()])
 				: Promise.allSettled([tenancy!.stop()]);
 			const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-			return [listeners, drained, closed];
+			return { draining: [drained], closing: [listeners, closed] };
 		},
 	});
 	process.on("SIGTERM", shutdown);
