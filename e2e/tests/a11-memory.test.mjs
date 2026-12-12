@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { appContainerId, appMemory, docker, memSampler, record, secrets, spawnLive, startApp, PROJECT, COMPOSE_FILE, RUN_DIR } from "../lib/stack.mjs";
 import { appPassword, ensureSingle, singleEnv, sql } from "../lib/world.mjs";
 import { login } from "../lib/stack.mjs";
-import { xfail } from "../lib/xfail.mjs";
 
 function background(args) {
 	const child = spawnLive("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "--env-file", join(RUN_DIR, "stack.env"), "exec", "-T", "clients", ...args]);
@@ -41,11 +40,9 @@ test("A11 memory at 1 GB, 512 MB and 384 MB limits (no swap)", { timeout: 2_400_
 	const r1g = results["1g"];
 	assert.ok(!r1g.inspect.startsWith("true"), `1 GB: OOMKilled: ${r1g.inspect}`);
 	assert.ok(r1g.allSameCount, `1 GB: every client completes: ${JSON.stringify(r1g.exists)}`);
-	// 512 MB is at the edge (survived with a 1100-message mailbox, OOM-killed with 1334): observed only. The defect is that
-	// memory has no internal bound: the same load kills the app at 384 MB every time instead of slowing it down.
+	// 512 MB is at the edge (survived with a 1100-message mailbox, OOM-killed with 1334): observed only. D-OOM (memory with no
+	// internal bound) no longer reproduces in rc2 (P4): the same load at 384 MB is now an assertion.
 	const r384 = results["384m"];
-	await xfail("D-OOM: IMAP fetch memory is unbounded; 8 parallel full fetches by one user OOM-kill the app at 384 MB", "A11", () => {
-		assert.ok(!r384.inspect.startsWith("true"), `OOMKilled: ${r384.inspect}`);
-		assert.ok(r384.allSameCount, JSON.stringify(r384.exists.slice(0, 2)));
-	});
+	assert.ok(!r384.inspect.startsWith("true"), `384 MB: OOMKilled: ${r384.inspect}`);
+	assert.ok(r384.allSameCount, `384 MB: every client completes: ${JSON.stringify(r384.exists)}`);
 });
