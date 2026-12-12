@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { cxJson, ensureProviderProxy, record, secrets, toxi, web } from "../lib/stack.mjs";
 import { ensureUser } from "../lib/authentik.mjs";
 import { ADMIN, DOMAIN, HOST, ensureSingle, sql } from "../lib/world.mjs";
-import { xfail } from "../lib/xfail.mjs";
 
 const browser = (args, timeout = 180_000) => cxJson(["node", "/e2e/scripts/browser.mjs", JSON.stringify(args)], { timeout, allowFail: true });
 const PW = () => secrets().USER_PASSWORD;
@@ -62,15 +61,16 @@ test("A6 OIDC browser flows", { timeout: 2_400_000 }, async (t) => {
 		assert.ok(r.ok);
 	});
 
-	await t.test("D-STEPUP-BCL: step-up with back-channel logout on ends the user's own session", async () => {
+	await t.test("D-STEPUP-BCL: step-up with back-channel logout on keeps the user's own session", async () => {
 		// Authentik ends the previous provider session when the user re-authenticates (prompt=login) and sends a logout
-		// token for its sid; the app then closes the very session that is completing the step-up (handover 401).
+		// token for its sid, asynchronously, often after the step-up callback. Fixed in rc2 L2: the old sid is retired by
+		// the step-up and its late logout is a no-op (docs/sso-oidc.md, "Step-up and back-channel logout").
 		await ensureSingle({ env: { OIDC_AUTO_PROVISION: "1", OIDC_BACKCHANNEL_LOGOUT: "1" } });
 		const jtis = sql("select count(*) n from oidc_logout_jtis")[0].n;
 		const r = browser({ op: "stepup", appHost: HOST, user: "frank", pass: PW(), action: "app_password.create", protocols: ["imap"] }, 240_000);
 		const logoutTokens = sql("select count(*) n from oidc_logout_jtis")[0].n - jtis;
-		record("A6", "observed", { part: "step-up with back-channel logout on", handover: r.handoverStatus, create: r.createStatus, logoutTokensDuringStepUp: logoutTokens, navTail: (r.steps ?? []).slice(-5) });
-		await xfail("D-STEPUP-BCL: provider step-up fails (session closed by the provider's logout token) when OIDC_BACKCHANNEL_LOGOUT=1", "A6", () => assert.equal(r.createStatus, 200, JSON.stringify({ handover: r.handoverStatus, logoutTokens })));
+		record("A6", r.createStatus === 200 ? "pass" : "fail", { part: "step-up with back-channel logout on", handover: r.handoverStatus, create: r.createStatus, logoutTokensDuringStepUp: logoutTokens, navTail: (r.steps ?? []).slice(-5) });
+		assert.equal(r.createStatus, 200, JSON.stringify({ handover: r.handoverStatus, logoutTokens }));
 	});
 
 	await t.test("step-up at the provider (back-channel logout off): IMAP app password by an SSO user, used by imaplib; API key; MCP key", async () => {
