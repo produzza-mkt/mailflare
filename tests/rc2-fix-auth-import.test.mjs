@@ -153,3 +153,16 @@ test("F1-7: conta importada sem uso nenhum é pré-vinculada como antes", async 
 	assert.equal(later.status, 200);
 	assert.equal(identity(sqlite, userId)?.subject, "sub-ana");
 });
+
+for (const action of ["auth.device_login", "auth.app_password_login"]) {
+	test(`F1-7: chave revogada (linha apagada) mas com '${action}' na auditoria: conta não é pré-vinculada`, async (t) => {
+		const { env, sqlite } = await world(t);
+		const { secret } = await app.issueImportCredential(env, { name: "test", scopes: ["accounts"], hours: 24, createdByUserId: "admin" });
+		const { userId } = await (await account(env, secret, { email: "ana@example.com", sourceKey: "g:account:1:me" })).json();
+		// The key was used and then revoked: the api_keys row is gone, the sign-in stays in the audit log.
+		sqlite.prepare("insert into audit_logs (id, actor_user_id, target_user_id, action, created_at) values ('aud-1', ?, ?, ?, 5)").run(userId, userId, action);
+		const later = await account(env, secret, { email: "ana@example.com", sourceKey: "g:account:1:me", oidcSubject: "sub-ana" });
+		assert.equal(later.status, 409);
+		assert.equal(identity(sqlite, userId), undefined);
+	});
+}
