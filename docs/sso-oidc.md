@@ -217,10 +217,12 @@ The feature is off until `OIDC_OFFBOARDING=1`, and needs a working OIDC configur
    - Three unanswered attempts in a row also end the run.
 4. **A refusal must be confirmed** before anyone is suspended. `invalid_grant` does not say why: Authentik answers the same for a deactivated user and for an expired, revoked or reused token. So:
    - **Grace:** a first refusal marks the account `suspect`. It is suspended at a second refusal at least `OIDC_REVOCATION_GRACE_MINUTES` later. With a grace of 0, the second check still comes one run later.
-   - **Corroboration:** a refusal within 15 minutes after a valid back-channel logout token for the same account suspends at once. Two independent signals agree.
+   - **Corroboration:** within 15 minutes after a valid back-channel logout token for the same account, the grace is skipped: the second check comes at the next run, and a second refusal there suspends. Two independent signals agree, and one refusal alone is still never enough (rc2).
    - **Ambiguous refusals:** if the attempt just before the refusal got no answer, that lost request may have rotated the token away at the provider, so the refusal may be Mailflare's own doing. The grace is then at least 24 hours. A new sign-in in the meantime clears it.
    - **Tokens that may have lapsed:** an expired token (per the provider's `refresh_expires_in`, when it sends one), or a token not successfully used for seven days (for example after Mailflare was down), is never a revocation. The account becomes `unmonitored` and the audit log says `auth.oidc_monitoring_lapsed`.
-5. **Suspension.** The account is disabled, exactly as an admin would disable it. Its web sessions are deleted, its realtime connections are told to close, and the reason and time are recorded (see [audit trail](#admin-listing-and-audit-trail)).
+5. **Evidence the provider is sane** (rc2). Before a confirmed refusal suspends anyone, another monitored account must have been confirmed by the provider after this account's first refusal. Checks are staggered, so when there is no such answer yet, Mailflare checks up to five other monitored accounts on the spot (those not checked since that first refusal) and judges the [mass-refusal hold](#when-the-provider-is-the-problem) again. If they are refused too, the hold applies; if none of them is confirmed (no answer), nobody is suspended in that run and the account is checked again at the next one. A refusal found while checking the others only marks that account `suspect`. With a single monitored account there is nothing to compare with, and the rules above are enough.
+6. **Suspension.** The account is disabled, exactly as an admin would disable it. Its web sessions are deleted, its realtime connections are told to close, and the reason and time are recorded (see [audit trail](#admin-listing-and-audit-trail)).
+   - One account, either way in: the password and the provider reach the same account, so the suspension holds for both. A suspended account cannot sign in with its password (nor by passkey), its password sessions end with the others, and its app passwords (IMAP, SMTP submission, JMAP, CalDAV, CardDAV), API keys and MCP keys are refused. Deactivating someone at the provider therefore ends their password access too. The primary admin follows the same rule with `OIDC_OFFBOARDING_PRIMARY_ADMIN=1`; without it, it stays exempt as the way in when the provider is down.
 
 A suspended account keeps everything, so an admin (or the person, by signing in again) can bring it back as it was:
 
@@ -234,6 +236,7 @@ If the provider loses its tokens (restored from an old backup, the application r
 
 - **When:** more than `OIDC_OFFBOARDING_MAX_PER_HOUR` accounts (default 5) are refused, counting those waiting for confirmation and those suspended in the last hour. Or, with at least two monitored accounts, more than half of them are.
 - **Signals:** the server logs an error at every run, and the audit log records `auth.oidc_suspension_held` once an hour.
+- **Staggered checks:** the limit counts only refusals already seen. Since rc2 the first account refused does not wait for the others to come due: they are asked before it is suspended (see "Evidence the provider is sane" above), so a provider that lost every token arms the hold before anyone is suspended.
 - **Accounts:** they stay `suspect` and keep working. They clear by themselves when the provider accepts their tokens again, or when the person signs in again.
 - **Real mass departure:** the hold does not expire by itself. Accounts waiting for confirmation count however old their first refusal is, so six real departures with the default limit stay held. Disable the accounts in **Admin → Accounts**, or raise `OIDC_OFFBOARDING_MAX_PER_HOUR` above the number waiting until they are suspended, then set it back.
 
@@ -250,16 +253,16 @@ These are the times from deactivation at the provider to loss of access in Mailf
 | Access | Authentik 2026.8+ with back-channel logout, user had a live Authentik session | Otherwise (refresh check only) |
 | --- | --- | --- |
 | Web sessions started through the provider | Seconds: the logout token ends them | ≤ 32 minutes |
-| Every other web session, sign-in by password or passkey | ≤ 2 minutes | ≤ 32 minutes |
-| App passwords (IMAP, SMTP submission, JMAP, CalDAV, CardDAV): new logins and requests | ≤ 2 minutes | ≤ 32 minutes |
-| Open IMAP and submission connections | ≤ 3 minutes (closed at their next 60-second recheck) | ≤ 33 minutes |
-| API keys and MCP keys | ≤ 2 minutes | ≤ 32 minutes |
+| Every other web session, sign-in by password or passkey | ≤ 3 minutes | ≤ 32 minutes |
+| App passwords (IMAP, SMTP submission, JMAP, CalDAV, CardDAV): new logins and requests | ≤ 3 minutes | ≤ 32 minutes |
+| Open IMAP and submission connections | ≤ 4 minutes (closed at their next 60-second recheck) | ≤ 33 minutes |
+| API keys and MCP keys | ≤ 3 minutes | ≤ 32 minutes |
 | Realtime connections of the web app | Closed at suspension | Closed at suspension |
 
 How the figures add up:
 
 - **Without back-channel logout:** up to `OIDC_ACCESS_CHECK_MINUTES` until the next check, plus `OIDC_REVOCATION_GRACE_MINUTES` until confirmation, plus up to two scheduler runs (one minute each on Node, five on Workers).
-- **With back-channel logout:** one scheduler run after the logout token arrives.
+- **With back-channel logout:** two scheduler runs after the logout token arrives (the first refusal, then the second check; rc2).
 - **Shorter:** `OIDC_ACCESS_CHECK_MINUTES=5` and `OIDC_REVOCATION_GRACE_MINUTES=0` bring the refresh-only figure to about 7 minutes, with more requests to the provider: one per account every 5 minutes.
 - **Throughput:** one run checks at most 50 accounts, so a single Node server keeps up with about 50 × `OIDC_ACCESS_CHECK_MINUTES` monitored accounts (750 at the default). Raise the interval for more. On Workers it is a fifth of that.
 - **Vercel:** frequent jobs run once a day there, so offboarding is not practical on Vercel.
@@ -277,6 +280,8 @@ How the figures add up:
 - **What is already on a device** (downloaded mail, a calendar copy) stays there.
 - **Other runtimes:** Cloudflare Workers check every five minutes. Vercel runs frequent jobs once a day.
 
+Accounts in the first three cases keep working after a deactivation at the provider, password included, and no deadline ends that by itself. They are listed for the operator (rc2): `uncovered` in the [admin listing](#admin-listing-and-audit-trail), and once a day, at the access check, a warning in the server log ("... active accounts are not covered by offboarding") with the count per case, also recorded as `auth.oidc_uncovered_accounts`. Nothing is logged when every active account is covered.
+
 ### Coming back
 
 - **Reactivated at the provider.** By default (`OIDC_OFFBOARDING_AUTO_REINSTATE` on), the person's next provider sign-in reinstates the account. It must be the same `iss` + `sub`, and a license seat must be free. An account that requires a second step stays disabled until that step succeeds. The account is re-enabled, and its kept app passwords and keys work again; the audit log says `auth.oidc_reinstated` by `provider_sign_in`. With `OIDC_OFFBOARDING_AUTO_REINSTATE=0`, the sign-in is refused like any disabled account's, until an admin re-enables it.
@@ -286,6 +291,7 @@ How the figures add up:
 ### Admin listing and audit trail
 
 - `GET /api/admin/oidc/accounts` lists every bound account for account administrators: its issuer, state (`active`, `suspect`, `suspended`, `unmonitored`), last check, last confirmation, suspension time and reason, last error, and whether it is monitored. It never shows a token.
+  - With offboarding on, `uncovered` lists the active accounts offboarding does not reach (`null` with it off), each with `userId`, `email`, `isPrimaryAdmin` and `reason`: `unbound` (never signed in through the provider), `unmonitored`, `no_refresh_token` (bound and `active`, but the token is gone) or `primary_admin_exempt`. Disabled and deleted accounts are left out.
 - `POST /api/admin/oidc/accounts` with `{"userId": "...", "action": "unbind"}` forgets a binding. It is for the primary admin only, and is recorded as `auth.oidc_unbound`.
 - `POST /api/admin/oidc/accounts` with `"action": "bind"` pre-binds an account (see [Binding](#binding)), recorded as `auth.oidc_bound`.
 - The audit log records these events. Each row has the time, the account and the reason:
@@ -296,6 +302,7 @@ How the figures add up:
   | `auth.oidc_reinstated` | A suspension ends (`by`: `provider_sign_in` or `admin`). |
   | `auth.oidc_suspension_held` | The mass-refusal hold is in force. |
   | `auth.oidc_monitoring_lapsed` | A token lapsed, and the account is now unmonitored. |
+  | `auth.oidc_uncovered_accounts` | Once a day while some active accounts are not covered: their count, per case (`unbound`, `unmonitored`, `noRefreshToken`, `primaryAdminExempt`). |
   | `auth.oidc_backchannel_logout` | A logout token ended sessions (also when a logout held back during a confirmation applies later, `deferred: true`). |
   | `auth.oidc_backchannel_logout_deferred` | A logout token for a session with a confirmation pending was held back. |
   | `auth.oidc_backchannel_logout_retired_sid` | A logout token named a provider session that a confirmation of the account had already replaced: nothing was done. |
@@ -331,7 +338,7 @@ An unknown key id refetches the provider's keys at most once a minute.
 
 1. **At the provider: deactivate the user** (Authentik: **Directory → Users →** the user **→ Deactivate**), or delete them.
    - Deactivation is what ends their refresh tokens. Removing them from a group or application may not (see above).
-2. **Wait for Mailflare.** With back-channel logout on Authentik 2026.8 or later, this takes about two minutes; otherwise at most `OIDC_ACCESS_CHECK_MINUTES` + `OIDC_REVOCATION_GRACE_MINUTES` + 2 minutes (32 by default).
+2. **Wait for Mailflare.** With back-channel logout on Authentik 2026.8 or later, this takes about three minutes; otherwise at most `OIDC_ACCESS_CHECK_MINUTES` + `OIDC_REVOCATION_GRACE_MINUTES` + 2 minutes (32 by default).
    - The account appears as `suspended` in `GET /api/admin/oidc/accounts`, with an `auth.oidc_suspended` audit row.
 3. **If it must be immediate,** also disable the account in **Admin → Accounts**. That takes effect at once on every protocol (open IMAP and submission connections within 60 seconds).
 4. **If it does not happen,** check the listing:
@@ -344,7 +351,7 @@ An unknown key id refetches the provider's keys at most once a minute.
    - Deleting the account later is a separate decision, with its own retention period.
 6. **If the person comes back,** reactivate them at the provider. Their next provider sign-in reinstates the account, unless `OIDC_OFFBOARDING_AUTO_REINSTATE=0`, in which case an admin re-enables it.
 
-Check the listing for `unmonitored` accounts from time to time. Offboarding cannot cover someone who never signed in through the provider after it was switched on.
+Check `uncovered` in the listing (and the daily log line) from time to time. Offboarding cannot cover someone who never signed in through the provider after it was switched on, an unmonitored account, or the exempt primary admin: for them, disable the account by hand.
 
 ## Network
 
@@ -364,6 +371,8 @@ Mailflare fetches the discovery document, the provider's keys and tokens from th
 | Wrong account | The account is bound to another provider identity (another `sub` or another issuer) than the one signing in. Unbind it if the provider changed (see [admin listing](#admin-listing-and-audit-trail)). |
 | Log: "the provider issued no refresh token" | Offboarding is on, but the provider did not issue a refresh token. In Authentik, add the `offline_access` scope mapping to the provider. |
 | Log: "OIDC offboarding is holding suspensions" | Many accounts were refused at once. Check the provider (see [When the provider is the problem](#when-the-provider-is-the-problem)). |
+| Log: "OIDC offboarding is holding a suspension: no other account was confirmed" | A refusal is confirmed, but no other account got an answer from the provider since. It is checked again at the next run; if it lasts, check the provider. |
+| Log: "... active accounts are not covered by offboarding" | Once a day: accounts a deactivation at the provider does not reach. See `uncovered` in `GET /api/admin/oidc/accounts` and disable them by hand when people leave. |
 | Log: "OIDC access check stopped: Refresh refused the client" | Client id or secret wrong, or the refresh grant not allowed for the client. Nobody is suspended for this. |
 
 ## Related

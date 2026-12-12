@@ -312,7 +312,7 @@ test("deactivation at the provider suspends the account after the grace, and end
 	assert.equal(tenant.user("bob").disabled, 0);
 });
 
-test("a logout token followed by a refusal suspends at the next run, without waiting for the grace", async () => {
+test("a logout token followed by two refusals suspends a run later, without waiting for the grace", async () => {
 	const tenant = await setup();
 	const sub = await signInAt(tenant, "alice");
 	const t0 = new Date();
@@ -321,7 +321,11 @@ test("a logout token followed by a refusal suspends at the next run, without wai
 	const response = await app.backchannelLogout(logoutRequest(tenant, await tenant.provider.sign(tenant.provider.logoutClaims({ sub }))));
 	assert.equal(response.status, 200);
 	assert.ok(tenant.identity("alice").check_due_at, "the check is moved forward");
-	const report = await run(tenant, minutes(t0, 1));
+	// rc2 M1: a corroborated refusal still needs a second check; it comes at the next run, not after the grace.
+	const first = await run(tenant, minutes(t0, 1));
+	assert.equal(first.suspended, 0);
+	assert.equal(tenant.identity("alice").state, "suspect");
+	const report = await run(tenant, minutes(t0, 2));
 	assert.equal(report.suspended, 1);
 	assert.equal(tenant.identity("alice").suspended_reason, "provider_refused_after_logout");
 });

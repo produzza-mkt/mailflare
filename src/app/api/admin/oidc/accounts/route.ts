@@ -15,7 +15,7 @@ import { bindIdentity, findIdentityBySubject, getIdentity } from "@/lib/auth/oid
 import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
 import { consumeStepUpGrant } from "@/lib/auth/webauthn/grants";
 import { authError } from "@/lib/http/auth-error";
-import { listOidcIdentities } from "@/lib/auth/oidc/offboarding";
+import { listOidcIdentities, listUncoveredAccounts } from "@/lib/auth/oidc/offboarding";
 
 /**
  * Fork (docs/sso-oidc.md, "Offboarding"): the provider identity each account is bound to and the state of its access
@@ -56,6 +56,8 @@ export async function GET(request: Request) {
 		oidc: isOidcEnabled(env),
 		offboarding: settings.enabled ? { checkIntervalMinutes: settings.checkIntervalMinutes, graceMinutes: settings.graceMinutes, maxPerHour: settings.maxPerHour, autoReinstate: settings.autoReinstate, includesPrimaryAdmin: settings.includePrimaryAdmin } : null,
 		accounts: rows.map((row) => ({ ...row, monitored: (row.state === "active" || row.state === "suspect") && !!row.hasRefreshToken && (!row.isPrimaryAdmin || settings.includePrimaryAdmin), hasRefreshToken: !!row.hasRefreshToken })),
+		// rc2 A2: active accounts offboarding does not reach (a deactivation at the provider leaves them working).
+		uncovered: settings.enabled ? await listUncoveredAccounts(env) : null,
 		events: await recentOidcEvents(env, parseLimit(new URL(request.url).searchParams.get("events"), 100, 200)),
 	}, { headers: NO_STORE });
 }

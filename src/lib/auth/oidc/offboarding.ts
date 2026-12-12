@@ -15,12 +15,16 @@ import type { OidcConfig, OidcProviderMetadata } from "./types";
  * Every account bound to a provider identity that has a refresh token is checked every `OIDC_ACCESS_CHECK_MINUTES`
  * by a refresh grant. Only HTTP 400 `invalid_grant` counts as a refusal, and a refusal suspends the account only when:
  * - it persists: a second refusal at least `OIDC_REVOCATION_GRACE_MINUTES` after the first (24 hours when the
- *   attempt before it got no answer, since that attempt may have consumed our own token), or a valid back-channel
- *   logout token named the account within the last 15 minutes (two independent signals agree);
+ *   attempt before it got no answer, since that attempt may have consumed our own token), or a second refusal at the
+ *   next run when a valid back-channel logout token named the account within the last 15 minutes (two independent
+ *   signals agree; rc2 M1: the logout skips the grace, never the second check);
  * - the token is not one that can have lapsed on its own (expired per the provider, or unused for seven days);
  * - it is not one of many: when more accounts are refused within an hour than `OIDC_OFFBOARDING_MAX_PER_HOUR`, or
  *   more than half of the monitored accounts, the provider is the likelier cause (restored, re-created, keys or
- *   subject mode changed) and nobody is suspended until that clears.
+ *   subject mode changed) and nobody is suspended until that clears;
+ * - the provider is known to be sane (rc2 M1): another monitored account was confirmed after this one's first refusal,
+ *   or, failing that, a sample of the others checked on the spot confirms one (with no other monitored account, the
+ *   rules above are enough).
  * Network errors, timeouts, 5xx, 429, redirects, unexpected bodies, discovery failures and client errors
  * (`invalid_client` and the like) never count.
  *
@@ -70,6 +74,7 @@ export async function runOidcAccessChecks(env: CloudflareEnv, now = new Date()):
 	await db(env).delete(oidcLogoutJtis).where(lt(oidcLogoutJtis.expiresAt, now));
 	await db(env).delete(oidcRetiredSids).where(lt(oidcRetiredSids.expiresAt, now));
 	await db(env).delete(oidcPendingLogins).where(lt(oidcPendingLogins.expiresAt, now));
+	await reportUncoveredAccounts(env, now);
 	let metadata: OidcProviderMetadata;
 	try {
 		metadata = await getProviderMetadata(config);
@@ -112,10 +117,35 @@ export async function runOidcAccessChecks(env: CloudflareEnv, now = new Date()):
 			report.held += 1;
 			continue;
 		}
+		// rc2 M1: the hold counts only refusals already seen, and checks are staggered, so the first account checked after
+		// the provider lost every token could be suspended before the others were asked. Ask a sample of them first.
+		if ((await providerEvidence(env, settings, candidate.identity)) === "none") {
+			// A run already stopped for a provider without answers does not ask anyone else.
+			if (!report.stopped) await checkSample(env, config, metadata, settings, candidate.identity, now);
+			if (await suspensionsHeld(env, settings, now)) {
+				report.held += 1;
+				continue;
+			}
+			if ((await providerEvidence(env, settings, candidate.identity)) === "none") {
+				console.warn("OIDC offboarding is holding a suspension: no other account was confirmed by the provider since this account's first refusal. It is checked again at the next run.");
+				report.held += 1;
+				continue;
+			}
+		}
 		await suspendAccount(env, candidate.identity, candidate.user, candidate.corroborated ? "provider_refused_after_logout" : "provider_refused", now);
 		report.suspended += 1;
 	}
 	return report;
+}
+
+/** The accounts the access check monitors (with `users` joined): the primary admin only when `OIDC_OFFBOARDING_PRIMARY_ADMIN`. */
+function monitored(settings: Settings) {
+	return and(
+		inArray(oidcIdentities.state, ["active", "suspect"]),
+		eq(users.disabled, false),
+		isNull(users.deletedAt),
+		settings.includePrimaryAdmin ? undefined : eq(users.isPrimaryAdmin, false),
+	);
 }
 
 /** Monitored accounts whose check is due, oldest first; the primary admin only when `OIDC_OFFBOARDING_PRIMARY_ADMIN`. */
@@ -126,11 +156,8 @@ async function dueIdentities(env: CloudflareEnv, settings: Settings, now: Date):
 		.from(oidcIdentities)
 		.innerJoin(users, eq(users.id, oidcIdentities.userId))
 		.where(and(
-			inArray(oidcIdentities.state, ["active", "suspect"]),
+			monitored(settings),
 			or(isNull(oidcIdentities.leaseUntil), lt(oidcIdentities.leaseUntil, now)),
-			eq(users.disabled, false),
-			isNull(users.deletedAt),
-			settings.includePrimaryAdmin ? undefined : eq(users.isPrimaryAdmin, false),
 			or(lte(oidcIdentities.checkDueAt, now), and(isNull(oidcIdentities.checkDueAt), or(isNull(oidcIdentities.lastCheckedAt), lte(oidcIdentities.lastCheckedAt, staleBefore)))),
 		))
 		.orderBy(asc(sql`coalesce(${oidcIdentities.checkDueAt}, ${oidcIdentities.lastCheckedAt}, 0)`))
@@ -196,9 +223,11 @@ async function checkOne(env: CloudflareEnv, config: OidcConfig, metadata: OidcPr
 	const ambiguous = (first ? false : identity.suspectAmbiguous) || !!identity.indeterminateAt;
 	const count = first ? 1 : identity.suspectCount + 1;
 	const graceMs = Math.max(config.offboarding.graceMinutes * MINUTE_MS, ambiguous ? AMBIGUOUS_GRACE_MS : 0);
-	const confirmed = corroborated || (count >= 2 && now.getTime() - suspectSince.getTime() >= graceMs);
-	// Recheck when the grace ends (at least a minute later, so even a zero grace asks twice).
-	const recheckAt = new Date(Math.max(suspectSince.getTime() + graceMs, now.getTime() + MINUTE_MS));
+	// rc2 M1: always a second refusal. A recent logout token only skips the grace, it no longer stands for the second check.
+	const confirmed = count >= 2 && (corroborated || now.getTime() - suspectSince.getTime() >= graceMs);
+	// Recheck when the grace ends, or at the next run when a logout token corroborates (at least a minute later, so even a
+	// zero grace asks twice).
+	const recheckAt = new Date(Math.max(corroborated ? 0 : suspectSince.getTime() + graceMs, now.getTime() + MINUTE_MS));
 	const values = { state: "suspect", suspectSince, suspectCount: count, suspectAmbiguous: ambiguous, indeterminateAt: null, lastError: "provider refused the refresh token (invalid_grant)", checkDueAt: recheckAt } as const;
 	await update(values);
 	if (first) console.warn(`OIDC access check: the provider refused an account's refresh token; ${confirmed ? "confirmed" : "waiting for confirmation"}`);
@@ -227,6 +256,57 @@ async function suspensionsHeld(env: CloudflareEnv, settings: Settings, now: Date
 	const [recentNotice] = await db(env).select({ id: auditLogs.id }).from(auditLogs).where(and(eq(auditLogs.action, "auth.oidc_suspension_held"), gte(auditLogs.createdAt, hourAgo))).limit(1);
 	if (!recentNotice) await createAuditLog(env, { action: "auth.oidc_suspension_held", metadata: { refused, monitored, limit: settings.maxPerHour } });
 	return true;
+}
+
+/** Most other accounts asked on the spot when a suspension has no evidence the provider is sane (rc2 M1). */
+const EVIDENCE_SAMPLE = 5;
+
+/**
+ * Whether the provider is known to be sane for a candidate's suspension (rc2 M1):
+ * - `single`: no other monitored account, so there is nothing to compare with (the rule before rc2 holds);
+ * - `confirmed`: another monitored account was confirmed by the provider after the candidate's first refusal;
+ * - `none`: neither. Answers in the same run share one `now`, so "after" is strict: an answer at the same instant as
+ *   the first refusal may predate the provider's loss.
+ */
+async function providerEvidence(env: CloudflareEnv, settings: Settings, candidate: OidcIdentity): Promise<"single" | "confirmed" | "none"> {
+	const since = candidate.suspectSince ?? new Date(0);
+	const [counts] = await db(env)
+		.select({
+			others: sql<number>`count(*)`,
+			confirmed: sql<number>`sum(case when ${oidcIdentities.lastOkAt} > ${Math.floor(since.getTime() / 1000)} then 1 else 0 end)`,
+		})
+		.from(oidcIdentities)
+		.innerJoin(users, eq(users.id, oidcIdentities.userId))
+		.where(and(monitored(settings), ne(oidcIdentities.userId, candidate.userId)));
+	if (Number(counts?.others ?? 0) === 0) return "single";
+	return Number(counts?.confirmed ?? 0) > 0 ? "confirmed" : "none";
+}
+
+/**
+ * Checks now up to `EVIDENCE_SAMPLE` other monitored accounts not checked since the candidate's first refusal, oldest
+ * check first, so the hold and the evidence can be judged again. Stops at the first attempt without an answer. A refusal found here only marks that account
+ * `suspect` (or counts towards its own confirmation at its next check): nobody is suspended from the sample.
+ */
+async function checkSample(env: CloudflareEnv, config: OidcConfig, metadata: OidcProviderMetadata, settings: Settings, candidate: OidcIdentity, now: Date): Promise<void> {
+	const since = candidate.suspectSince ?? now;
+	const rows = await db(env)
+		.select({ identity: oidcIdentities })
+		.from(oidcIdentities)
+		.innerJoin(users, eq(users.id, oidcIdentities.userId))
+		.where(and(
+			monitored(settings),
+			ne(oidcIdentities.userId, candidate.userId),
+			or(isNull(oidcIdentities.lastCheckedAt), lte(oidcIdentities.lastCheckedAt, since)),
+			or(isNull(oidcIdentities.leaseUntil), lt(oidcIdentities.leaseUntil, now)),
+		))
+		.orderBy(asc(sql`coalesce(${oidcIdentities.lastCheckedAt}, 0)`))
+		.limit(EVIDENCE_SAMPLE);
+	for (const { identity } of rows) {
+		if (!(await takeLease(env, identity.userId, now))) continue;
+		const result = await checkOne(env, config, metadata, identity, now);
+		// No answer (or a misconfigured client): the provider is not vouching for anything, stop asking.
+		if (result === "misconfigured" || result === "unknown") return;
+	}
 }
 
 /**
@@ -436,4 +516,61 @@ export async function listOidcIdentities(env: CloudflareEnv) {
 		.innerJoin(users, eq(users.id, oidcIdentities.userId))
 		.leftJoin(oidcRefreshTokens, eq(oidcRefreshTokens.userId, oidcIdentities.userId))
 		.orderBy(asc(users.email));
+}
+
+export type UncoveredReason = "unbound" | "unmonitored" | "no_refresh_token" | "primary_admin_exempt";
+export type UncoveredAccount = { userId: string; email: string; isPrimaryAdmin: boolean; reason: UncoveredReason };
+
+/**
+ * Fork (rc2 A2): the active accounts offboarding does not reach, by address. A deactivation at the provider changes
+ * nothing for them (their password, app passwords and keys keep working), so the operator has to act by hand:
+ * - `primary_admin_exempt`: the primary admin, unless `OIDC_OFFBOARDING_PRIMARY_ADMIN=1`;
+ * - `unbound`: never signed in through the provider (password only);
+ * - `unmonitored`: bound, but not checked (no usable refresh token, lapsed, reinstated by an admin);
+ * - `no_refresh_token`: bound and `active` or `suspect`, but the refresh token is gone.
+ * Disabled and deleted accounts are not listed. No deadline applies to them (owner's decision 2 in the rc2 plan).
+ */
+export async function listUncoveredAccounts(env: CloudflareEnv): Promise<UncoveredAccount[]> {
+	const settings = readOffboardingSettings(env);
+	const rows = await db(env)
+		.select({
+			userId: users.id,
+			email: users.email,
+			isPrimaryAdmin: users.isPrimaryAdmin,
+			state: oidcIdentities.state,
+			hasRefreshToken: sql<number>`case when ${oidcRefreshTokens.userId} is null then 0 else 1 end`,
+		})
+		.from(users)
+		.leftJoin(oidcIdentities, eq(oidcIdentities.userId, users.id))
+		.leftJoin(oidcRefreshTokens, eq(oidcRefreshTokens.userId, users.id))
+		.where(and(eq(users.disabled, false), isNull(users.deletedAt)))
+		.orderBy(asc(users.email));
+	const uncovered: UncoveredAccount[] = [];
+	for (const row of rows) {
+		const isPrimaryAdmin = !!row.isPrimaryAdmin;
+		let reason: UncoveredReason | null = null;
+		if (isPrimaryAdmin && !settings.includePrimaryAdmin) reason = "primary_admin_exempt";
+		else if (!row.state) reason = "unbound";
+		else if (row.state !== "active" && row.state !== "suspect") reason = "unmonitored";
+		else if (!Number(row.hasRefreshToken)) reason = "no_refresh_token";
+		if (reason) uncovered.push({ userId: row.userId, email: row.email, isPrimaryAdmin, reason });
+	}
+	return uncovered;
+}
+
+/**
+ * One log line a day with how many active accounts offboarding does not cover (rc2 A2), recorded in the audit log as
+ * `auth.oidc_uncovered_accounts`, which is also what spaces the lines out (no state kept in the process). Nothing
+ * when every account is covered. Runs before discovery, so a provider outage does not silence it.
+ */
+async function reportUncoveredAccounts(env: CloudflareEnv, now: Date): Promise<void> {
+	const dayAgo = new Date(now.getTime() - 24 * HOUR_MS);
+	const [recent] = await db(env).select({ id: auditLogs.id }).from(auditLogs).where(and(eq(auditLogs.action, "auth.oidc_uncovered_accounts"), gte(auditLogs.createdAt, dayAgo))).limit(1);
+	if (recent) return;
+	const uncovered = await listUncoveredAccounts(env);
+	if (uncovered.length === 0) return;
+	const count = (reason: UncoveredReason) => uncovered.filter((row) => row.reason === reason).length;
+	const metadata = { count: uncovered.length, unbound: count("unbound"), unmonitored: count("unmonitored"), noRefreshToken: count("no_refresh_token"), primaryAdminExempt: count("primary_admin_exempt") };
+	console.warn(`OIDC offboarding: ${metadata.count} active accounts are not covered by offboarding (${metadata.unbound} never bound, ${metadata.unmonitored} unmonitored, ${metadata.noRefreshToken} without a refresh token, ${metadata.primaryAdminExempt} exempt primary admin). A deactivation at the provider does not reach them; see GET /api/admin/oidc/accounts.`);
+	await createAuditLog(env, { action: "auth.oidc_uncovered_accounts", metadata });
 }
