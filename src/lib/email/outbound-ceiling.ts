@@ -1,9 +1,10 @@
-import { and, count, eq, gt, like, lt, lte, ne, notLike, or, sum } from "drizzle-orm";
+import { and, count, eq, gt, like, lt, ne, notLike, sum } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { outboundSends, users } from "@/db/schema";
 import { DEFAULT_SUBMISSION_PER_HOUR } from "@/lib/imap/config";
 import { recordOutboundAlert } from "@/lib/email/outbound-usage";
+import { TenantMap } from "@/lib/tenancy";
 
 /*
  * Fork (docs/outbound-delivery.md, "Sending ceiling"): a small brake on outbound volume, so one compromised account
@@ -67,11 +68,16 @@ export class OutboundCeilingError extends Error {
  * Takes a slot for one message to `recipients` addresses, or throws OutboundCeilingError (and tells the admins, once
  * per account or tenant and hour). `slotId` is the outbound job id.
  *
- * Two checks keep the ceiling under concurrency (it used to count and then insert, so parallel sends all passed):
- * the window is counted before the slot is stored (sequential sends see each other exactly), then the slot is
- * stored and the window counted again up to and including this slot, in the order the slots were taken, ties
- * broken by id (sends racing each other see every slot ahead of them, so only the ceiling's worth keeps its slot).
- * A send refused by the second check gives its slot back. `renew` replaces the slot a message took when it was
+ * Concurrency (it used to count and then insert, so parallel sends all passed): the check and the insert run under an
+ * in-memory async lock per tenant and kind (rc2 F3), so in this process the result is exact: with a ceiling of 2,
+ * four sends at once let exactly 2 through. The lock covers the account and the tenant ceilings alike, hence one key
+ * per tenant. The deployment is a single process.
+ *
+ * Inside the lock the window is counted before the slot is stored, then the slot is stored and the whole window
+ * counted again (rc2 F2: every slot in it, this one included). With one process the second check never refuses; it
+ * is the net against a second process on the same database (only then do sends race each other, and they may
+ * refuse each other, the safe side). A send refused by the second check gives its slot back and does not alert
+ * the admins (the hour was not full when it asked). `renew` replaces the slot a message took when it was
  * scheduled with one at the current time, for the check made when it falls due. `automatic` takes the slot from the
  * automatic quota instead (never counted in the account's or the instance's, never alerting the admins).
  */
@@ -79,6 +85,26 @@ export async function takeSendingSlot(env: CloudflareEnv, userId: string, slotId
 	const automatic = !!options.automatic;
 	const limits = automatic ? AUTOMATIC_LIMITS : ceilingLimits(env);
 	if (!automatic && !limits.messages && !limits.recipients && !limits.tenantMessages) return;
+	await withCeilingLock(automatic ? "automatic" : "manual", () => takeSlotLocked(env, limits, userId, slotId, recipients, now, options));
+}
+
+/** Tail of each lock's queue, per tenant (module-state.tsv); the key is the kind of slot, whose window is counted apart. */
+const locks = new TenantMap<string, Promise<void>>();
+
+async function withCeilingLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+	const previous = locks.get(key) ?? Promise.resolve();
+	const run = previous.then(work);
+	const tail = run.then(() => undefined, () => undefined);
+	locks.set(key, tail);
+	try {
+		return await run;
+	} finally {
+		if (locks.get(key) === tail) locks.delete(key);
+	}
+}
+
+async function takeSlotLocked(env: CloudflareEnv, limits: CeilingLimits, userId: string, slotId: string, recipients: number, now: number, options: { renew?: boolean; automatic?: boolean }): Promise<void> {
+	const automatic = !!options.automatic;
 	const slot = sendingSlotId(slotId, automatic);
 	const kind = automatic ? like(outboundSends.id, `${AUTOMATIC_PREFIX}%`) : notLike(outboundSends.id, `${AUTOMATIC_PREFIX}%`);
 	const db = getDb(env);
@@ -86,19 +112,20 @@ export async function takeSendingSlot(env: CloudflareEnv, userId: string, slotId
 	await db.delete(outboundSends).where(lt(outboundSends.createdAt, since));
 	if (options.renew) await db.delete(outboundSends).where(eq(outboundSends.id, slot));
 	const inWindow = and(kind, gt(outboundSends.createdAt, since), ne(outboundSends.id, slot));
-	await enforceCeilings(env, limits, userId, now, inWindow, { messages: 1, recipients }, automatic);
+	await enforceCeilings(env, limits, userId, now, inWindow, { messages: 1, recipients }, automatic, true);
 	await db.insert(outboundSends).values({ id: slot, userId, recipients, createdAt: new Date(now) }).onConflictDoNothing();
-	const upToMine = and(kind, gt(outboundSends.createdAt, since), or(lt(outboundSends.createdAt, new Date(now)), and(eq(outboundSends.createdAt, new Date(now)), lte(outboundSends.id, slot))));
+	const wholeWindow = and(kind, gt(outboundSends.createdAt, since));
 	try {
-		await enforceCeilings(env, limits, userId, now, upToMine, { messages: 0, recipients: 0 }, automatic);
+		// The net against another process on the same database: the lock above already made this exact in one process.
+		await enforceCeilings(env, limits, userId, now, wholeWindow, { messages: 0, recipients: 0 }, automatic, false);
 	} catch (error) {
 		await db.delete(outboundSends).where(eq(outboundSends.id, slot)).catch((cause) => console.error("Releasing the sending slot failed", cause));
 		throw error;
 	}
 }
 
-/** Refuses when the slots matching `window` (plus `add`, the message not stored yet) are over a ceiling. */
-async function enforceCeilings(env: CloudflareEnv, limits: CeilingLimits, userId: string, now: number, window: SQL | undefined, add: { messages: number; recipients: number }, automatic: boolean): Promise<void> {
+/** Refuses when the slots matching `window` (plus `add`, the message not stored yet) are over a ceiling; `alert` false refuses without telling the admins. */
+async function enforceCeilings(env: CloudflareEnv, limits: CeilingLimits, userId: string, now: number, window: SQL | undefined, add: { messages: number; recipients: number }, automatic: boolean, alert: boolean): Promise<void> {
 	const db = getDb(env);
 	const since = new Date(now - HOUR_MS);
 	const hour = new Date(now).toISOString().slice(0, 13);
@@ -118,7 +145,7 @@ async function enforceCeilings(env: CloudflareEnv, limits: CeilingLimits, userId
 			const retryAfterMs = Math.max(60_000, (oldest?.at.getTime() ?? now) + HOUR_MS - now);
 			const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
 			const account = user?.email ?? userId;
-			await recordOutboundAlert(env, {
+			if (alert) await recordOutboundAlert(env, {
 				provider: "ceiling", scope: "account", period: `${hour}:${userId}`, threshold: 100,
 				used: overMessages ? limits.messages : limits.recipients, limit: overMessages ? limits.messages : limits.recipients, reason: account,
 			}, now, `Outbound sending ceiling: ${account} reached ${what} in an hour`).catch((error) => console.error("Recording the ceiling alert failed", error));
@@ -131,7 +158,7 @@ async function enforceCeilings(env: CloudflareEnv, limits: CeilingLimits, userId
 		const sent = Number(all?.messages ?? 0) + add.messages;
 		if (sent > limits.tenantMessages) {
 			if (automatic) throw new OutboundCeilingError(`${CEILING_PREFIX}: automatic replies are capped at ${limits.tenantMessages} messages per organisation and hour.`, "tenant", 5 * 60_000);
-			await recordOutboundAlert(env, {
+			if (alert) await recordOutboundAlert(env, {
 				provider: "ceiling", scope: "tenant", period: hour, threshold: 100, used: limits.tenantMessages, limit: limits.tenantMessages, reason: null,
 			}, now, `Outbound sending ceiling: this install reached ${limits.tenantMessages} messages in an hour`).catch((error) => console.error("Recording the ceiling alert failed", error));
 			throw new OutboundCeilingError(`${CEILING_PREFIX}: this organisation may send ${limits.tenantMessages} messages per hour. Try again later.`, "tenant", 5 * 60_000);

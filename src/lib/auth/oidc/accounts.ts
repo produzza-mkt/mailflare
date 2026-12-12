@@ -25,8 +25,7 @@ export type OidcAccountResult = { ok: true; user: User; created: boolean; confir
 /**
  * Email matching, used only until an account is bound: the ID token's `email`, compared case-insensitively with
  * `users.email`, and only when the provider asserts `email_verified: true`. This trusts the configured issuer to
- * assert verified addresses honestly. Email alone never binds an account that has a password or an admin role (see
- * `resolveOidcAccount`); once an account is bound to the token's `iss` + `sub`, email no longer decides.
+ * assert verified addresses honestly. Email alone never binds an existing account (see `resolveOidcAccount`); once an account is bound to the token's `iss` + `sub`, email no longer decides.
  */
 export async function findUserForClaims(env: CloudflareEnv, claims: IdTokenClaims): Promise<{ email: string; user: User | null } | { code: OidcErrorCode }> {
 	if (!isEmailVerified(claims.email_verified)) return { code: "email_unverified" };
@@ -50,7 +49,9 @@ export async function findUserForClaims(env: CloudflareEnv, claims: IdTokenClaim
  *    - an account with a password binds only after the local password confirms it (`confirm`);
  *    - an admin (primary included) without a password is never bound by email: `admin_link_required` (the admin
  *      binds through a provider step-up from an open session, or the operator pre-binds the account);
- *    - an ordinary account without a password (passkeys only) binds at the end of this sign-in.
+ *    - an ordinary account without a password (passkeys only) is not bound by email either (rc2 F1): `link_required`,
+ *      whatever `requireSecondFactor` or `OIDC_TRUST_MFA` say. The person signs in with a passkey and binds through a
+ *      provider step-up from that session, or the primary admin pre-binds the account.
  * 3. No account: provisioning (when on) creates one and binds it.
  */
 export async function resolveOidcAccount(env: CloudflareEnv, config: OidcConfig, claims: IdTokenClaims): Promise<OidcAccountResult> {
@@ -74,6 +75,9 @@ export async function resolveOidcAccount(env: CloudflareEnv, config: OidcConfig,
 		if (!identity) {
 			if (hasPasswordHash(found.user.passwordHash)) return { ok: true, user: found.user, created: false, confirm: true };
 			if (found.user.role === "admin" || found.user.isPrimaryAdmin) return { ok: false, code: "admin_link_required" };
+			// rc2 F1: nothing proves this account is the person's own, whatever its second-factor settings or
+			// OIDC_TRUST_MFA: the primary admin pre-binds it.
+			return { ok: false, code: "link_required" };
 		}
 		return { ok: true, user: found.user, created: false, confirm: false };
 	}

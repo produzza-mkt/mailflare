@@ -29,16 +29,17 @@ export async function submitLogin(form: FormData): Promise<{ ok: boolean; data: 
 
 /**
  * Fork (rc2 L3): the account's current password, confirming the first binding of this account to single sign-on, with
- * the link token the SSO handover gave. Answers like a password sign-in: a session, or a second step.
+ * the link token the SSO handover gave. Answers like a password sign-in: a session, or a second step. Carries the
+ * Turnstile token like the password sign-in (rc2 F1).
  */
-export async function submitSsoLink(linkToken: string, password: string): Promise<{ ok: boolean; data: LoginResult }> {
+export async function submitSsoLink(linkToken: string, password: string, turnstileToken: FormDataEntryValue | null): Promise<{ ok: boolean; status: number; retryAfter: string | null; data: LoginResult }> {
 	const res = await fetch("/api/auth/oidc/link", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		signal: AbortSignal.timeout(20_000),
-		body: JSON.stringify({ linkToken, password }),
+		body: JSON.stringify({ linkToken, password, turnstileToken }),
 	});
-	return { ok: res.ok, data: (await persistAuthSession(res)) as LoginResult };
+	return { ok: res.ok, status: res.status, retryAfter: res.headers.get("Retry-After"), data: (await persistAuthSession(res)) as LoginResult };
 }
 
 /** Second step: the challenge from the password step plus a TOTP or recovery code. */

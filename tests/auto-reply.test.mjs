@@ -114,6 +114,7 @@ const call = (env, over = {}) => sendMailboxAutoReply(env, {
 	envelopeFrom: "sender@other.example",
 	incomingMessageId: "<in-1@other.example>",
 	headers: { "Message-ID": "<in-1@other.example>" },
+	dmarc: "pass",
 	...over,
 });
 

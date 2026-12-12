@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { getDb } from "@/db";
-import { importAudit, users } from "@/db/schema";
+import { apiKeys, auditLogs, importAudit, users } from "@/db/schema";
 import { readOidcConfig } from "@/lib/auth/oidc/config";
 import { findIdentityBySubject, getIdentity, preBindIdentity, sameIdentity } from "@/lib/auth/oidc/identities";
 import { createAuditLog } from "@/lib/mailboxes/audit";
@@ -16,7 +16,10 @@ import { fail, type ImportContext } from "./context";
  * This must not reopen A1 (an identity bound to an account someone else can sign in to): an import credential is a
  * bearer token, so it pre-binds only an account it may treat as nobody's yet. An account it creates in this call, or
  * one an import credential created before (`import_audit`: `POST accounts` answered 201 for it), that nobody has ever
- * signed in to and that is not an admin. Any other account is bound by the primary admin, with step-up.
+ * signed in to and that is not an admin. "Signed in" covers the web (`users.last_sign_in_at`) and, since rc2 F1, an API
+ * key, device key or app password that was used (`api_keys.last_used_at`), and any device key (it only exists after a
+ * mobile sign-in). A revoked key or app password loses its row, so its sign-in in the audit log (`auth.device_login`,
+ * `auth.app_password_login`) counts too. Any other account is bound by the primary admin, with step-up.
  */
 
 export type Prelink = { issuer: string; subject: string };
@@ -74,6 +77,18 @@ async function mayPrelink(ctx: ImportContext, userId: string, created: boolean):
 	const db = getDb({ DB: ctx.env.DB_PRIMARY ?? ctx.env.DB } as CloudflareEnv);
 	const [user] = await db.select({ id: users.id, role: users.role, isPrimaryAdmin: users.isPrimaryAdmin, lastSignInAt: users.lastSignInAt, deletedAt: users.deletedAt }).from(users).where(eq(users.id, userId)).limit(1);
 	if (!user || user.deletedAt || user.role === "admin" || user.isPrimaryAdmin || user.id === ctx.auth.actor.id || user.lastSignInAt) return false;
+	const [used] = await db
+		.select({ id: apiKeys.id })
+		.from(apiKeys)
+		.where(and(eq(apiKeys.userId, userId), or(isNotNull(apiKeys.lastUsedAt), eq(apiKeys.kind, "device"))))
+		.limit(1);
+	if (used) return false;
+	const [signedIn] = await db
+		.select({ id: auditLogs.id })
+		.from(auditLogs)
+		.where(and(eq(auditLogs.targetUserId, userId), inArray(auditLogs.action, ["auth.device_login", "auth.app_password_login"])))
+		.limit(1);
+	if (signedIn) return false;
 	if (created) return true;
 	const [made] = await db
 		.select({ id: importAudit.id })

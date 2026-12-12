@@ -118,6 +118,7 @@ export async function getProviderMetadata(config: Pick<OidcConfig, "issuer">, no
 		token_endpoint_auth_methods_supported: list(document.token_endpoint_auth_methods_supported),
 		code_challenge_methods_supported: list(methods),
 		id_token_signing_alg_values_supported: list(document.id_token_signing_alg_values_supported),
+		authorization_response_iss_parameter_supported: document.authorization_response_iss_parameter_supported === true,
 	};
 	discoveryCache.set(config.issuer, { value: metadata, expiresAt: now + DISCOVERY_TTL_MS });
 	return metadata;

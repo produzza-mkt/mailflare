@@ -17,6 +17,7 @@ import { createDeviceKey, revokeDeviceKey } from "@/lib/auth/device-keys";
 import { authenticateApiRequest } from "@/lib/api/key-auth";
 import { isPrimaryAdmin } from "@/lib/auth/admin";
 import { isPasswordLoginDisabled } from "@/lib/auth/oidc/config";
+import { peekPendingSsoLogin } from "@/lib/auth/oidc/identities";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
 	return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
@@ -27,6 +28,10 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
  * device key (shown under Settings → Devices, revocable) instead of a session.
  * With MFA on, the first call returns `{ mfaRequired, challengeToken }` and a
  * second call with `{ challengeToken, code, deviceName }` finishes.
+ *
+ * Fork (rc2 F1): only a challenge this route handed out is finished here. A challenge that belongs to a pending
+ * provider sign-in (`oidc_pending_logins`) is refused: that sign-in ends in a web session the back-channel logout can
+ * reach, and a device key is out of its reach.
  */
 export async function POST(request: Request) {
 	const env = getEnv();
@@ -64,6 +69,9 @@ export async function POST(request: Request) {
 	} else {
 		const challengeUserId = await getLoginChallengeUserId(env, parsed.data.challengeToken);
 		if (!challengeUserId) return json({ error: "This sign-in attempt has expired. Start again." }, 401);
+		if (await peekPendingSsoLogin(env, parsed.data.challengeToken)) {
+			return json({ error: "This sign-in started with single sign-on. Finish it in the web app.", code: "sso_sign_in_pending" }, 403);
+		}
 		const [user] = await db.select().from(users).where(eq(users.id, challengeUserId)).limit(1);
 		if (!user || user.disabled || user.deletedAt) return json({ error: "Account disabled" }, 403);
 		const attempt = await reserveSecondFactorAttempt(env, user.id, request);

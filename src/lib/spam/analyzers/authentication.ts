@@ -39,13 +39,18 @@ function trustedHeaderResults(headers?: Record<string, string>): Record<Method, 
 	return out;
 }
 
-/** The receiving side's own DMARC verdict for a message, by the same trust rules spam analysis uses. */
-export function readTrustedDmarcResult(headers?: Record<string, string>, verdicts?: ProviderVerdicts): "pass" | "fail" | undefined {
+/** The receiving side's own result for one method, by the same trust rules spam analysis uses. */
+export function readTrustedAuthResult(method: Method, headers?: Record<string, string>, verdicts?: ProviderVerdicts): "pass" | "fail" | undefined {
 	if (verdicts && (verdicts.spf || verdicts.dkim || verdicts.dmarc || verdicts.spam)) {
-		const result = verdicts.dmarc?.toLowerCase();
+		const result = verdicts[method]?.toLowerCase();
 		return result === "pass" || result === "fail" ? result : undefined;
 	}
-	return trustedHeaderResults(headers).dmarc;
+	return trustedHeaderResults(headers)[method];
+}
+
+/** The receiving side's own DMARC verdict for a message, by the same trust rules spam analysis uses. */
+export function readTrustedDmarcResult(headers?: Record<string, string>, verdicts?: ProviderVerdicts): "pass" | "fail" | undefined {
+	return readTrustedAuthResult("dmarc", headers, verdicts);
 }
 
 /**

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
-import { blockNetwork, createFixture, loadModules, root, seconds } from "./rc2-outbound-fixture.mjs";
+import { blockNetwork, createFixture, loadModules, seconds } from "./rc2-outbound-fixture.mjs";
 
 // Fork rc2, M7 (docs/relatorios/seguranca-fork-mailflare.md): automatic replies took slots from the mailbox owner's
 // own hourly quota and from the instance's, so forged senders could use them up (and cause backscatter).
@@ -21,7 +19,7 @@ async function setup(t, limits = {}) {
 	// What the inbound pipeline does: an auto-reply that cannot be sent is logged, never fatal.
 	const reply = (from, over = {}) => m.autoReply.sendMailboxAutoReply(f.env, {
 		mailboxId: "mb1", userId: "u1", deliveredAddress: "kevin@example.com", fromAddress: from, envelopeFrom: from,
-		incomingMessageId: `<in-${from}>`, headers: { "Message-ID": `<in-${from}>` }, ...over,
+		incomingMessageId: `<in-${from}>`, headers: { "Message-ID": `<in-${from}>` }, dmarc: "pass", ...over,
 	}).catch(() => undefined);
 	return { ...f, reply };
 }
@@ -56,8 +54,4 @@ test("mail that failed DMARC does not get an automatic reply", async (t) => {
 	assert.equal(f.sent.length, 1);
 });
 
-test("the inbound pipeline calls the responder only for mail filed as received, never for spam", () => {
-	const source = readFileSync(join(root, "src/lib/email/inbound.ts"), "utf8");
-	assert.match(source, /if \(status === "received"\) \{\s*try \{\s*await sendMailboxAutoReply\(/);
-	assert.match(source, /const status = destination\.status === "received" && spamAnalysis\?\.verdict === "spam"\s*\? "spam"/);
-});
+// The pipeline's own decisions (spam, no authentication) are tested through processInboundMessage in rc2-fix-mail-autoreply.test.mjs.

@@ -132,6 +132,7 @@ src/lib/email/attachment-risk.ts	MACRO	immutable	constant set, never changed
 src/lib/email/html.ts	SAFE_AT_RULES	immutable	constant set, never changed
 src/lib/email/inbound-gate.ts	activeBodies	process	process-wide cap on unauthenticated /api/inbound bodies held in memory; shared by tenants by design
 src/lib/email/inbound-gate.ts	claimedMarkers	process	in-flight replay-marker claims, held for one request; the keys are HMAC signatures, so tenants cannot collide
+src/lib/email/outbound-ceiling.ts	locks	tenant	queue tail of the hourly-ceiling lock per kind of slot; TenantMap
 src/lib/email/outbound-outcome.ts	BEFORE_REQUEST_CODES	immutable	constant set, never changed
 src/lib/email/outbound-outcome.ts	CLOUDFLARE_FINAL_CODES	immutable	constant set, never changed
 src/lib/email/outbound-outcome.ts	SMTP_BEFORE_DATA	immutable	constant set, never changed

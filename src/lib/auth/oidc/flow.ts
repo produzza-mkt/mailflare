@@ -1,7 +1,7 @@
 import { getServerSecret } from "@/lib/security/server-secret";
 import { IdTokenError, validateIdToken } from "./id-token";
 import { exchangeCode, getProviderKeys, getProviderMetadata, OidcProviderError } from "./provider";
-import type { IdTokenClaims, OidcConfig, OidcErrorCode, OidcFlowState, OidcResult, OidcStepUpBinding } from "./types";
+import type { IdTokenClaims, OidcConfig, OidcErrorCode, OidcFlowState, OidcProviderMetadata, OidcResult, OidcStepUpBinding } from "./types";
 import { pkceChallenge, randomToken, readRequestCookie, serializeCookie, signValue, verifyValue } from "./utils";
 
 /**
@@ -104,17 +104,20 @@ export async function finishOidcFlow(config: OidcConfig, flow: OidcFlowState, pa
 	const state = params.get("state");
 	if (!state || !sameString(state, flow.state)) throw new OidcFlowError("invalid", "state mismatch");
 	// Fork (rc2 L5, B11): RFC 9207. When the response names its issuer (on success and on error), it must be
-	// exactly the discovered issuer, the same value the ID token's `iss` is held to. Absent is accepted.
+	// exactly the discovered issuer, the same value the ID token's `iss` is held to. Absent is accepted only from a
+	// provider whose discovery does not announce `authorization_response_iss_parameter_supported: true` (rc2 F1).
+	let discovered: OidcProviderMetadata;
+	try {
+		discovered = await getProviderMetadata(config);
+	} catch (error) {
+		console.warn(`OIDC sign-in refused: ${error instanceof Error ? error.message : "discovery failed"}`);
+		throw new OidcFlowError("unavailable", "discovery failed");
+	}
 	const responseIssuer = params.get("iss");
 	if (responseIssuer !== null) {
-		let issuer: string;
-		try {
-			issuer = (await getProviderMetadata(config)).issuer;
-		} catch (error) {
-			console.warn(`OIDC sign-in refused: ${error instanceof Error ? error.message : "discovery failed"}`);
-			throw new OidcFlowError("unavailable", "discovery failed");
-		}
-		if (params.getAll("iss").length !== 1 || !sameString(responseIssuer, issuer)) throw new OidcFlowError("invalid", "issuer mismatch");
+		if (params.getAll("iss").length !== 1 || !sameString(responseIssuer, discovered.issuer)) throw new OidcFlowError("invalid", "issuer mismatch");
+	} else if (discovered.authorization_response_iss_parameter_supported) {
+		throw new OidcFlowError("invalid", "issuer missing");
 	}
 	if (providerError) {
 		// Only the error code is kept; `error_description` is provider text and is never echoed.

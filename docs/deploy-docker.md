@@ -41,6 +41,7 @@ SMTP_URL=smtps://user:pass@smtp.example.com:465
 
 - Set `APP_URL` to the public address. Password-reset links, JMAP and passkeys depend on it (passkeys also work over a direct HTTPS connection).
 - Forward WebSocket upgrades for `/api/realtime`.
+- `/api/inbound` holds each request body in memory before its signature is checked, up to `INBOUND_MAX_UNAUTH_BODIES` at once. That cap only bounds memory: slow uploads could hold every slot and starve the relay. The proxy (Traefik) must buffer request bodies for this path before passing them on, and limit requests in flight on it; the cap depends on that.
 - Set `TRUST_PROXY=1`, or all users share one login rate limit.
 - **Leave `TRUST_PROXY` unset if the container is exposed directly.**
 - Calendar and contacts sync (CalDAV and CardDAV) needs it too: app passwords are refused over plain HTTP. Let `PROPFIND`, `PROPPATCH`, `REPORT` and `OPTIONS` through. See [Calendar and contacts sync](caldav-carddav.md).
@@ -77,6 +78,8 @@ Use one or both.
 | Cloudflare Email Routing relay | You keep MX records on Cloudflare |
 
 Resend and Amazon SES also work, per domain ([providers](providers.md)).
+
+> **Automatic replies.** They go out only for mail with a trusted authentication result: `Authentication-Results` from `mx.cloudflare.net` (the Cloudflare relay) or an SES verdict. A different relay in front of Mailflare leaves the automatic reply silent. (The built-in SMTP listener checks SPF, DKIM and DMARC itself, so it is not affected.) See [Deliverability](deliverability.md#automatic-replies-need-a-trusted-authentication-result).
 
 ### Built-in SMTP listener
 

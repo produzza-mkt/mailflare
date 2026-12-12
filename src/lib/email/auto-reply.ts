@@ -9,6 +9,7 @@ import { SuppressedRecipientError } from "@/lib/deliverability/suppression-utils
 import { newId } from "@/lib/ids";
 import type { MailboxAutoReplyInput } from "./auto-reply-types";
 import { hasListOrBulkPrecedence } from "@/lib/email/bulk-mail";
+import { organisationalDomain } from "@/lib/deliverability/org-domain";
 
 // One reply per sender per window. Four days matches the interval Dovecot's
 // vacation plugin commonly uses (:days 4).
@@ -21,9 +22,9 @@ export async function sendMailboxAutoReply(
 	const recipient = normalizeEmailAddress(input.fromAddress);
 	const deliveredAddress = normalizeEmailAddress(input.deliveredAddress);
 	if (!recipient.includes("@") || recipient === deliveredAddress || shouldSkipAutoReply(recipient, input.envelopeFrom, input.headers)) return;
-	// Fork rc2 (M7): a forged sender would only get backscatter. (Spam never reaches here: inbound.ts calls this for
-	// mail filed as "received" only.)
-	if (input.dmarc === "fail") return;
+	// Fork rc2 (M7, F2): a forged sender would only get backscatter, so only authenticated mail gets a reply. (Spam never
+	// reaches here: inbound.ts calls this for mail filed as "received" only.)
+	if (!isAuthenticated(input)) return;
 
 	const db = getDb(env);
 	const [mailbox] = await db
@@ -104,6 +105,25 @@ export async function sendMailboxAutoReply(
 			target: [autoReplyDeliveries.mailboxId, autoReplyDeliveries.recipient],
 			set: { sentAt: new Date() },
 		});
+}
+
+/**
+ * DMARC pass; with no DMARC verdict, SPF pass with the envelope sender aligned to the From domain (DKIM alone is not
+ * enough: the verdict does not say which domain signed). A DMARC fail, or no usable result, is not authenticated.
+ */
+function isAuthenticated(input: MailboxAutoReplyInput): boolean {
+	if (input.dmarc) return input.dmarc === "pass";
+	if (input.spf !== "pass") return false;
+	// Relaxed alignment, as DMARC does it: the same organisational domain from the Public Suffix List (rc2 F3). A public
+	// suffix, an address or an invalid name has none, so it never aligns.
+	const envelopeOrg = organisationalDomain(domainOf(input.envelopeFrom));
+	const fromOrg = organisationalDomain(domainOf(input.fromAddress));
+	return !!envelopeOrg && envelopeOrg === fromOrg;
+}
+
+function domainOf(address: string | null | undefined): string {
+	const normalized = normalizeEmailAddress(address ?? "");
+	return normalized.includes("@") ? normalized.slice(normalized.lastIndexOf("@") + 1) : "";
 }
 
 type AutoReplyWindow = {
