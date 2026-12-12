@@ -12,12 +12,15 @@ import { getLicenseEntitlements } from "@/lib/licenses/service";
 import { ensureMailboxDomainRouting, findAllDomainsMailboxFor } from "@/lib/mailboxes/domain-addresses";
 import { fail, ImportRequestError, json, ownerIds, readJson, str, targetMailbox, targetUser, type ImportContext } from "./context";
 import { findImportItem, saveImportItem, validSourceKey } from "./items";
+import { applyPrelink, prelinkSubjectTaken, readPrelink, subjectTaken } from "./prelink";
 
 /**
  * Fork (docs/import-api.md): the directory side of a migration. Accounts are created through the same
  * `createAccountResponse` the admin API, MCP and OIDC provisioning use (seats, licence, address conflicts, routing),
- * with a random password nobody is shown, as OIDC provisioning does: the person signs in through SSO, and their first
- * provider sign-in binds the account (docs/sso-oidc.md). Nothing here sends mail or notifies anyone.
+ * with a random password nobody is shown, as OIDC provisioning does: the person signs in through SSO. Since nobody can
+ * confirm that password at a first provider sign-in (docs/sso-oidc.md, "Binding"), the import pre-binds the account to
+ * the person's provider identity when it sends `oidcSubject` (rc2 P6, prelink.ts). Nothing here sends mail or notifies
+ * anyone.
  */
 
 function splitAddress(value: unknown): { localPart: string; hostname: string } {
@@ -81,10 +84,12 @@ export async function ensureDomain(ctx: ImportContext): Promise<Response> {
 }
 
 /**
- * POST /accounts `{ email, name?, useAllDomains?, sourceKey }`: the account with its personal mailbox. No usable password:
- * sign-in is through SSO. An existing account with this address is returned (and recorded under `sourceKey`).
- * The mailbox answers on its own domain only unless `useAllDomains: true` is sent (rc2, B8): with one admin holding
- * several companies' domains, `joao@a` must not also receive and send as `joao@b`.
+ * POST /accounts `{ email, name?, useAllDomains?, sourceKey, oidcSubject? }`: the account with its personal mailbox. No
+ * usable password: sign-in is through SSO. An existing account with this address is returned (and recorded under
+ * `sourceKey`). The mailbox answers on its own domain only unless `useAllDomains: true` is sent (rc2, B8): with one
+ * admin holding several companies' domains, `joao@a` must not also receive and send as `joao@b`.
+ * `oidcSubject` (rc2 P6, see prelink.ts) pre-binds the account to that provider identity, under the configured issuer;
+ * the answer then carries `oidcBound: true`. A refusal is a 4xx with a `code`, and a new account is not created.
  */
 export async function ensureAccount(ctx: ImportContext): Promise<Response> {
 	const body = await readJson(ctx.request);
@@ -92,6 +97,10 @@ export async function ensureAccount(ctx: ImportContext): Promise<Response> {
 	if (!sourceKey) return fail(400, "sourceKey is required");
 	const { localPart, hostname } = splitAddress(body.email);
 	const email = `${localPart}@${hostname}`;
+	const read = readPrelink(ctx.env, body);
+	if ("refusal" in read) return read.refusal;
+	const { prelink } = read;
+	const bound = prelink ? { oidcBound: true } : {};
 	const db = getDb(ctx.env);
 	const name = str(body.name, 100);
 	const existingUser = async () => {
@@ -103,12 +112,17 @@ export async function ensureAccount(ctx: ImportContext): Promise<Response> {
 	const found = await existingUser();
 	if (found) {
 		await targetUser(ctx, found.userId);
+		if (prelink) {
+			const refusal = await applyPrelink(ctx, prelink, found.userId, false);
+			if (refusal) return refusal;
+		}
 		await saveImportItem(ctx.env, { sourceKey, kind: "account", targetId: found.userId, userId: found.userId, credentialId: ctx.auth.credential.id });
-		return json({ ...found, created: false });
+		return json({ ...found, created: false, ...bound });
 	}
 	const domain = await ownedDomain(ctx, hostname);
 	if (!(await getLicenseEntitlements(ctx.env)).canManageAccounts) return fail(403, "This install's licence does not allow managing accounts");
 	if (!/^[a-zA-Z0-9._%-]{1,64}$/.test(localPart)) return fail(400, "The address cannot be used for an account (letters, digits, dot, dash, underscore, %)");
+	if (prelink && (await prelinkSubjectTaken(ctx.env, prelink))) return subjectTaken();
 	const actor = ctx.auth.actor;
 	const response = await createAccountResponse(ctx.env, { id: actor.id, canManageMailboxes: actor.canManageMailboxes, createdByUserId: actor.createdByUserId }, {
 		username: localPart,
@@ -120,7 +134,14 @@ export async function ensureAccount(ctx: ImportContext): Promise<Response> {
 	});
 	if (response.status !== 201) {
 		const again = response.status === 409 ? await existingUser() : null;
-		if (again) return json({ ...again, created: false });
+		if (again) {
+			if (prelink) {
+				await targetUser(ctx, again.userId);
+				const refusal = await applyPrelink(ctx, prelink, again.userId, false);
+				if (refusal) return refusal;
+			}
+			return json({ ...again, created: false, ...bound });
+		}
 		const detail = (await response.json().catch(() => null)) as { error?: unknown } | null;
 		return fail(response.status === 403 ? 403 : 409, typeof detail?.error === "string" ? detail.error : "Account could not be created");
 	}
@@ -130,7 +151,12 @@ export async function ensureAccount(ctx: ImportContext): Promise<Response> {
 	await saveImportItem(ctx.env, { sourceKey, kind: "account", targetId: created.userId, userId: created.userId, credentialId: ctx.auth.credential.id });
 	ctx.audit.targetUserId = created.userId;
 	ctx.audit.items = 1;
-	return json({ ...created, created: true }, 201);
+	if (prelink) {
+		// Only a race (another account took the identity since the check above) refuses here: the account exists unbound.
+		const refusal = await applyPrelink(ctx, prelink, created.userId, true);
+		if (refusal) return refusal;
+	}
+	return json({ ...created, created: true, ...bound }, 201);
 }
 
 /**

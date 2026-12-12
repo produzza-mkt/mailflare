@@ -55,6 +55,22 @@ export async function bindIdentity(env: CloudflareEnv, userId: string, issuer: s
 	}
 }
 
+/**
+ * Pre-binding by the operator before the person ever signs in through the provider (rc2 P6, import API; the same
+ * record the primary admin's `bind` leaves): `unmonitored`, no sign-in time, since there is no refresh token yet.
+ * True only when this call inserted the row; false when the account or the identity is already bound (the caller
+ * re-reads to tell a repeat of the same binding from a conflict). An existing row is never touched.
+ */
+export async function preBindIdentity(env: CloudflareEnv, userId: string, issuer: string, subject: string, now = new Date()): Promise<boolean> {
+	if (!issuer || !subject || issuer.length > 191 || subject.length > 191) return false;
+	try {
+		await getDb(env).insert(oidcIdentities).values({ userId, issuer, subject, state: "unmonitored", boundAt: now, lastSignInAt: null, lastOkAt: null });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 // ---- Refresh token storage ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
