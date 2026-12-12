@@ -19,7 +19,13 @@ const recipientListSchema = z
 	.union([z.string().max(5000), z.array(z.string().trim().min(3).max(500)).max(50)])
 	.transform((value) => (Array.isArray(value) ? value : splitEmailAddressList(value)))
 	.refine((list) => list.length <= 50, "A message can have at most 50 recipients per field")
-	.refine((list) => list.every((entry) => getEmailAddress(entry).includes("@")), "Enter valid email addresses");
+	.refine((list) => list.every((entry) => getEmailAddress(entry).includes("@")), "Enter valid email addresses")
+	// Fork rc2 (M5): one entry is one address. A list inside an entry would count as one recipient against the caps.
+	.refine((list) => list.every(isSingleAddressEntry), "Each recipient must be a single email address");
+
+function isSingleAddressEntry(entry: string): boolean {
+	return splitEmailAddressList(entry).length === 1 && !/\s/.test(getEmailAddress(entry));
+}
 
 const messageIdListSchema = z
 	.union([z.string().max(5000), z.array(z.string().max(998)).max(50)])

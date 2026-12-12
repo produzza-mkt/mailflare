@@ -26,6 +26,8 @@ import type { DomainRow } from "@/lib/domains/types";
 export const FALLBACK_PROVIDERS = ["resend", "ses"] as const;
 export type FallbackProvider = (typeof FALLBACK_PROVIDERS)[number];
 const FAILURES_TO_OPEN = 3;
+/** Failures count towards opening the breaker only when they are this close together (fork rc2, B10). */
+const FAILURE_WINDOW_MS = 10 * 60_000;
 const PROBE_MS = 3 * 60_000;
 
 type Db = ReturnType<typeof getDb>;
@@ -112,9 +114,13 @@ export function coolingMs(outcome: TemporaryOutcome, opens: number, now: number)
 }
 
 export async function noteBreakerFailure(env: CloudflareEnv, provider: string, outcome: TemporaryOutcome, now = Date.now()): Promise<void> {
+	// A refusal about one message's recipient (greylisting) is not the provider failing.
+	if (outcome.scope === "message") return;
 	const db = getDb(env);
 	const row = await breakerOf(db, provider);
-	const failures = (row?.failures ?? 0) + 1;
+	// Failures older than the window have aged out, unless the breaker is open (a failed probe reopens it at once).
+	const aged = !row?.openUntil && !!row && now - row.updatedAt.getTime() > FAILURE_WINDOW_MS;
+	const failures = (aged ? 0 : (row?.failures ?? 0)) + 1;
 	// A quota or account refusal concerns every message; a failed probe reopens at once.
 	const probing = !!row?.openUntil;
 	const opens = failures >= FAILURES_TO_OPEN || outcome.scope === "quota" || outcome.scope === "account" || probing;

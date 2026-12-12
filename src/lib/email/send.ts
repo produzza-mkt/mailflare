@@ -80,7 +80,8 @@ type PreparedDelivery = {
 };
 
 function toRecipientList(value: string | string[] | undefined): string[] {
-	const entries = Array.isArray(value) ? value : splitEmailAddressList(value);
+	// Fork rc2 (M5): every entry is split too, so an entry holding a list counts (and is capped) as its addresses.
+	const entries = (Array.isArray(value) ? value : [value]).flatMap((entry) => splitEmailAddressList(entry));
 	const seen = new Set<string>();
 	const result: string[] = [];
 	for (const entry of entries) {
@@ -114,7 +115,7 @@ export async function sendEmail(
 	await assertNoSuppressedRecipients(env, sender.fromAddr, [...to, ...cc, ...bcc]);
 	// Fork (docs/outbound-delivery.md): the hourly sending ceiling, per account and per tenant.
 	const jobId = newId("job");
-	await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length);
+	await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length, Date.now(), { automatic: input.automatic });
 	if (!input.automatic) await upsertContactsFromAddresses(env, input.userId, [...to, ...cc, ...bcc], "outbound");
 
 	const inReplyTo = normalizeMessageId(input.inReplyTo);
@@ -259,7 +260,7 @@ function noteDeliveryFailure(error: unknown, failure: DeliveryFailure | null): v
 	if (failure && error && typeof error === "object") deliveryFailures.set(error, failure);
 }
 
-async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, lease: Lease): Promise<DeliveryResult> {
+async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, lease: Lease, options: { recheckCeiling?: boolean } = {}): Promise<DeliveryResult> {
 	const { input, messageId, jobId, from, mailboxId, attachments } = delivery;
 	const { headers } = delivery;
 	const db = getDb(env);
@@ -303,6 +304,9 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, leas
 			if (to.length === 0) throw new Error("All recipients are on the suppression list");
 		}
 		const toAddr = joinEmailAddressList(to);
+		// Fork rc2 (M6): a message that waited (scheduled, undo window) took its slot back then; the hourly ceiling is
+		// checked again now, with the slot moved to this hour. A refusal fails the message like any pre-send failure.
+		if (options.recheckCeiling) await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length, Date.now(), { renew: true, automatic: input.automatic });
 		const primary = await getOutboundProviderConfig(env, from);
 		// Fork (docs/outbound-delivery.md): the primary, or the domain's secondary while the primary is kept out; a job
 		// that had an ambiguous attempt stays on that provider.
@@ -567,7 +571,7 @@ export async function sendScheduledMessageNow(env: CloudflareEnv, messageId: str
 	delivery.attachments = await hydrateOutboundAttachmentContents(env, await loadMessageAttachmentRefs(env, messageId));
 	const lease = await claimDeliveryJob(db, job.id, messageId, { from: ["queued"] });
 	if (!lease) return false;
-	await deliverEmail(env, delivery, lease);
+	await deliverEmail(env, delivery, lease, { recheckCeiling: true });
 	return true;
 }
 
@@ -621,7 +625,7 @@ export async function processOutboundQueue(
 		if (current?.status === "queued") await processOutboundQueue(env, payload);
 		return;
 	}
-	await deliverQueued(env, delivery, lease);
+	await deliverQueued(env, delivery, lease, { recheckCeiling: true });
 }
 
 /**
@@ -629,9 +633,9 @@ export async function processOutboundQueue(
  * and the queue's own retries would only find a job that is no longer waiting. When nothing could be recorded, the
  * lease runs out and the delivery sweep takes the job over.
  */
-async function deliverQueued(env: CloudflareEnv, delivery: PreparedDelivery, lease: Lease): Promise<void> {
+async function deliverQueued(env: CloudflareEnv, delivery: PreparedDelivery, lease: Lease, options: { recheckCeiling?: boolean } = {}): Promise<void> {
 	try {
-		await deliverEmail(env, delivery, lease);
+		await deliverEmail(env, delivery, lease, options);
 	} catch (error) {
 		console.error(`Outbound job ${delivery.jobId} failed`, error instanceof Error ? error.message : error);
 	}

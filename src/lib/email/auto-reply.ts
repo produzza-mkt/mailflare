@@ -4,6 +4,7 @@ import { autoReplyDeliveries, mailboxes } from "@/db/schema";
 import { formatEmailAddress, normalizeEmailAddress } from "@/lib/email/address";
 import { resolveInboundAddress } from "@/lib/email/routing";
 import { sendEmail } from "@/lib/email/send";
+import { OutboundCeilingError } from "@/lib/email/outbound-ceiling";
 import { SuppressedRecipientError } from "@/lib/deliverability/suppression-utils";
 import { newId } from "@/lib/ids";
 import type { MailboxAutoReplyInput } from "./auto-reply-types";
@@ -20,6 +21,9 @@ export async function sendMailboxAutoReply(
 	const recipient = normalizeEmailAddress(input.fromAddress);
 	const deliveredAddress = normalizeEmailAddress(input.deliveredAddress);
 	if (!recipient.includes("@") || recipient === deliveredAddress || shouldSkipAutoReply(recipient, input.envelopeFrom, input.headers)) return;
+	// Fork rc2 (M7): a forged sender would only get backscatter. (Spam never reaches here: inbound.ts calls this for
+	// mail filed as "received" only.)
+	if (input.dmarc === "fail") return;
 
 	const db = getDb(env);
 	const [mailbox] = await db
@@ -83,6 +87,8 @@ export async function sendMailboxAutoReply(
 	} catch (error) {
 		// The sender bounced or complained before: an out-of-office reply is not worth another bounce.
 		if (error instanceof SuppressedRecipientError) return;
+		// Fork rc2 (M7): the automatic quota is spent; drop the reply (nothing is queued, nothing is recorded).
+		if (error instanceof OutboundCeilingError) return;
 		throw error;
 	}
 
