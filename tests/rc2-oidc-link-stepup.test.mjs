@@ -236,3 +236,22 @@ test("pré-vínculo com grant real: step-up por senha do admin primário para o 
 	assert.equal(identityOf("paula")?.state, "unmonitored", "no refresh token until paula signs in");
 	assert.equal((await asAdmin({ action: "bind", userId: "paula", subject: "idp-paula", stepUpToken: again })).status, 409);
 });
+
+test("pré-vínculo recusado traz um code de máquina, e a recusa antes do step-up não gasta o grant (rc3-ui)", async () => {
+	setup();
+	const token = await passwordLogin("admin@example.com");
+	const stepUp = async (targetUserId) => (await (await app.passwordStepUp(post("/api/auth/step-up", { action: "admin.oidc_bind", targetUserId, password: PASSWORD }, { Authorization: `Bearer ${token}` }))).json()).stepUpToken;
+	const asAdmin = async (body) => {
+		const response = await app.adminOidcAccounts(post("/api/admin/oidc/accounts", body, { Authorization: `Bearer ${token}` }));
+		return { status: response.status, code: (await response.json()).code };
+	};
+	bind("carol", "idp-carol");
+	const grant = await stepUp("paula");
+	assert.deepEqual(await asAdmin({ action: "bind", userId: "ghost", subject: "idp-x", stepUpToken: grant }), { status: 404, code: "account_not_found" });
+	assert.deepEqual(await asAdmin({ action: "bind", userId: "carol", subject: "idp-x", stepUpToken: grant }), { status: 409, code: "already_linked" });
+	assert.deepEqual(await asAdmin({ action: "bind", userId: "paula", subject: "idp-carol", stepUpToken: grant }), { status: 409, code: "subject_taken" });
+	assert.deepEqual(await asAdmin({ action: "bind", userId: "paula", subject: "   ", stepUpToken: grant }), { status: 400, code: "invalid_subject" });
+	assert.deepEqual(await asAdmin({ action: "bind", userId: "paula", subject: "idp-paula", issuer: "https://other.test/", stepUpToken: grant }), { status: 400, code: "invalid_issuer" });
+	assert.deepEqual(await asAdmin({ action: "bind", userId: "paula", subject: "idp-paula" }), { status: 401, code: "verification_failed" });
+	assert.deepEqual(await asAdmin({ action: "bind", userId: "paula", subject: "idp-paula", stepUpToken: grant }), { status: 200, code: undefined }, "the refusals kept the grant");
+});

@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLogs, oidcIdentities, oidcLogoutJtis, oidcPendingLogins, oidcRefreshTokens, oidcRetiredSids, oidcSessions, sessions, users } from "@/db/schema";
+import { hasPasswordHash } from "@/lib/auth/password";
 import { getAccountSeatError } from "@/lib/licenses/seats";
 import { createAuditLog } from "@/lib/mailboxes/audit";
 import { getUserMailRevision } from "@/lib/realtime/revision";
@@ -522,7 +523,12 @@ export async function listOidcIdentities(env: CloudflareEnv) {
 }
 
 export type UncoveredReason = "unbound" | "unmonitored" | "no_refresh_token" | "primary_admin_exempt" | "offboarding_disabled";
-export type UncoveredAccount = { userId: string; email: string; isPrimaryAdmin: boolean; reason: UncoveredReason };
+/**
+ * `linked`: the account has a provider identity (whatever its state). `hasPassword`: it can sign in with a password,
+ * so a first provider sign-in can bind it by confirming that password; without one it needs a pre-binding by the
+ * primary admin (rc2 R1). Never the hash itself.
+ */
+export type UncoveredAccount = { userId: string; email: string; isPrimaryAdmin: boolean; reason: UncoveredReason; linked: boolean; hasPassword: boolean };
 
 /**
  * Fork (rc2 A2): the active accounts offboarding does not reach, by address. A deactivation at the provider changes
@@ -541,6 +547,7 @@ export async function listUncoveredAccounts(env: CloudflareEnv): Promise<Uncover
 			userId: users.id,
 			email: users.email,
 			isPrimaryAdmin: users.isPrimaryAdmin,
+			passwordHash: users.passwordHash,
 			state: oidcIdentities.state,
 			hasRefreshToken: sql<number>`case when ${oidcRefreshTokens.userId} is null then 0 else 1 end`,
 		})
@@ -558,7 +565,7 @@ export async function listUncoveredAccounts(env: CloudflareEnv): Promise<Uncover
 		else if (!row.state) reason = "unbound";
 		else if (row.state !== "active" && row.state !== "suspect") reason = "unmonitored";
 		else if (!Number(row.hasRefreshToken)) reason = "no_refresh_token";
-		if (reason) uncovered.push({ userId: row.userId, email: row.email, isPrimaryAdmin, reason });
+		if (reason) uncovered.push({ userId: row.userId, email: row.email, isPrimaryAdmin, reason, linked: !!row.state, hasPassword: hasPasswordHash(row.passwordHash) });
 	}
 	return uncovered;
 }
