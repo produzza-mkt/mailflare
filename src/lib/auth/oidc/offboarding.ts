@@ -120,7 +120,8 @@ export async function runOidcAccessChecks(env: CloudflareEnv, now = new Date()):
 		// rc2 M1: the hold counts only refusals already seen, and checks are staggered, so the first account checked after
 		// the provider lost every token could be suspended before the others were asked. Ask a sample of them first.
 		if ((await providerEvidence(env, settings, candidate.identity)) === "none") {
-			await checkSample(env, config, metadata, settings, candidate.identity, now);
+			// A run already stopped for a provider without answers does not ask anyone else.
+			if (!report.stopped) await checkSample(env, config, metadata, settings, candidate.identity, now);
 			if (await suspensionsHeld(env, settings, now)) {
 				report.held += 1;
 				continue;
@@ -283,7 +284,7 @@ async function providerEvidence(env: CloudflareEnv, settings: Settings, candidat
 
 /**
  * Checks now up to `EVIDENCE_SAMPLE` other monitored accounts not checked since the candidate's first refusal, oldest
- * check first, so the hold and the evidence can be judged again. A refusal found here only marks that account
+ * check first, so the hold and the evidence can be judged again. Stops at the first attempt without an answer. A refusal found here only marks that account
  * `suspect` (or counts towards its own confirmation at its next check): nobody is suspended from the sample.
  */
 async function checkSample(env: CloudflareEnv, config: OidcConfig, metadata: OidcProviderMetadata, settings: Settings, candidate: OidcIdentity, now: Date): Promise<void> {
@@ -302,7 +303,9 @@ async function checkSample(env: CloudflareEnv, config: OidcConfig, metadata: Oid
 		.limit(EVIDENCE_SAMPLE);
 	for (const { identity } of rows) {
 		if (!(await takeLease(env, identity.userId, now))) continue;
-		if ((await checkOne(env, config, metadata, identity, now)) === "misconfigured") return;
+		const result = await checkOne(env, config, metadata, identity, now);
+		// No answer (or a misconfigured client): the provider is not vouching for anything, stop asking.
+		if (result === "misconfigured" || result === "unknown") return;
 	}
 }
 

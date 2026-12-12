@@ -338,7 +338,7 @@ An unknown key id refetches the provider's keys at most once a minute.
 
 1. **At the provider: deactivate the user** (Authentik: **Directory → Users →** the user **→ Deactivate**), or delete them.
    - Deactivation is what ends their refresh tokens. Removing them from a group or application may not (see above).
-2. **Wait for Mailflare.** With back-channel logout on Authentik 2026.8 or later, this takes about two minutes; otherwise at most `OIDC_ACCESS_CHECK_MINUTES` + `OIDC_REVOCATION_GRACE_MINUTES` + 2 minutes (32 by default).
+2. **Wait for Mailflare.** With back-channel logout on Authentik 2026.8 or later, this takes about three minutes; otherwise at most `OIDC_ACCESS_CHECK_MINUTES` + `OIDC_REVOCATION_GRACE_MINUTES` + 2 minutes (32 by default).
    - The account appears as `suspended` in `GET /api/admin/oidc/accounts`, with an `auth.oidc_suspended` audit row.
 3. **If it must be immediate,** also disable the account in **Admin → Accounts**. That takes effect at once on every protocol (open IMAP and submission connections within 60 seconds).
 4. **If it does not happen,** check the listing:
@@ -371,6 +371,8 @@ Mailflare fetches the discovery document, the provider's keys and tokens from th
 | Wrong account | The account is bound to another provider identity (another `sub` or another issuer) than the one signing in. Unbind it if the provider changed (see [admin listing](#admin-listing-and-audit-trail)). |
 | Log: "the provider issued no refresh token" | Offboarding is on, but the provider did not issue a refresh token. In Authentik, add the `offline_access` scope mapping to the provider. |
 | Log: "OIDC offboarding is holding suspensions" | Many accounts were refused at once. Check the provider (see [When the provider is the problem](#when-the-provider-is-the-problem)). |
+| Log: "OIDC offboarding is holding a suspension: no other account was confirmed" | A refusal is confirmed, but no other account got an answer from the provider since. It is checked again at the next run; if it lasts, check the provider. |
+| Log: "... active accounts are not covered by offboarding" | Once a day: accounts a deactivation at the provider does not reach. See `uncovered` in `GET /api/admin/oidc/accounts` and disable them by hand when people leave. |
 | Log: "OIDC access check stopped: Refresh refused the client" | Client id or secret wrong, or the refresh grant not allowed for the client. Nobody is suspended for this. |
 
 ## Related

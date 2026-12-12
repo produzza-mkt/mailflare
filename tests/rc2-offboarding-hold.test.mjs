@@ -286,7 +286,8 @@ test("amostra sem resposta não é evidência: ninguém é suspenso nessa execu�
 	provider.silent.add("sub-bob");
 	provider.silent.add("sub-carol");
 	const report = await run(minutes(t1, 2));
-	assert.equal(provider.calls.get("sub-bob"), 2, "bob was asked");
+	const asked = ["sub-bob", "sub-carol"].filter((sub) => provider.calls.get(sub) === 2);
+	assert.equal(asked.length, 1, "the sample stops at the first attempt without an answer");
 	assert.equal(report.suspended, 0);
 	assert.equal(tenant.user("alice").disabled, 0);
 	assert.equal(tenant.identity("alice").state, "suspect");
@@ -295,6 +296,8 @@ test("amostra sem resposta não é evidência: ninguém é suspenso nessa execu�
 test("uma conta monitorada só: vale a regra de antes (suspende sem amostra)", async () => {
 	setup({ OIDC_REVOCATION_GRACE_MINUTES: "0" });
 	await signInAt("alice");
+	// The exempt primary admin is bound but not monitored: it is not "another account" (and is never asked).
+	await signInAt("admin");
 	const t0 = new Date();
 	await run(t0);
 	provider.deactivate("sub-alice");
@@ -302,6 +305,7 @@ test("uma conta monitorada só: vale a regra de antes (suspende sem amostra)", a
 	const report = await run(minutes(t0, 22));
 	assert.equal(report.suspended, 1);
 	assert.equal(tenant.user("alice").disabled, 1);
+	assert.equal(provider.calls.get("sub-admin") ?? 0, 0);
 });
 
 test("corroborated com uma recusa só: não suspende; a segunda checagem, logo depois, suspende", async () => {
@@ -336,6 +340,9 @@ async function suspendAlice() {
 	const report = await run(minutes(t0, 22));
 	assert.equal(report.suspended, 1);
 	assert.equal(tenant.user("alice").disabled, 1);
+	// bob was confirmed by the scheduled check at the same instant as alice's first refusal (stored by the app, not by
+	// this test): that is not "after", so he was asked once more on the spot.
+	assert.equal(provider.calls.get("sub-bob"), 3);
 	return t0;
 }
 
