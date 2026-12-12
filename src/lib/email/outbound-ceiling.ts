@@ -1,4 +1,4 @@
-import { and, count, eq, gt, like, lt, lte, ne, notLike, or, sum } from "drizzle-orm";
+import { and, count, eq, gt, like, lt, ne, notLike, sum } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { outboundSends, users } from "@/db/schema";
@@ -69,9 +69,10 @@ export class OutboundCeilingError extends Error {
  *
  * Two checks keep the ceiling under concurrency (it used to count and then insert, so parallel sends all passed):
  * the window is counted before the slot is stored (sequential sends see each other exactly), then the slot is
- * stored and the window counted again up to and including this slot, in the order the slots were taken, ties
- * broken by id (sends racing each other see every slot ahead of them, so only the ceiling's worth keeps its slot).
- * A send refused by the second check gives its slot back. `renew` replaces the slot a message took when it was
+ * stored and the window counted again, every slot in it, this one included and also those stored after it (rc2 F2:
+ * counting only the slots ahead in time order let a send that stored late slip in beside one that had already passed).
+ * Sends racing each other may then all refuse each other, which is the safe side; a send refused by the second check
+ * gives its slot back. `renew` replaces the slot a message took when it was
  * scheduled with one at the current time, for the check made when it falls due. `automatic` takes the slot from the
  * automatic quota instead (never counted in the account's or the instance's, never alerting the admins).
  */
@@ -88,9 +89,9 @@ export async function takeSendingSlot(env: CloudflareEnv, userId: string, slotId
 	const inWindow = and(kind, gt(outboundSends.createdAt, since), ne(outboundSends.id, slot));
 	await enforceCeilings(env, limits, userId, now, inWindow, { messages: 1, recipients }, automatic);
 	await db.insert(outboundSends).values({ id: slot, userId, recipients, createdAt: new Date(now) }).onConflictDoNothing();
-	const upToMine = and(kind, gt(outboundSends.createdAt, since), or(lt(outboundSends.createdAt, new Date(now)), and(eq(outboundSends.createdAt, new Date(now)), lte(outboundSends.id, slot))));
+	const wholeWindow = and(kind, gt(outboundSends.createdAt, since));
 	try {
-		await enforceCeilings(env, limits, userId, now, upToMine, { messages: 0, recipients: 0 }, automatic);
+		await enforceCeilings(env, limits, userId, now, wholeWindow, { messages: 0, recipients: 0 }, automatic);
 	} catch (error) {
 		await db.delete(outboundSends).where(eq(outboundSends.id, slot)).catch((cause) => console.error("Releasing the sending slot failed", cause));
 		throw error;
