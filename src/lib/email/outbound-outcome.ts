@@ -18,7 +18,7 @@ export type ProviderOutcome =
 		kind: "temporary";
 		reason: string;
 		code?: string;
-		/** Rate limit, quota, account (suspended, paused, bad credentials) or outage; feeds the circuit breaker. */
+		/** Rate limit, quota, account (suspended, paused, bad credentials) or outage feed the circuit breaker; "message" (one recipient's 4xx) does not. */
 		scope: OutcomeScope;
 		retryAfterMs?: number;
 		/** When the provider's quota resets, if it says or the quota is calendar based. */
@@ -145,6 +145,9 @@ export function classifyProviderError(error: unknown, now = Date.now()): Provide
 	if (typeof responseCode === "number" && responseCode >= 400) {
 		if (codeText === "EAUTH") return { kind: "temporary", reason, code: codeText, scope: "account" };
 		if (responseCode >= 500) return { kind: "permanent", reason, code: String(responseCode) };
+		// Fork rc2 (B10): a 4xx to one recipient (greylisting, mailbox busy) says nothing about the relay: the message is
+		// retried, the provider's circuit breaker is not told. 421 (service not available) is about the relay.
+		if (typeof command === "string" && command.toUpperCase() === "RCPT TO" && responseCode !== 421) return { kind: "temporary", reason, code: String(responseCode), scope: "message" };
 		return { kind: "temporary", reason, code: String(responseCode), scope: responseCode === 452 || responseCode === 451 ? "rate" : "outage" };
 	}
 	// An SMTP relay did not answer: before the message data it never had the message.
