@@ -8,7 +8,6 @@ import { isOidcEnabled, readOffboardingSettings, readOidcConfig } from "./config
 import { deleteRefreshToken, findIdentityBySubject, readRefreshToken, rotateRefreshToken, type OidcIdentity } from "./identities";
 import { getProviderMetadata, refreshGrant } from "./provider";
 import type { OidcConfig, OidcProviderMetadata } from "./types";
-import { rc2h, rc2log } from "./rc2-debug";
 
 /**
  * Fork: offboarding through the OpenID Connect provider (docs/sso-oidc.md, "Offboarding").
@@ -320,7 +319,6 @@ async function reconcileAdminReinstatements(env: CloudflareEnv, now: Date): Prom
  */
 export async function applyBackchannelLogout(env: CloudflareEnv, claims: { iss: string; sub?: string; sid?: string }, now = new Date()): Promise<void> {
 	const bound = claims.sub ? await findIdentityBySubject(env, claims.iss, claims.sub) : null;
-	rc2log("bcl.enter", { sid: rc2h(claims.sid), hasSub: Boolean(claims.sub), bound: Boolean(bound) });
 	if (claims.sub && !bound && !claims.sid) return;
 	let rows: { sessionId: string; userId: string; stepUpUntil?: Date | null }[] = [];
 	let heldBack = 0;
@@ -328,7 +326,6 @@ export async function applyBackchannelLogout(env: CloudflareEnv, claims: { iss: 
 		const found = await db(env).select({ sessionId: oidcSessions.sessionId, userId: oidcSessions.userId, stepUpUntil: oidcSessions.stepUpUntil }).from(oidcSessions).where(eq(oidcSessions.sid, claims.sid));
 		// With both claims, both must name the same account.
 		rows = claims.sub ? (bound ? found.filter((row) => row.userId === bound.userId) : []) : found;
-		rc2log("bcl.bySid", { found: found.length, sameAccount: rows.length, rows: rows.map((row) => ({ session: rc2h(row.sessionId), stepUpUntil: row.stepUpUntil?.toISOString() ?? null })) });
 		// A session with a step-up pending keeps living: the provider ended its old session on purpose.
 		const pending = rows.filter((row) => row.stepUpUntil && row.stepUpUntil.getTime() > now.getTime());
 		if (pending.length > 0) {
@@ -342,12 +339,9 @@ export async function applyBackchannelLogout(env: CloudflareEnv, claims: { iss: 
 		}
 	}
 	// The sub-wide fallback is for tokens without a (known) `sid`; a held-back logout is not an unknown one.
-	let rc2Fallback = false;
 	if (rows.length === 0 && heldBack === 0 && bound) {
 		rows = await db(env).select({ sessionId: oidcSessions.sessionId, userId: oidcSessions.userId }).from(oidcSessions).where(eq(oidcSessions.userId, bound.userId));
-		rc2Fallback = true;
 	}
-	rc2log("bcl.apply", { heldBack, fallback: rc2Fallback, deleting: rows.map((row) => rc2h(row.sessionId)) });
 	const userIds = new Set(rows.map((row) => row.userId));
 	if (bound && !(heldBack > 0 && rows.length === 0)) userIds.add(bound.userId);
 	for (let index = 0; index < rows.length; index += 90) {

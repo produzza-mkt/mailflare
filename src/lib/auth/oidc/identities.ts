@@ -4,7 +4,6 @@ import { oidcIdentities, oidcRefreshTokens, oidcSessions, sessions } from "@/db/
 import { hashSessionToken } from "@/lib/auth/session";
 import { getServerSecret } from "@/lib/security/server-secret";
 import { base64UrlDecode } from "./utils";
-import { rc2h, rc2log } from "./rc2-debug";
 
 /**
  * Fork: the binding between an account and its provider identity (issuer + `sub`), and what the offboarding access
@@ -143,7 +142,6 @@ export async function deleteRefreshToken(env: CloudflareEnv, userId: string): Pr
 export async function recordOidcSession(env: CloudflareEnv, userId: string, sessionToken: string, sid: unknown): Promise<void> {
 	const db = getDb(env);
 	const [session] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.tokenHash, await hashSessionToken(sessionToken))).limit(1);
-	rc2log("recordOidcSession", { sessionFound: Boolean(session), session: rc2h(session?.id), sid: rc2h(sid), sidType: typeof sid });
 	if (!session) return;
 	const value = typeof sid === "string" && sid.length > 0 && sid.length <= 191 ? sid : null;
 	await db.insert(oidcSessions).values({ sessionId: session.id, userId, sid: value }).onConflictDoUpdate({ target: oidcSessions.sessionId, set: { sid: value } });
@@ -160,8 +158,7 @@ export const STEP_UP_LOGOUT_WINDOW_MS = 10 * 60_000;
  */
 export async function markStepUpPending(env: CloudflareEnv, sessionHash: string, now = new Date()): Promise<boolean> {
 	const db = getDb(env);
-	const [session] = await db.select({ id: sessions.id, deferred: oidcSessions.logoutDeferredAt, oidcRow: oidcSessions.sessionId, oidcSid: oidcSessions.sid }).from(sessions).leftJoin(oidcSessions, eq(oidcSessions.sessionId, sessions.id)).where(eq(sessions.tokenHash, sessionHash)).limit(1);
-	rc2log("markStepUpPending.enter", { sessionFound: Boolean(session), session: rc2h(session?.id), hasOidcRow: Boolean(session?.oidcRow), storedSid: rc2h(session?.oidcSid), deferred: Boolean(session?.deferred) });
+	const [session] = await db.select({ id: sessions.id, deferred: oidcSessions.logoutDeferredAt }).from(sessions).leftJoin(oidcSessions, eq(oidcSessions.sessionId, sessions.id)).where(eq(sessions.tokenHash, sessionHash)).limit(1);
 	if (!session) return true;
 	// A logout already held back for this session is applied, never cleared or pushed out by a new step-up: otherwise a
 	// session the provider ended could stay alive by starting step-up after step-up.
@@ -170,8 +167,6 @@ export async function markStepUpPending(env: CloudflareEnv, sessionHash: string,
 		return false;
 	}
 	await db.update(oidcSessions).set({ stepUpUntil: new Date(now.getTime() + STEP_UP_LOGOUT_WINDOW_MS) }).where(eq(oidcSessions.sessionId, session.id));
-	const [after] = await db.select({ stepUpUntil: oidcSessions.stepUpUntil }).from(oidcSessions).where(eq(oidcSessions.sessionId, session.id)).limit(1);
-	rc2log("markStepUpPending.done", { session: rc2h(session.id), rowAfter: Boolean(after), stepUpUntil: after?.stepUpUntil?.toISOString() ?? null });
 	return true;
 }
 
@@ -182,7 +177,6 @@ export async function markStepUpPending(env: CloudflareEnv, sessionHash: string,
 export async function finishStepUpSession(env: CloudflareEnv, sessionHash: string, sid: unknown): Promise<void> {
 	const db = getDb(env);
 	const [session] = await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.tokenHash, sessionHash)).limit(1);
-	rc2log("finishStepUpSession", { sessionFound: Boolean(session), session: rc2h(session?.id), newSid: rc2h(sid) });
 	if (!session) return;
 	const value = typeof sid === "string" && sid.length > 0 && sid.length <= 191 ? sid : null;
 	await db.update(oidcSessions).set({ sid: value, stepUpUntil: null, logoutDeferredAt: null }).where(eq(oidcSessions.sessionId, session.id));
@@ -195,7 +189,6 @@ export async function finishStepUpSession(env: CloudflareEnv, sessionHash: strin
 export async function abandonStepUpSession(env: CloudflareEnv, sessionHash: string): Promise<boolean> {
 	const db = getDb(env);
 	const [session] = await db.select({ id: sessions.id, deferred: oidcSessions.logoutDeferredAt }).from(sessions).innerJoin(oidcSessions, eq(oidcSessions.sessionId, sessions.id)).where(eq(sessions.tokenHash, sessionHash)).limit(1);
-	rc2log("abandonStepUpSession", { sessionFound: Boolean(session), session: rc2h(session?.id), deferred: Boolean(session?.deferred) });
 	if (!session) return false;
 	if (session.deferred) {
 		await db.delete(sessions).where(eq(sessions.id, session.id));
