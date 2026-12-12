@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, ne } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, ne } from "drizzle-orm";
 import { newId } from "@/lib/ids";
 import { getDb } from "@/db";
 import { agentSendApprovals, apiKeys, sessions, users } from "@/db/schema";
@@ -40,13 +40,14 @@ export async function getUserFromSession(
 ): Promise<typeof users.$inferSelect | null> {
 	if (!token) return null;
 	// Read the session and current account together on the primary so revocation and
-	// account changes are visible immediately.
+	// account changes are visible immediately. Fork (rc2 L4): a disabled or deleted
+	// account resolves no session, whoever calls this.
 	const db = getDb({ DB: env.DB_PRIMARY ?? env.DB });
 	const tokenHash = await hashSessionToken(token);
 	const [result] = await db.select({ user: users })
 		.from(sessions)
 		.innerJoin(users, eq(users.id, sessions.userId))
-		.where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, new Date())))
+		.where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, new Date()), eq(users.disabled, false), isNull(users.deletedAt)))
 		.limit(1);
 	return result?.user ?? null;
 }
