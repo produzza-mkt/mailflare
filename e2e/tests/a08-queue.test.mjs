@@ -74,7 +74,8 @@ async function round(kind, { sends = 30, inbound = 60, killAfterMs = 20000 }) {
 	}
 	const sendResults = await sendsDone;
 	await inboundRun.done;
-	const seed = JSON.parse(inboundRun.output().trim().split("\n").at(-1) || "{}");
+	// The seeder can print a connection error after its JSON summary when the app stops under it: take the last line that parses.
+	const seed = inboundRun.output().trim().split("\n").reverse().map((line) => { try { return JSON.parse(line); } catch { return null; } }).find((value) => value && typeof value === "object") ?? {};
 	await toxi("DELETE", "/proxies/sink/toxics/slow");
 	compose(["up", "-d", "--no-deps", "app"]);
 	await waitFor(async () => (await (await import("../lib/stack.mjs")).rawHttp({ path: "/api/setup/status" }).catch(() => null))?.status === 200, 120_000, "app back");
