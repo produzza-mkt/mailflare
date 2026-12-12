@@ -188,6 +188,18 @@ test("literal gotejado é cortado e devolve o orçamento: an APPEND literal belo
 	assert.equal((await other.cmd("NOOP")).status, "OK", "other sessions go on");
 });
 
+test("a literal sent in full whose line end is held back is cut off too, and its share is given back", async (t) => {
+	assert.ok(m.ImapServer, "the IMAP server builds");
+	const w = await imapWorld(t, { maxMessageSize: 1000, appendBudget: 60_000, timeouts: { literalGraceMs: 300, literalCheckMs: 50 } });
+	const key = await w.addKey({ id: "k1" });
+	const client = await w.open("me@example.test", key);
+	client.write("a1 APPEND INBOX {1000}\r\n");
+	await client.expect("+ Ready\r\n");
+	client.write("x".repeat(1000));
+	assert.equal(await closedWithin(client, 3000), true, "the client that never ends the command line is cut off");
+	assert.equal(await until(() => w.server.appendBytesInFlight === 0), true, "its share of the budget is given back");
+});
+
 test("one user cannot hold the whole APPEND budget: past the user's share the next literal is busy, another user still fits", async (t) => {
 	assert.ok(m.ImapServer, "the IMAP server builds");
 	const w = await imapWorld(t, { maxMessageSize: 1000, appendBudget: 24_000 });
