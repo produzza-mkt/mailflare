@@ -41,6 +41,7 @@ SMTP_URL=smtps://user:pass@smtp.example.com:465
 
 - Set `APP_URL` to the public address. Password-reset links, JMAP and passkeys depend on it (passkeys also work over a direct HTTPS connection).
 - Forward WebSocket upgrades for `/api/realtime`.
+- `/api/inbound` holds each request body in memory before its signature is checked, up to `INBOUND_MAX_UNAUTH_BODIES` at once. That cap only bounds memory: slow uploads could hold every slot and starve the relay. The proxy (Traefik) must buffer request bodies for this path before passing them on, and limit requests in flight on it; the cap depends on that.
 - Set `TRUST_PROXY=1`, or all users share one login rate limit.
 - **Leave `TRUST_PROXY` unset if the container is exposed directly.**
 - Calendar and contacts sync (CalDAV and CardDAV) needs it too: app passwords are refused over plain HTTP. Let `PROPFIND`, `PROPPATCH`, `REPORT` and `OPTIONS` through. See [Calendar and contacts sync](caldav-carddav.md).

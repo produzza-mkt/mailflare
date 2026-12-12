@@ -135,7 +135,7 @@ test("delivery time: record mode leaves recipients alone", async (t) => {
 test("auto-replies to a suppressed sender are skipped without an error", async (t) => {
 	const { env, sent, suppress, raw } = await createFixture(t, "enforce");
 	raw.prepare("UPDATE mailboxes SET auto_reply_enabled = 1, auto_reply_body = 'Away' WHERE id = 'mb1'").run();
-	const base = { mailboxId: "mb1", userId: "u1", deliveredAddress: "kevin@example.com", fromAddress: "anna@example.org" };
+	const base = { mailboxId: "mb1", userId: "u1", deliveredAddress: "kevin@example.com", fromAddress: "anna@example.org", dmarc: "pass" };
 	suppress("anna@example.org");
 	await sendMailboxAutoReply(env, base);
 	assert.equal(sent.length, 0);

@@ -56,6 +56,16 @@ Upstream's own child tables are in exactly the same position: `message_attachmen
 - `9007_oidc_step_up_sessions.sql`: creates `oidc_retired_sids` (provider session ids retired by a step-up) and `oidc_pending_logins` (provider sign-ins waiting for the account's own second step), with their indexes.
 - `9009_import_authz.sql`: adds `allowed_ips` to `import_credentials`, and rebuilds `import_items` with the composite primary key `(user_id, kind, source_key)`.
 
+## Not verified on PostgreSQL or MySQL (rc2)
+
+The rc2 code was run and tested on SQLite only, which is what the deployment uses. These paths were not verified on PostgreSQL or MySQL:
+
+- the comparison of the evidence's time in whole seconds in `src/lib/auth/oidc/offboarding.ts`;
+- `.onConflictDoNothing().returning()` (a conflict returns no row; the dialects differ in how they report it);
+- the new `.returning()` calls.
+
+Check them on the target dialect before running the fork on one.
+
 ## Adding a fork migration
 
 1. Change `src/db/schema/index.ts` as usual (one schema for the three dialects).
