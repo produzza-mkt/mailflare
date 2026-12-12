@@ -1207,6 +1207,18 @@
       ]
     },
     {
+      "name": "9009_import_authz.sql",
+      "statements": [
+        "ALTER TABLE `import_credentials` ADD `allowed_ips` text;",
+        "CREATE TABLE `import_items_new` (\n\t`source_key` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`target_id` text NOT NULL,\n\t`user_id` text NOT NULL,\n\t`bytes` integer DEFAULT 0 NOT NULL,\n\t`credential_id` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tPRIMARY KEY(`user_id`, `kind`, `source_key`)\n);",
+        "INSERT INTO `import_items_new` (`source_key`, `kind`, `target_id`, `user_id`, `bytes`, `credential_id`, `created_at`, `updated_at`) SELECT `source_key`, `kind`, `target_id`, coalesce(`user_id`, ''), `bytes`, `credential_id`, `created_at`, `updated_at` FROM `import_items`;",
+        "DROP TABLE `import_items`;",
+        "ALTER TABLE `import_items_new` RENAME TO `import_items`;",
+        "CREATE INDEX `import_items_user_kind_idx` ON `import_items` (`user_id`,`kind`);",
+        "CREATE INDEX `import_items_target_idx` ON `import_items` (`target_id`);"
+      ]
+    },
+    {
       "name": "9010_outbound_delivery.sql",
       "statements": [
         "CREATE TABLE `outbound_delivery` (\n\t`job_id` text PRIMARY KEY NOT NULL,\n\t`message_id` text,\n\t`state` text DEFAULT 'pending' NOT NULL,\n\t`attempts` integer DEFAULT 0 NOT NULL,\n\t`first_attempt_at` integer,\n\t`next_attempt_at` integer,\n\t`deadline_at` integer,\n\t`lease_owner` text,\n\t`lease_expires_at` integer,\n\t`call_started_at` integer,\n\t`ambiguous_since` integer,\n\t`ambiguous_provider` text,\n\t`last_outcome` text,\n\t`last_error` text,\n\t`provider` text,\n\t`rfc_message_id` text,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`job_id`) REFERENCES `outbound_jobs`(`id`) ON UPDATE no action ON DELETE cascade\n);",

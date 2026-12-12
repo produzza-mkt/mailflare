@@ -37,7 +37,7 @@ export async function ensureDriveFolder(ctx: ImportContext): Promise<Response> {
 	const sourceKey = validSourceKey(body.sourceKey);
 	if (!sourceKey) return fail(400, "sourceKey is required");
 	const owner = await targetUser(ctx, body.ownerId);
-	const known = await findImportItem(ctx.env, sourceKey);
+	const known = await findImportItem(ctx.env, { userId: owner.id, kind: "drive_folder", sourceKey });
 	if (known) return json({ itemId: known.targetId, created: false });
 	const name = normalizeDriveName(body.name);
 	if (!name) return fail(400, "name is required");
@@ -65,7 +65,7 @@ export async function uploadDriveFile(ctx: ImportContext): Promise<Response> {
 	const sourceKey = validSourceKey(params.get("sourceKey"));
 	if (!sourceKey) return fail(400, "sourceKey is required");
 	const owner = await targetUser(ctx, params.get("ownerId"));
-	const known = await findImportItem(ctx.env, sourceKey);
+	const known = await findImportItem(ctx.env, { userId: owner.id, kind: "drive_file", sourceKey });
 	if (known) {
 		await ctx.request.body?.cancel().catch(() => undefined);
 		return json({ itemId: known.targetId, size: known.bytes, created: false });

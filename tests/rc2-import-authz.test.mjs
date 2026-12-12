@@ -78,7 +78,7 @@ test("A3: forwarding externo é recusado (conta e filtro), com código próprio,
 	const other = await call(env, secret, "POST", "forwarding", { json: { userId: "bob", address: "x@other.org" } });
 	assert.equal(other.status, 422);
 	// A filter that forwards outside is the same hole.
-	const filter = await call(env, secret, "POST", "filters", { json: { mailboxId: "mb-bob", sourceKey: "gmail:bob:filter:1", matchField: "from", matchOperator: "contains", matchValue: "bank", destination: "forward", forwardTo: "spy@gmail.com", keepCopy: true } });
+	const filter = await call(env, secret, "POST", "filters", { json: { mailboxId: "mb-bob", sourceKey: "gmail:bob:filter:1", matchField: "email", matchOperator: "contains", matchValue: "bank", destination: "forward", forwardTo: "spy@gmail.com", keepCopy: true } });
 	assert.equal(filter.status, 422);
 	assert.equal((await filter.json()).code, "external_forwarding_refused");
 	assert.equal(sqlite.prepare("select count(*) n from routing_rules").get().n, 0);
@@ -101,7 +101,7 @@ test("A3: forwarding interno grava audit log e sobe a versão de segurança da c
 	assert.equal(JSON.parse(row.metadata).credentialId, cred.id);
 	// The other settings writes are audited as well.
 	assert.equal((await call(env, secret, "POST", "mailbox-settings", { json: { mailboxId: "mb-bob", signature: "Bob" } })).status, 200);
-	assert.equal((await call(env, secret, "POST", "filters", { json: { mailboxId: "mb-bob", sourceKey: "gmail:bob:filter:2", matchField: "from", matchOperator: "contains", matchValue: "boss", destination: "forward", forwardTo: "admin@example.com" } })).status, 201);
+	assert.equal((await call(env, secret, "POST", "filters", { json: { mailboxId: "mb-bob", sourceKey: "gmail:bob:filter:2", matchField: "email", matchOperator: "contains", matchValue: "boss", destination: "forward", forwardTo: "admin@example.com" } })).status, 201);
 	const actions = sqlite.prepare("select action from audit_logs where target_user_id = 'bob' order by action").all().map((r) => r.action);
 	assert.deepEqual(actions, ["import.filter_created", "import.forwarding_changed", "import.mailbox_settings_changed"]);
 });

@@ -83,6 +83,8 @@ export async function ensureDomain(ctx: ImportContext): Promise<Response> {
 /**
  * POST /accounts `{ email, name?, useAllDomains?, sourceKey }`: the account with its personal mailbox. No usable password:
  * sign-in is through SSO. An existing account with this address is returned (and recorded under `sourceKey`).
+ * The mailbox answers on its own domain only unless `useAllDomains: true` is sent (rc2, B8): with one admin holding
+ * several companies' domains, `joao@a` must not also receive and send as `joao@b`.
  */
 export async function ensureAccount(ctx: ImportContext): Promise<Response> {
 	const body = await readJson(ctx.request);
@@ -113,7 +115,7 @@ export async function ensureAccount(ctx: ImportContext): Promise<Response> {
 		domainId: domain.id,
 		password: randomToken(32),
 		role: "user",
-		useAllDomains: body.useAllDomains !== false,
+		useAllDomains: body.useAllDomains === true,
 		aliases: [],
 	});
 	if (response.status !== 201) {
@@ -167,12 +169,15 @@ export async function ensureAlias(ctx: ImportContext): Promise<Response> {
 	return json({ aliasId: id, created: true }, 201);
 }
 
-/** POST /shared-mailboxes `{ address, displayName?, sourceKey }`: a shared inbox owned by the issuing admin (Team licence), for a group or list. */
+/**
+ * POST /shared-mailboxes `{ address, displayName?, useAllDomains?, sourceKey }`: a shared inbox owned by the issuing admin
+ * (Team licence), for a group or list. Like an account, on its own domain only unless `useAllDomains: true` is sent.
+ */
 export async function ensureSharedMailbox(ctx: ImportContext): Promise<Response> {
 	const body = await readJson(ctx.request);
 	const sourceKey = validSourceKey(body.sourceKey);
 	if (!sourceKey) return fail(400, "sourceKey is required");
-	const known = await findImportItem(ctx.env, sourceKey);
+	const known = await findImportItem(ctx.env, { userId: ctx.auth.actor.id, kind: "shared_mailbox", sourceKey });
 	if (known) return json({ mailboxId: known.targetId, created: false });
 	const { localPart: rawLocal, hostname } = splitAddress(body.address);
 	const domain = await ownedDomain(ctx, hostname);
@@ -192,9 +197,10 @@ export async function ensureSharedMailbox(ctx: ImportContext): Promise<Response>
 	if (same || aliases.some((row) => normalizeRecipientLocalPart(row.localPart) === normalized)) return fail(409, "The address is already used by a mailbox or alias");
 	if (await isReportAddressReserved(ctx.env, domain.id, localPart)) return fail(409, "This address is reserved for DMARC reports");
 	const id = newId("mbx");
-	await db.insert(mailboxes).values({ id, userId: ctx.auth.actor.id, domainId: domain.id, localPart, displayName: str(body.displayName, 100) ?? localPart, type: "shared" });
+	const useAllDomains = body.useAllDomains === true;
+	await db.insert(mailboxes).values({ id, userId: ctx.auth.actor.id, domainId: domain.id, localPart, displayName: str(body.displayName, 100) ?? localPart, type: "shared", useAllDomains });
 	try {
-		await ensureMailboxDomainRouting(ctx.env, db, { id, domainId: domain.id, localPart, useAllDomains: true });
+		await ensureMailboxDomainRouting(ctx.env, db, { id, domainId: domain.id, localPart, useAllDomains });
 	} catch (error) {
 		await db.delete(mailboxes).where(eq(mailboxes.id, id));
 		return fail(502, error instanceof Error ? error.message : "Routing rule could not be created");

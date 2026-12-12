@@ -1,18 +1,41 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { mailboxes, routingRules, users } from "@/db/schema";
+import { domains, mailboxes, routingRules, users } from "@/db/schema";
 import { resolveRuleTarget } from "@/app/api/routing-rules/utils";
+import { bumpSecurityVersion } from "@/lib/auth/webauthn/grants";
+import { getEmailAddress } from "@/lib/email/address";
 import { newId } from "@/lib/ids";
 import { getLicenseEntitlements } from "@/lib/licenses/service";
+import { createAuditLog } from "@/lib/mailboxes/audit";
 import { routingRuleSchema } from "@/lib/validators";
-import { fail, json, readJson, targetMailbox, targetUser, type ImportContext } from "./context";
+import { fail, json, ownerIds, readJson, targetMailbox, targetUser, type ImportContext } from "./context";
 import { findImportItem, saveImportItem, validSourceKey } from "./items";
 
 /**
  * Fork (docs/import-api.md): mailbox settings carried over from the source: signature, vacation responder, account
  * forwarding and filters. They take effect for mail that arrives after the cut-over; imported messages never pass
  * through them.
+ *
+ * rc2 (A3): forwarding, of the account or by a filter, only to an address on a domain of the issuing admin. Anything
+ * else is refused with `code: "external_forwarding_refused"`, and the migrator lists it for the admin to turn on in
+ * the app, where it needs step-up. Every write here also goes to the main audit log.
  */
+
+export const EXTERNAL_FORWARDING_REFUSED = "external_forwarding_refused";
+
+/** True when the address is on a domain the issuing admin owns (the same domains the credential can write to). */
+async function onOwnDomain(ctx: ImportContext, address: string): Promise<boolean> {
+	const email = getEmailAddress(address).trim().toLowerCase();
+	const at = email.lastIndexOf("@");
+	if (at < 1 || at === email.length - 1) return false;
+	const [row] = await getDb(ctx.env).select({ id: domains.id }).from(domains).where(and(eq(domains.hostname, email.slice(at + 1)), inArray(domains.userId, ownerIds(ctx)))).limit(1);
+	return !!row;
+}
+
+const refuseExternal = () => fail(422, "Forwarding outside this install's domains is not imported: turn it on in the app", EXTERNAL_FORWARDING_REFUSED);
+
+const audit = (ctx: ImportContext, action: string, target: { userId: string; mailboxId?: string }, metadata: Record<string, unknown>) =>
+	createAuditLog(ctx.env, { actorUserId: ctx.auth.actor.id, targetUserId: target.userId, mailboxId: target.mailboxId ?? null, action, metadata: { credentialId: ctx.auth.credential.id, ...metadata } });
 
 const iso = (value: unknown): Date | null => {
 	if (typeof value !== "string" || !value) return null;
@@ -40,38 +63,49 @@ export async function mailboxSettings(ctx: ImportContext): Promise<Response> {
 	}
 	if (!Object.keys(set).length) return fail(400, "Nothing to change");
 	await getDb(ctx.env).update(mailboxes).set(set).where(eq(mailboxes.id, mailbox.id));
+	await audit(ctx, "import.mailbox_settings_changed", { userId: mailbox.userId, mailboxId: mailbox.id }, { fields: Object.keys(set) });
 	ctx.audit.items = 1;
 	return json({ mailboxId: mailbox.id, updated: Object.keys(set) });
 }
 
-/** POST /forwarding `{ userId, address }` (null address turns it off): the account-level forwarding of the source. */
+/**
+ * POST /forwarding `{ userId, address }` (null address turns it off): the account-level forwarding of the source, to an
+ * address on the issuing admin's domains only (else 422 `external_forwarding_refused`). A change raises the account's
+ * security version, as the same change in the app does.
+ */
 export async function accountForwarding(ctx: ImportContext): Promise<Response> {
 	const body = await readJson(ctx.request);
 	const user = await targetUser(ctx, body.userId);
 	const address = typeof body.address === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.address.trim()) ? body.address.trim().toLowerCase() : null;
 	if (body.address !== null && !address) return fail(400, "address must be an email address or null");
+	if (address && !(await onOwnDomain(ctx, address))) return refuseExternal();
 	if (address && !(await getLicenseEntitlements(ctx.env)).canForwardEmail) return fail(403, "This install's licence does not allow forwarding");
-	await getDb(ctx.env).update(users).set({ forwardingEmail: address }).where(eq(users.id, user.id));
+	const db = getDb(ctx.env);
+	await db.update(users).set({ forwardingEmail: address }).where(eq(users.id, user.id));
+	if (address !== (user.forwardingEmail ?? null)) await bumpSecurityVersion(db, user.id);
+	await audit(ctx, "import.forwarding_changed", { userId: user.id }, { forwardingEmail: address });
 	ctx.audit.items = 1;
 	return json({ userId: user.id, forwardingEmail: address });
 }
 
 /**
  * POST /filters `{ mailboxId, sourceKey, matchField, matchOperator, matchValue, destination, forwardTo?, keepCopy? }`:
- * one mailbox rule, validated exactly like the dashboard's (`routingRuleSchema`, `resolveRuleTarget`).
+ * one mailbox rule, validated exactly like the dashboard's (`routingRuleSchema`, `resolveRuleTarget`). A forward goes
+ * only to an address on the issuing admin's domains (else 422 `external_forwarding_refused`).
  */
 export async function createFilter(ctx: ImportContext): Promise<Response> {
 	const body = await readJson(ctx.request);
 	const sourceKey = validSourceKey(body.sourceKey);
 	if (!sourceKey) return fail(400, "sourceKey is required");
 	const mailbox = await targetMailbox(ctx, body.mailboxId);
-	const known = await findImportItem(ctx.env, sourceKey);
+	const known = await findImportItem(ctx.env, { userId: mailbox.userId, kind: "filter", sourceKey });
 	if (known) return json({ ruleId: known.targetId, created: false });
 	const parsed = routingRuleSchema.safeParse({ ...body, mailboxId: mailbox.id });
 	if (!parsed.success) return fail(400, "Rule is invalid for Mailflare");
 	const db = getDb(ctx.env);
 	const target = await resolveRuleTarget(db, mailbox.id, parsed.data);
 	if ("error" in target) return fail(target.status, target.error);
+	if (target.action === "forward" && !(await onOwnDomain(ctx, target.forwardTo ?? ""))) return refuseExternal();
 	const id = newId("rule");
 	await db.insert(routingRules).values({
 		id,
@@ -90,6 +124,7 @@ export async function createFilter(ctx: ImportContext): Promise<Response> {
 		priority: parsed.data.priority,
 	});
 	await saveImportItem(ctx.env, { sourceKey, kind: "filter", targetId: id, userId: mailbox.userId, credentialId: ctx.auth.credential.id });
+	await audit(ctx, "import.filter_created", { userId: mailbox.userId, mailboxId: mailbox.id }, { ruleId: id, action: target.action, forwardTo: target.forwardTo });
 	ctx.audit.items = 1;
 	return json({ ruleId: id, created: true }, 201);
 }

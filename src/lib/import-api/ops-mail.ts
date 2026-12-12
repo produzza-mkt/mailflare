@@ -9,8 +9,8 @@ import { resolveThreadId } from "@/lib/email/threading";
 import { extractUnsubscribeLinkFromBody, extractUnsubscribeUrlFromRaw } from "@/lib/email/unsubscribe";
 import { newId } from "@/lib/ids";
 import { applyFolderLabel } from "@/lib/labels/service";
-import { bool, fail, ImportRequestError, json, readBytes, readJson, str, targetMailbox, type ImportContext } from "./context";
-import { findImportItem, saveImportItem, validSourceKey } from "./items";
+import { bool, fail, ImportRequestError, json, readBytes, readJson, str, targetMailbox, targetUser, type ImportContext } from "./context";
+import { findImportItem, findImportItemsBySource, saveImportItem, validSourceKey } from "./items";
 
 /**
  * Fork (docs/import-api.md): mail. A message is stored the way the existing mail import stores one (raw MIME under
@@ -58,16 +58,16 @@ export async function ensureFolder(ctx: ImportContext): Promise<Response> {
  * - `threadKey`: the source's conversation id; messages with the same key form one conversation even when the
  *   source's headers do not chain. Later replies still join it through In-Reply-To/References.
  * - `receivedAt`: the date the source received or sent it (Gmail internalDate), else the Date header.
- * Idempotent by `sourceKey`: a repeat answers 200 with the existing id and changes nothing.
+ * Idempotent by `sourceKey` within the mailbox owner's account: a repeat answers 200 with the existing id and changes
+ * nothing. The same key under another account is that account's own message (rc2, B8).
  */
 export async function importMessage(ctx: ImportContext): Promise<Response> {
 	const params = ctx.url.searchParams;
 	const sourceKey = validSourceKey(params.get("sourceKey"));
 	if (!sourceKey) return fail(400, "sourceKey is required (at most 191 characters)");
 	const mailbox = await targetMailbox(ctx, params.get("mailboxId"));
-	const known = await findImportItem(ctx.env, sourceKey);
+	const known = await findImportItem(ctx.env, { userId: mailbox.userId, kind: "message", sourceKey });
 	if (known) {
-		if (known.kind !== "message") return fail(409, "sourceKey already used for another kind of item");
 		// Drain the body so the connection can be reused.
 		await ctx.request.body?.cancel().catch(() => undefined);
 		return json({ messageId: known.targetId, created: false });
@@ -150,6 +150,26 @@ export async function importMessage(ctx: ImportContext): Promise<Response> {
 }
 
 /**
+ * The imported message a delta names by `sourceKey` alone. Keys are per account (rc2, B8), so when the same key exists
+ * under several accounts only the ones this credential reaches count, and more than one is ambiguous (409).
+ */
+async function importedMessage(ctx: ImportContext, sourceKey: string) {
+	const rows = await findImportItemsBySource(ctx.env, "message", sourceKey);
+	if (rows.length <= 1) return rows[0] ?? null;
+	const reachable: typeof rows = [];
+	for (const row of rows) {
+		try {
+			await targetUser(ctx, row.userId);
+			reachable.push(row);
+		} catch (error) {
+			if (!(error instanceof ImportRequestError)) throw error;
+		}
+	}
+	if (reachable.length > 1) throw new ImportRequestError(409, "sourceKey names messages of several accounts");
+	return reachable[0] ?? null;
+}
+
+/**
  * POST /messages/state `{ sourceKey, status?, folderId?, addLabels?, removeLabels?, read?, starred?, important? }`:
  * the delta run's change to a message this API imported (a later read, star, move or relabel at the source).
  * Only messages created through `sourceKey` can be changed; nothing else in the mailbox is reachable.
@@ -158,8 +178,8 @@ export async function updateMessageState(ctx: ImportContext): Promise<Response> 
 	const body = await readJson(ctx.request);
 	const sourceKey = validSourceKey(body.sourceKey);
 	if (!sourceKey) return fail(400, "sourceKey is required");
-	const item = await findImportItem(ctx.env, sourceKey);
-	if (!item || item.kind !== "message") return fail(404, "Message not imported");
+	const item = await importedMessage(ctx, sourceKey);
+	if (!item) return fail(404, "Message not imported");
 	const db = getDb(ctx.env);
 	const [message] = await db.select({ id: messages.id, mailboxId: messages.mailboxId, threadId: messages.threadId, status: messages.status }).from(messages).where(eq(messages.id, item.targetId)).limit(1);
 	if (!message?.mailboxId) return fail(404, "Message no longer exists");
@@ -200,8 +220,8 @@ export async function trashImportedMessage(ctx: ImportContext): Promise<Response
 	const body = await readJson(ctx.request);
 	const sourceKey = validSourceKey(body.sourceKey);
 	if (!sourceKey) return fail(400, "sourceKey is required");
-	const item = await findImportItem(ctx.env, sourceKey);
-	if (!item || item.kind !== "message") return fail(404, "Message not imported");
+	const item = await importedMessage(ctx, sourceKey);
+	if (!item) return fail(404, "Message not imported");
 	const db = getDb(ctx.env);
 	const [message] = await db.select({ id: messages.id, mailboxId: messages.mailboxId }).from(messages).where(eq(messages.id, item.targetId)).limit(1);
 	if (!message?.mailboxId) return json({ messageId: item.targetId, trashed: false });
