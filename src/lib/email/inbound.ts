@@ -5,7 +5,7 @@ import { newId } from "@/lib/ids";
 import { buildSnippet, parseRawMime } from "@/lib/email/parse";
 import { matchReportAddress } from "@/lib/deliverability/report-address";
 import { ingestReportMail, type BatchBudget } from "@/lib/deliverability/ingest";
-import { readTrustedDmarcResult } from "@/lib/spam/analyzers/authentication";
+import { readTrustedAuthResult, readTrustedDmarcResult } from "@/lib/spam/analyzers/authentication";
 import { boundParsedEmail } from "@/lib/email/inbound-limits";
 import { resolveInboundAddress, resolveInboxRuleDestination } from "@/lib/email/routing";
 import { dispatchWebhooks } from "@/lib/email/webhooks";
@@ -289,6 +289,7 @@ export async function processInboundMessage(
 				incomingMessageId: parsed.messageId,
 				headers: payload.headers,
 				dmarc: readTrustedDmarcResult(payload.headers, payload.verdicts),
+				spf: readTrustedAuthResult("spf", payload.headers, payload.verdicts),
 			});
 		} catch (error) {
 			console.error(`Auto-reply failed for mailbox ${decision.mailbox.mailboxId}`, error);

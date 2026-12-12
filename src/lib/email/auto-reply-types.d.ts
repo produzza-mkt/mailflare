@@ -7,6 +7,8 @@ export type MailboxAutoReplyInput = {
 	envelopeFrom?: string | null;
 	incomingMessageId?: string | null;
 	headers?: Record<string, string>;
-	/** The receiving side's DMARC verdict, when it gave one; a failed one gets no reply (the sender is forged). */
+	/** The receiving side's DMARC verdict, when it gave one. Only mail with an approved authentication gets a reply. */
 	dmarc?: "pass" | "fail";
+	/** The receiving side's SPF verdict; counts only when there is no DMARC verdict and the envelope sender is aligned. */
+	spf?: "pass" | "fail";
 };
