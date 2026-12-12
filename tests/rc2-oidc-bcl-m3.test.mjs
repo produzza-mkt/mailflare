@@ -196,3 +196,13 @@ test("a password sign-in with the same second step is not recorded as a provider
 	assert.ok(await app.getUserFromSession(globalThis.m3.env, token));
 	assert.equal(await oidcRowFor(token), undefined);
 });
+
+test("a session the second step cannot record as a provider session is refused and deleted (fail closed)", async () => {
+	setup();
+	const challengeToken = await ssoUntilSecondStep();
+	sqlite.exec("CREATE TRIGGER rc2_fail_oidc_session BEFORE INSERT ON oidc_sessions BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END;");
+	const response = await app.mfaVerify(post("/api/auth/mfa/verify", { challengeToken, code: "123456" }));
+	assert.equal(response.status, 503);
+	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM sessions WHERE user_id = 'alice'").get().n, 0, "the session was deleted");
+	sqlite.exec("DROP TRIGGER rc2_fail_oidc_session");
+});
