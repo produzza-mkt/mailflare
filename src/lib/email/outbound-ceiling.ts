@@ -1,4 +1,5 @@
-import { and, count, eq, gt, lt, sum } from "drizzle-orm";
+import { and, count, eq, gt, lt, lte, ne, or, sum } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { outboundSends, users } from "@/db/schema";
 import { DEFAULT_SUBMISSION_PER_HOUR } from "@/lib/imap/config";
@@ -52,22 +53,46 @@ export class OutboundCeilingError extends Error {
 /**
  * Takes a slot for one message to `recipients` addresses, or throws OutboundCeilingError (and tells the admins, once
  * per account or tenant and hour). `slotId` is the outbound job id.
+ *
+ * Two checks keep the ceiling under concurrency (it used to count and then insert, so parallel sends all passed):
+ * the window is counted before the slot is stored (sequential sends see each other exactly), then the slot is
+ * stored and the window counted again up to and including this slot, in the order the slots were taken, ties
+ * broken by id (sends racing each other see every slot ahead of them, so only the ceiling's worth keeps its slot).
+ * A send refused by the second check gives its slot back. `renew` replaces the slot a message took when it was
+ * scheduled with one at the current time, for the check made when it falls due.
  */
-export async function takeSendingSlot(env: CloudflareEnv, userId: string, slotId: string, recipients: number, now = Date.now()): Promise<void> {
+export async function takeSendingSlot(env: CloudflareEnv, userId: string, slotId: string, recipients: number, now = Date.now(), options: { renew?: boolean } = {}): Promise<void> {
 	const limits = ceilingLimits(env);
 	if (!limits.messages && !limits.recipients && !limits.tenantMessages) return;
 	const db = getDb(env);
 	const since = new Date(now - HOUR_MS);
-	const hour = new Date(now).toISOString().slice(0, 13);
 	await db.delete(outboundSends).where(lt(outboundSends.createdAt, since));
+	if (options.renew) await db.delete(outboundSends).where(eq(outboundSends.id, slotId));
+	const inWindow = and(gt(outboundSends.createdAt, since), ne(outboundSends.id, slotId));
+	await enforceCeilings(env, limits, userId, now, inWindow, { messages: 1, recipients });
+	await db.insert(outboundSends).values({ id: slotId, userId, recipients, createdAt: new Date(now) }).onConflictDoNothing();
+	const upToMine = and(gt(outboundSends.createdAt, since), or(lt(outboundSends.createdAt, new Date(now)), and(eq(outboundSends.createdAt, new Date(now)), lte(outboundSends.id, slotId))));
+	try {
+		await enforceCeilings(env, limits, userId, now, upToMine, { messages: 0, recipients: 0 });
+	} catch (error) {
+		await db.delete(outboundSends).where(eq(outboundSends.id, slotId)).catch((cause) => console.error("Releasing the sending slot failed", cause));
+		throw error;
+	}
+}
+
+/** Refuses when the slots matching `window` (plus `add`, the message not stored yet) are over a ceiling. */
+async function enforceCeilings(env: CloudflareEnv, limits: CeilingLimits, userId: string, now: number, window: SQL | undefined, add: { messages: number; recipients: number }): Promise<void> {
+	const db = getDb(env);
+	const since = new Date(now - HOUR_MS);
+	const hour = new Date(now).toISOString().slice(0, 13);
 
 	if (limits.messages || limits.recipients) {
 		const [mine] = await db.select({ messages: count(), recipients: sum(outboundSends.recipients) }).from(outboundSends)
-			.where(and(eq(outboundSends.userId, userId), gt(outboundSends.createdAt, since)));
-		const messages = Number(mine?.messages ?? 0);
-		const used = Number(mine?.recipients ?? 0);
-		const overMessages = limits.messages > 0 && messages >= limits.messages;
-		const overRecipients = limits.recipients > 0 && used + recipients > limits.recipients;
+			.where(and(eq(outboundSends.userId, userId), window));
+		const messages = Number(mine?.messages ?? 0) + add.messages;
+		const used = Number(mine?.recipients ?? 0) + add.recipients;
+		const overMessages = limits.messages > 0 && messages > limits.messages;
+		const overRecipients = limits.recipients > 0 && used > limits.recipients;
 		if (overMessages || overRecipients) {
 			const what = overMessages ? `${limits.messages} messages` : `${limits.recipients} recipients`;
 			const [oldest] = await db.select({ at: outboundSends.createdAt }).from(outboundSends)
@@ -77,22 +102,20 @@ export async function takeSendingSlot(env: CloudflareEnv, userId: string, slotId
 			const account = user?.email ?? userId;
 			await recordOutboundAlert(env, {
 				provider: "ceiling", scope: "account", period: `${hour}:${userId}`, threshold: 100,
-				used: overMessages ? messages : used, limit: overMessages ? limits.messages : limits.recipients, reason: account,
+				used: overMessages ? limits.messages : limits.recipients, limit: overMessages ? limits.messages : limits.recipients, reason: account,
 			}, now, `Outbound sending ceiling: ${account} reached ${what} in an hour`).catch((error) => console.error("Recording the ceiling alert failed", error));
 			throw new OutboundCeilingError(`${CEILING_PREFIX}: this account may send ${what} per hour. Try again in ${Math.ceil(retryAfterMs / 60_000)} minutes.`, "account", retryAfterMs);
 		}
 	}
 
 	if (limits.tenantMessages) {
-		const [all] = await db.select({ messages: count() }).from(outboundSends).where(gt(outboundSends.createdAt, since));
-		const sent = Number(all?.messages ?? 0);
-		if (sent >= limits.tenantMessages) {
+		const [all] = await db.select({ messages: count() }).from(outboundSends).where(window);
+		const sent = Number(all?.messages ?? 0) + add.messages;
+		if (sent > limits.tenantMessages) {
 			await recordOutboundAlert(env, {
-				provider: "ceiling", scope: "tenant", period: hour, threshold: 100, used: sent, limit: limits.tenantMessages, reason: null,
+				provider: "ceiling", scope: "tenant", period: hour, threshold: 100, used: limits.tenantMessages, limit: limits.tenantMessages, reason: null,
 			}, now, `Outbound sending ceiling: this install reached ${limits.tenantMessages} messages in an hour`).catch((error) => console.error("Recording the ceiling alert failed", error));
 			throw new OutboundCeilingError(`${CEILING_PREFIX}: this organisation may send ${limits.tenantMessages} messages per hour. Try again later.`, "tenant", 5 * 60_000);
 		}
 	}
-
-	await db.insert(outboundSends).values({ id: slotId, userId, recipients, createdAt: new Date(now) }).onConflictDoNothing();
 }
