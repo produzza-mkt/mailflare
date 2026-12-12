@@ -288,6 +288,7 @@ export async function processInboundMessage(
 				envelopeFrom: payload.from,
 				incomingMessageId: parsed.messageId,
 				headers: payload.headers,
+				dmarc: readTrustedDmarcResult(payload.headers, payload.verdicts),
 			});
 		} catch (error) {
 			console.error(`Auto-reply failed for mailbox ${decision.mailbox.mailboxId}`, error);

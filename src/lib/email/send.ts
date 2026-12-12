@@ -115,7 +115,7 @@ export async function sendEmail(
 	await assertNoSuppressedRecipients(env, sender.fromAddr, [...to, ...cc, ...bcc]);
 	// Fork (docs/outbound-delivery.md): the hourly sending ceiling, per account and per tenant.
 	const jobId = newId("job");
-	await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length);
+	await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length, Date.now(), { automatic: input.automatic });
 	if (!input.automatic) await upsertContactsFromAddresses(env, input.userId, [...to, ...cc, ...bcc], "outbound");
 
 	const inReplyTo = normalizeMessageId(input.inReplyTo);
@@ -306,7 +306,7 @@ async function deliverEmail(env: CloudflareEnv, delivery: PreparedDelivery, leas
 		const toAddr = joinEmailAddressList(to);
 		// Fork rc2 (M6): a message that waited (scheduled, undo window) took its slot back then; the hourly ceiling is
 		// checked again now, with the slot moved to this hour. A refusal fails the message like any pre-send failure.
-		if (options.recheckCeiling) await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length, Date.now(), { renew: true });
+		if (options.recheckCeiling) await takeSendingSlot(env, input.userId, jobId, to.length + cc.length + bcc.length, Date.now(), { renew: true, automatic: input.automatic });
 		const primary = await getOutboundProviderConfig(env, from);
 		// Fork (docs/outbound-delivery.md): the primary, or the domain's secondary while the primary is kept out; a job
 		// that had an ambiguous attempt stays on that provider.
