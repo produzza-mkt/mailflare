@@ -9,7 +9,7 @@ import { after, before, describe, test } from "node:test";
 import { domainToASCII } from "node:url";
 import { cpSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PASSWORD, bootServer, dockerImage, bootWorld, contextErrors, eventually, http, imapConnect, login, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
+import { PASSWORD, bootServer, dockerImage, bootWorld, contextErrors, eventually, http, imapConnect, login, openSetup, rawMessage, root, skipReason, sleep, smtpDeliver, submissionConnect } from "./helpers/tenant-leak-world.mjs";
 
 const require = createRequire(`${root}/package.json`);
 
@@ -40,6 +40,8 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 				const res = await addDomain(A, hostname);
 				assert.equal(res.status, 400, `${hostname}: ${res.status} ${res.text}`);
 			}
+			// rc2 A5: a tenant's app adds only a domain the operator assigned to it.
+			world.cli(["domain", "add", B.id, domainToASCII("bücher-b.test")]);
 			const unicode = await addDomain(B, "bücher-b.test");
 			assert.equal(unicode.status, 200, unicode.text);
 			for (const hostname of [domainToASCII("bücher-b.test"), "BÜCHER-B.test"]) {
@@ -105,13 +107,14 @@ describe("tenant leak: lifecycle and domain claims", { skip: skipReason, timeout
 			assert.ok(first, created);
 			assert.match(created, /expires/i);
 			await sleep(4000);
-			const expired = await http(world.port, { host: "d.test", path: `/?__mailflare_setup=${first}` });
+			const expired = await openSetup(world.port, "d.test", first);
 			assert.equal(expired.status, 404, "an expired setup link still opens setup");
 			const reissued = world.cli(["setup-link", "delta", "--host", "d.test", "--valid", "1"]).match(/__mailflare_setup=([A-Za-z0-9_-]+)/)?.[1];
 			assert.ok(reissued);
-			const fresh = await http(world.port, { host: "d.test", path: `/?__mailflare_setup=${reissued}` });
+			const fresh = await openSetup(world.port, "d.test", reissued);
 			assert.equal(fresh.status, 303, "the re-issued link does not work");
-			assert.equal((await http(world.port, { host: "d.test", path: `/?__mailflare_setup=${first}` })).status, 404, "the old link works again");
+			assert.equal((await openSetup(world.port, "d.test", first)).status, 404, "the old link works again");
+			assert.equal((await http(world.port, { host: "d.test", path: `/?__mailflare_setup=${reissued}` })).status, 404, "a token in the query string opens setup (rc2 B4)");
 		});
 	});
 

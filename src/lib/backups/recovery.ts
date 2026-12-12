@@ -2,6 +2,7 @@ import { hashApiKey, timingSafeEqualText } from "@/lib/api-keys";
 import { isExternalDatabase } from "@/db/external";
 import { isUniqueConstraintError } from "@/lib/database-errors";
 import { isNodeRuntime } from "@/lib/runtime";
+import { disableUnassignedDomains } from "@/lib/domains/tenant-assignment";
 import { PRE_RESTORE_BACKUP_PREFIX, restoreDatabaseRecords, restoreSafetyBackupRecords } from "./export";
 import type { RestoreResult } from "./types";
 
@@ -52,6 +53,8 @@ export async function restoreUploadedBackup(env: CloudflareEnv, content: ArrayBu
 		throw error;
 	}
 	await db.prepare("DELETE FROM backup_restore_state WHERE id = ?").bind(RESTORE_ID).run();
+	// Fork rc2 (M10): a restored domain the tenancy registry does not give to this tenant is disabled (no-op otherwise).
+	await disableUnassignedDomains(env);
 	return result;
 }
 
@@ -69,5 +72,6 @@ export async function recoverFailedBackup(env: CloudflareEnv): Promise<boolean> 
 		throw error;
 	}
 	await db.prepare("DELETE FROM backup_restore_state WHERE id = ?").bind(RESTORE_ID).run();
+	await disableUnassignedDomains(env);
 	return true;
 }

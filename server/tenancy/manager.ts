@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { getDb } from "@/db";
 import { domains as domainsTable } from "@/db/schema";
+import { disableUnassignedDomains } from "@/lib/domains/tenant-assignment";
 import type { TenantScope } from "@/lib/tenancy";
 import { Notifier } from "../imap/notifier";
 import { createNodeRuntime } from "../runtime/env";
@@ -29,6 +30,11 @@ export type TenantRuntime = {
 	scope: TenantScope;
 	/** The registry generation it was opened at; a runtime of an older generation is replaced. */
 	generation: number;
+	/**
+	 * When the tenant record it was opened for was created. A tenant deleted and created again with the same id starts
+	 * at generation 0 again, so this tells the two apart (rc2 B9): the old runtime is never served to the new tenant.
+	 */
+	createdAt: number;
 	/** Ends the tenant's open sessions, stops what `start` started (queue consumers, scheduler) and closes the files. */
 	close: () => Promise<void>;
 	/**
@@ -75,7 +81,12 @@ function bindQueueToTenant(queue: InProcessQueue, scope: TenantScope): void {
 	);
 }
 
-type Opening = { generation: number; pending: Promise<TenantRuntime> };
+type Opening = { generation: number; createdAt: number; pending: Promise<TenantRuntime> };
+
+/** Whether a runtime opened at (generation, createdAt) still belongs to the tenant record. */
+function sameRecord(record: { generation: number; createdAt: number } | undefined, opened: { generation: number; createdAt: number }): boolean {
+	return !!record && record.generation === opened.generation && record.createdAt === opened.createdAt;
+}
 
 export class TenantManager {
 	readonly registry: TenantRegistry;
@@ -127,9 +138,11 @@ export class TenantManager {
 	async reconcile(): Promise<void> {
 		if (this.stopping) return;
 		const snapshot = this.refresh();
+		// A failure remembered for a tenant that no longer exists must not keep a new tenant of the same id closed (rc2 B9).
+		for (const id of [...this.failed.keys()]) if (!snapshot.tenants.has(id)) this.failed.delete(id);
 		for (const [id, opening] of [...this.opened]) {
 			const record = snapshot.tenants.get(id);
-			if (record?.status !== "active" || record.generation !== opening.generation) await this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
+			if (record?.status !== "active" || !sameRecord(record, opening)) await this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
 		}
 		for (const tenant of snapshot.tenants.values()) {
 			if (tenant.status === "active" && !this.opened.has(tenant.id) && !this.failed.has(tenant.id)) {
@@ -147,13 +160,13 @@ export class TenantManager {
 		if (!record || record.status !== "active") return Promise.reject(new Error(`Tenant ${id} is not active`));
 		if (this.stopping) return Promise.reject(new Error("Shutting down"));
 		const current = this.opened.get(id);
-		if (current && current.generation === record.generation) return current.pending;
+		if (current && sameRecord(record, current)) return current.pending;
 		if (current) void this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
-		const generation = record.generation;
+		const { generation, createdAt } = record;
 		const after = this.closing.get(id) ?? Promise.resolve();
 		// Opened outside any request's context: timers and queue pumps created here must not inherit a caller's tenant.
-		const pending = after.then(() => runWithoutTenant(() => this.openNow(id, generation)));
-		const opening: Opening = { generation, pending };
+		const pending = after.then(() => runWithoutTenant(() => this.openNow(id, generation, createdAt)));
+		const opening: Opening = { generation, createdAt, pending };
 		this.opened.set(id, opening);
 		pending.then(
 			(opened) => {
@@ -175,9 +188,9 @@ export class TenantManager {
 		this.failed.delete(id);
 	}
 
-	private async openNow(id: string, generation: number): Promise<TenantRuntime> {
+	private async openNow(id: string, generation: number, createdAt: number): Promise<TenantRuntime> {
 		const dataDir = this.registry.tenantDir(id);
-		if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });
+		if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 		const config = this.registry.config(id);
 		const signingSecret = this.registry.signingSecret(id);
 		const runtime = createNodeRuntime({ dataDir, source: tenantEnvSource(this.options.processEnv, config) });
@@ -224,14 +237,15 @@ export class TenantManager {
 			await Promise.allSettled([runtime.inboundQueue.stop(), runtime.outboundQueue.stop(), runtime.agentQueue.stop()]);
 			closeFiles();
 		};
-		return { id, runtime, scope, generation, close, onClose, notifier, migrated };
+		return { id, runtime, scope, generation, createdAt, close, onClose, notifier, migrated };
 	}
 
 	/**
-	 * Claims, in the registry, the mail domains the tenant's own database lists (added before tenancy, restored from a
-	 * backup, or added by a path without the claim hook). A domain another tenant holds is reported and left alone: it
-	 * receives no mail and no logins for this tenant. Reservations the app made for domains its database no longer has
-	 * (an account deletion that took its domains along, a restored backup) are released.
+	 * Lines the tenant's database up with the registry. rc2 A5/M10: a domain its database lists is no longer reserved
+	 * for it here (that was a reservation without proof: restore a backup listing someone's domain, reopen the runtime);
+	 * one the registry does not give it is disabled (`disableUnassignedDomains`) and receives, logs in and sends
+	 * nothing for this tenant. Reservations the app made for domains its database no longer has (an account deletion
+	 * that took its domains along, a restored backup) are released.
 	 */
 	private async reconcileDomains(id: string, env: CloudflareEnv): Promise<void> {
 		const rows = await getDb(env).select({ hostname: domainsTable.hostname }).from(domainsTable);
@@ -239,12 +253,8 @@ export class TenantManager {
 		for (const row of rows) {
 			const hostname = normalizeHostName(row.hostname);
 			if (hostname) listed.add(hostname);
-			try {
-				this.registry.claimDomain(id, row.hostname, { source: "app" });
-			} catch (error) {
-				console.error(`Tenant ${id}: mail domain ${row.hostname} is not routed to it: ${error instanceof Error ? error.message : String(error)}`);
-			}
 		}
+		await disableUnassignedDomains(env);
 		for (const domain of this.registry.appDomains(id)) {
 			if (!listed.has(domain) && this.registry.releaseDomain(id, domain, { onlyApp: true })) console.log(`Tenant ${id}: released mail domain ${domain}, which its database no longer lists`);
 		}
@@ -308,7 +318,7 @@ export class TenantManager {
 	 */
 	isServing(opened: TenantRuntime): boolean {
 		const record = this.refresh().tenants.get(opened.id);
-		return record?.status === "active" && record.generation === opened.generation && this.live.get(opened.id) === opened;
+		return record?.status === "active" && sameRecord(record, opened) && this.live.get(opened.id) === opened;
 	}
 
 	/** The scope an IMAP/SMTP session works in once it knows its tenant. */
