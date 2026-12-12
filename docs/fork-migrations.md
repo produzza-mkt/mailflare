@@ -51,6 +51,11 @@ A rebuild of an upstream table could cascade into ours: `DROP TABLE messages`, o
 
 Upstream's own child tables are in exactly the same position: `message_attachments` and every other upstream table with a foreign key to `messages`. In 119 migrations upstream has never rebuilt `messages` or `mailboxes`. If it ever does, it has to handle its own children, and ours need the same handling. **Check every upstream sync for `DROP TABLE`, `__new_` or `RENAME TO` on `messages`, `mailboxes` or `users`.**
 
+## Fork migrations in use (rc2)
+
+- `9007_oidc_step_up_sessions.sql`: creates `oidc_retired_sids` (provider session ids retired by a step-up) and `oidc_pending_logins` (provider sign-ins waiting for the account's own second step), with their indexes.
+- `9009_import_authz.sql`: adds `allowed_ips` to `import_credentials`, and rebuilds `import_items` with the composite primary key `(user_id, kind, source_key)`.
+
 ## Adding a fork migration
 
 1. Change `src/db/schema/index.ts` as usual (one schema for the three dialects).

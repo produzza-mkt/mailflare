@@ -148,7 +148,8 @@ The secondary uses that provider's existing credentials in this install.
 
 **Breaker** (one per provider, kept in the tenant database)
 
-- It opens after a quota or account refusal, after 3 temporary failures in a row, or when a probe fails.
+- It opens after a quota or account refusal, after 3 temporary failures within 10 minutes, or when a probe fails.
+- A 4xx answer to one recipient (`RCPT TO`, other than 421) is retried, but it does not count toward the breaker.
 - While open, mail goes straight to the secondary.
 
 How long a provider stays out:
@@ -215,9 +216,15 @@ When a send is over a ceiling:
 - The sender gets `429` (web and API), `451` (SMTP) or `forbiddenToSend` (JMAP), with the time to wait.
 - Admins get one alert per account or tenant per hour, through the banner, the webhook and a log line.
 
-The ceiling counts automatic mail as well (auto-replies, invitations, booking confirmations).
+The ceiling counts automatic mail as well (invitations, booking confirmations). Automatic replies have their own quota, below.
 
 SMTP submission keeps its in-memory `SubmissionLimiter` as well. The ceiling lives in the database instead, so it holds across processes and restarts, and per tenant.
+
+**Order of the check.** A send counts the window, stores its slot, then counts again over the slots up to its own (ties broken by id). So the slot is reserved before the final count, and concurrent sends see each other. A send that is over gives its slot back, and nothing is stored.
+
+**Recipients.** A recipient entry is one address. An entry holding a comma-separated list is split first, so each address counts toward the recipient ceiling on its own. A repeated address in the same field is dropped.
+
+**Automatic replies.** They have a quota of their own: 20 per account per hour, and 200 per tenant per hour (the whole instance without multi-tenancy). They count apart from the account's and the tenant's ceilings, so they cannot use up what people send by hand. An automatic reply is not sent in answer to mail whose DMARC check failed.
 
 ## Settings
 

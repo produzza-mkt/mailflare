@@ -53,8 +53,8 @@ docker compose exec mailflare node dist/tenancy-cli.mjs <command>
 | Command | What it does |
 | --- | --- |
 | `list` | Lists tenants with their status, hosts and mail domains. |
-| `create <id> --host <host> [--host ...] [--domain <d> ...] [--setup-valid <hours>] [--open-setup] [--force]` | Creates a tenant and prints a one-time setup link, valid 72 hours unless `--setup-valid` says otherwise. With `--open-setup` there is no link, and the first visitor of a host can run `/setup`. |
-| `setup-link <id> --host <host> [--valid <hours>]` | Issues a new setup link (72 hours unless set), which invalidates the previous one. Works only while the tenant has no admin. |
+| `create <id> --host <host> [--host ...] [--domain <d> ...] [--setup-valid <hours>] [--open-setup] [--force]` | Creates a tenant and prints a one-time setup link, valid 24 hours unless `--setup-valid` says otherwise. With `--open-setup` there is no link, and the first visitor of a host can run `/setup`. |
+| `setup-link <id> --host <host> [--valid <hours>]` | Issues a new setup link (24 hours unless set), which invalidates the previous one. Works only while the tenant has no admin. |
 | `host add\|remove <id> <host> [--force]` | Adds or removes an HTTP host name of the tenant. |
 | `domain add\|remove <id> <domain> [--force]` | Reserves a mail domain for the tenant, or releases one. |
 | `suspend <id>` / `activate <id>` | Suspends or reactivates the tenant (see [suspended tenants](#suspended-tenants)). |
@@ -67,9 +67,9 @@ docker compose exec mailflare node dist/tenancy-cli.mjs <command>
 Tenant ids are 1 to 40 characters of lowercase letters, digits and dashes.
 
 - **Setup link.** A new tenant has no admin yet. Until it has one, every request to its hosts gets a plain 404, unless
-  the request carries the tenant's setup token. The link looks like `https://<host>/?__mailflare_setup=<token>`.
+  the request carries the tenant's setup token. The link looks like `https://<host>/_mailflare/setup#__mailflare_setup=<token>`. The token is in the fragment, so it stays out of request paths and server logs.
   Opening it sets an HttpOnly cookie and redirects to `/setup`. Once the first admin exists, the gate is lifted for
-  good and the token is discarded. Until then, hand the link over the way you would a password. It expires after 72
+  good and the token is discarded. Until then, hand the link over the way you would a password. It expires after 24
   hours (`--setup-valid` / `--valid` change that, in hours); an expired or replaced link gets the same 404 as a wrong
   one. `setup-link` issues a new one and the old one stops working at once. `--open-setup` skips the gate, which
   matches single-tenant behaviour: whoever reaches `/setup` first becomes the admin.
@@ -95,6 +95,8 @@ Tenant ids are 1 to 40 characters of lowercase letters, digits and dashes.
     app reservations its database no longer lists are released too.
   - `create --domain` and `domain add` reserve a domain in advance, as the operator's: the app never releases those
     (an app reservation becomes the operator's when `domain add` names it). Release them with `domain remove`.
+  - The operator reserves the domain before the tenant adds it in the app. A tenant's app can add only domains assigned
+    to it in the CLI (`create --domain` or `domain add`).
   - Reservations made before this rule existed count as the operator's.
 
 ## Adopting an existing install

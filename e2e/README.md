@@ -59,8 +59,8 @@ Results: each scenario appends JSON lines to `$E2E_RUN_DIR/results.ndjson` (`pas
 ### Expected failures
 
 `lib/xfail.mjs`: a known defect is asserted as present; the test fails with "unexpected pass" once it is fixed, so the
-marker gets removed. Current markers: D-UNKNOWN (A2), D-BCC, D-INVITE, D-MSGID (A3), D-PIPELINE (A4), D-STEPUP-BCL (A6),
-D-STUCK and D-STUCK-TERM (A8), D-ROTLOST (A7 Q5), D-ONEWAY (A10), D-OOM (A11).
+marker gets removed. Current markers: D-UNKNOWN (A2), D-BCC, D-INVITE, D-MSGID (A3), D-ROTLOST (A7 Q5), D-ONEWAY (A10), D-OOM (A11).
+D-PIPELINE (A4), D-STEPUP-BCL (A6), D-STUCK and D-STUCK-TERM (A8) are asserted as fixed, not expected failures.
 
 ## Substitutes for real mail apps
 
