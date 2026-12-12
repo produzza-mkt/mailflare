@@ -27,6 +27,20 @@ export async function submitLogin(form: FormData): Promise<{ ok: boolean; data: 
 	};
 }
 
+/**
+ * Fork (rc2 L3): the account's current password, confirming the first binding of this account to single sign-on, with
+ * the link token the SSO handover gave. Answers like a password sign-in: a session, or a second step.
+ */
+export async function submitSsoLink(linkToken: string, password: string): Promise<{ ok: boolean; data: LoginResult }> {
+	const res = await fetch("/api/auth/oidc/link", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		signal: AbortSignal.timeout(20_000),
+		body: JSON.stringify({ linkToken, password }),
+	});
+	return { ok: res.ok, data: (await persistAuthSession(res)) as LoginResult };
+}
+
 /** Second step: the challenge from the password step plus a TOTP or recovery code. */
 export async function submitMfaCode(challengeToken: string, code: string): Promise<{ ok: boolean; data: LoginResult }> {
 	const res = await fetch("/api/auth/mfa/verify", {

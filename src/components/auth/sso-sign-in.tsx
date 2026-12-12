@@ -35,17 +35,19 @@ export function SsoSignIn({ options, adding = false, disabled = false, showSepar
 /**
  * On the sign-in page after the provider sent the browser back: shows the callback's error code
  * (`?sso_error=`), or claims the pending second step (`?sso=mfa`) so the usual code or passkey screen
- * can finish the sign-in. The challenge comes from the handover endpoint, never from the URL.
+ * can finish the sign-in, or (fork, rc2 L3) the password confirmation of a first binding (`?sso=link`). The challenge
+ * and the link token come from the handover endpoint, never from the URL.
  */
-export function useSsoReturn({ onError, onSecondStep }: {
+export function useSsoReturn({ onError, onSecondStep, onLinkRequired }: {
 	onError: (message: string) => void;
 	onSecondStep: (pending: { challengeToken: string; methods: string[]; redirect?: string }) => void;
+	onLinkRequired: (pending: { linkToken: string; email: string; redirect?: string }) => void;
 }) {
 	const { t } = useLanguage();
 	const handled = useRef(false);
-	const callbacks = useRef({ onError, onSecondStep, t });
+	const callbacks = useRef({ onError, onSecondStep, onLinkRequired, t });
 	useEffect(() => {
-		callbacks.current = { onError, onSecondStep, t };
+		callbacks.current = { onError, onSecondStep, onLinkRequired, t };
 	});
 
 	useEffect(() => {
@@ -53,9 +55,9 @@ export function useSsoReturn({ onError, onSecondStep }: {
 		handled.current = true;
 		const params = new URLSearchParams(window.location.search);
 		const errorCode = params.get("sso_error");
-		const pending = params.get("sso") === "mfa";
+		const pending = params.get("sso") === "mfa" || params.get("sso") === "link";
 		stripSearchParams(["sso_error", "sso"]);
-		const { onError: showError, onSecondStep: continueWith, t: translate } = callbacks.current;
+		const { onError: showError, onSecondStep: continueWith, onLinkRequired: confirmWith, t: translate } = callbacks.current;
 		if (errorCode) {
 			showError(translate(ssoErrorKey(errorCode)));
 			return;
@@ -64,6 +66,7 @@ export function useSsoReturn({ onError, onSecondStep }: {
 		void claimSsoLogin()
 			.then(({ ok, data }) => {
 				if (ok && data.mfaRequired && data.challengeToken) continueWith({ challengeToken: data.challengeToken, methods: data.methods ?? [], redirect: data.redirect });
+				else if (ok && data.linkRequired && data.linkToken) confirmWith({ linkToken: data.linkToken, email: data.email ?? "", redirect: data.redirect });
 				else showError(translate(ssoErrorKey(data.code)));
 			})
 			.catch(() => showError(translate("auth.loginUnreachable")));

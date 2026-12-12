@@ -16,6 +16,7 @@ import {
 	setCeremonyCookie,
 } from "@/lib/auth/webauthn/challenges";
 import { authError } from "@/lib/http/auth-error";
+import { secondStepMayReinstate } from "@/lib/auth/oidc/sign-in";
 
 /** Starts the passkey alternative to a TOTP prompt after a password sign-in. */
 export async function POST(request: Request) {
@@ -29,7 +30,9 @@ export async function POST(request: Request) {
 	const userId = await getLoginChallengeUserId(env, parsed.data.challengeToken);
 	if (!userId) return authError("passkey_expired", 401);
 	const [user] = await getDb(env).select().from(users).where(eq(users.id, userId)).limit(1);
-	if (!user || user.disabled || user.deletedAt) return authError("account_disabled", 403);
+	if (!user || user.deletedAt) return authError("account_disabled", 403);
+	// Fork (rc2 B3): a provider sign-in that lifts an offboarding suspension still needs this step.
+	if (user.disabled && !(await secondStepMayReinstate(env, parsed.data.challengeToken, user.id))) return authError("account_disabled", 403);
 	const passkeys = await listPasskeys(env, user.id);
 	if (passkeys.length === 0) return authError("passkey_not_found", 400);
 

@@ -3290,5 +3290,10 @@
 	"sso.error.provisionSeats": "Não há vaga de conta livre nesta instalação. Fale com o administrador.",
 	"sso.error.secondFactorUnavailable": "Esta conta exige uma segunda etapa que o login único não fornece aqui. Use sua chave de acesso ou senha.",
 	"sso.error.wrongAccount": "Você entrou no provedor de identidade com outra conta.",
-	"sso.error.sessionChanged": "Sua sessão mudou durante a confirmação. Tente de novo."
+	"sso.error.sessionChanged": "Sua sessão mudou durante a confirmação. Tente de novo.",
+	"sso.error.adminLinkRequired": "This administrator account is not linked to single sign-on yet. Sign in with your password or passkey and link it, or ask the primary administrator to link it.",
+	"sso.link.title": "Link single sign-on",
+	"sso.link.description": "To link {email} to single sign-on, confirm it is your account with its current password. You only do this once.",
+	"sso.link.confirm": "Confirm and sign in",
+	"sso.link.expired": "This confirmation has expired or the password was wrong. Sign in with single sign-on again."
 }

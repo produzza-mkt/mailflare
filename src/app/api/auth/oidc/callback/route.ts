@@ -7,10 +7,11 @@ import { createStepUpGrant, StaleStepUpProofError } from "@/lib/auth/webauthn/gr
 import { isOidcEnabled, readOidcConfig } from "@/lib/auth/oidc/config";
 import { findUserForClaims, oidcStepUpPolicy, resolveOidcAccount, secondFactorMethods } from "@/lib/auth/oidc/accounts";
 import { clearFlowCookie, finishOidcFlow, OidcFlowError, readOidcFlow, resultCookie, type OidcFlowTokens } from "@/lib/auth/oidc/flow";
-import { abandonStepUpSession, bindIdentity, finishStepUpSession, getIdentity, recordOidcSessionOrDiscard, recordProviderSignIn, rememberPendingSsoLogin, sameIdentity, sessionTokenFromLogin } from "@/lib/auth/oidc/identities";
+import { abandonStepUpSession, bindIdentity, finishStepUpSession, getIdentity, recordOidcSessionOrDiscard, recordProviderSignIn, rememberPendingSsoLogin, sameIdentity, sessionTokenFromLogin, type ProviderSignIn } from "@/lib/auth/oidc/identities";
+import { applyProviderSignIn } from "@/lib/auth/oidc/sign-in";
 import { loginErrorRedirect, redirectTo, stepUpErrorRedirect } from "@/lib/auth/oidc/responses";
 import type { OidcConfig, OidcFlowState } from "@/lib/auth/oidc/types";
-import { readRequestCookie, withQuery } from "@/lib/auth/oidc/utils";
+import { randomToken, readRequestCookie, withQuery } from "@/lib/auth/oidc/utils";
 
 /**
  * The provider's redirect back. `state` must match the signed flow cookie (CSRF), the code is exchanged
@@ -49,25 +50,40 @@ function warnWithoutRefreshToken(config: OidcConfig, tokens: OidcFlowTokens) {
 	if (config.offboarding.enabled && !tokens.refreshToken) console.warn("OIDC offboarding: the provider issued no refresh token, so this account is not monitored. Allow the offline_access scope at the provider.");
 }
 
+/** What this provider sign-in proved, for `applyProviderSignIn` now or once the sign-in is complete. */
+function signInOf(tokens: OidcFlowTokens): ProviderSignIn {
+	return { issuer: tokens.claims.iss, subject: tokens.claims.sub, sid: tokens.claims.sid, refreshToken: tokens.refreshToken, refreshExpiresIn: tokens.refreshExpiresIn };
+}
+
 async function finishLogin(env: CloudflareEnv, request: Request, config: OidcConfig, flow: OidcFlowState, tokens: OidcFlowTokens) {
 	const { claims } = tokens;
 	const account = await resolveOidcAccount(env, config, claims);
 	if (!account.ok) return loginErrorRedirect(account.code, { add: flow.add });
 	const { user } = account;
-	// The provider vouched for this identity just now: fresh refresh token, any pending refusal cleared.
-	await recordProviderSignIn(env, user.id, tokens);
-	warnWithoutRefreshToken(config, tokens);
+	// Fork (rc2 L3): nothing is bound, stored or reinstated until the sign-in is complete. The provider proved the
+	// identity; what is still missing waits in `oidc_pending_logins` under a one-time token.
+	if (account.confirm) {
+		// An unbound account with a password: the person proves the local account with it (`/api/auth/oidc/link`).
+		const linkToken = `oidc_link_${randomToken(32)}`;
+		await rememberPendingSsoLogin(env, linkToken, user.id, signInOf(tokens));
+		const cookie = await resultCookie(env, { kind: "link", userId: user.id, linkToken, email: user.email, next: flow.next, ...(flow.add ? { add: true } : {}) });
+		return redirectTo(withQuery("/login", { ...(flow.add ? { add: "1" } : {}), sso: "link" }), [clearFlowCookie(), cookie]);
+	}
 	const methods = await secondFactorMethods(env, config, user);
 	if (methods === null) return loginErrorRedirect("second_factor_unavailable", { add: flow.add });
 	if (methods.length > 0) {
 		// The provider proved the first step; the account's own second step finishes it through the
-		// existing login challenge (`/api/auth/mfa/verify` or the passkey MFA routes).
+		// existing login challenge (`/api/auth/mfa/verify` or the passkey MFA routes), which then applies this sign-in
+		// and records the session as a provider session, with this sid (rc2 M3, B3).
 		const challengeToken = await createLoginChallenge(env, user.id);
-		// Fork (rc2 M3): the route that finishes the second step records the session as a provider session, with this sid.
-		await rememberPendingSsoLogin(env, challengeToken, user.id, claims.sid);
+		await rememberPendingSsoLogin(env, challengeToken, user.id, signInOf(tokens));
 		const cookie = await resultCookie(env, { kind: "mfa", userId: user.id, challengeToken, methods, next: flow.next, ...(flow.add ? { add: true } : {}) });
 		return redirectTo(withQuery("/login", { ...(flow.add ? { add: "1" } : {}), sso: "mfa" }), [clearFlowCookie(), cookie]);
 	}
+	// No further step: the sign-in is complete. Bind, reinstate, store the refresh token.
+	const applied = await applyProviderSignIn(env, config, user.id, signInOf(tokens));
+	if (!applied.ok) return loginErrorRedirect(applied.code, { add: flow.add });
+	warnWithoutRefreshToken(config, tokens);
 	// `completeLogin` is the one place a verified sign-in becomes a session; reuse its cookies on a redirect.
 	const login = await completeLogin(env, request, user.id);
 	const cookies = typeof login.headers.getSetCookie === "function" ? login.headers.getSetCookie() : [];
@@ -97,8 +113,9 @@ async function finishStepUp(env: CloudflareEnv, request: Request, config: OidcCo
 	const user = await getUserFromSession(env, sessionToken);
 	if (!user || user.id !== binding.userId) return fail("session_changed");
 	if (user.disabled || user.deletedAt) return fail("account_disabled");
-	// The provider account must be this account: its bound identity, or (not bound yet) the same verified address,
-	// which then binds it.
+	// The provider account must be this account: its bound identity, or (not bound yet) the same verified address.
+	// An open session of the account is the proof of possession, so this is how an account with a password or an admin
+	// binds itself (docs/sso-oidc.md, "Binding"); the binding is written only once the step-up's own rules passed.
 	const identity = await getIdentity(env, user.id);
 	if (identity) {
 		if (!sameIdentity(identity, claims.iss, claims.sub)) return fail("wrong_account");
@@ -106,10 +123,10 @@ async function finishStepUp(env: CloudflareEnv, request: Request, config: OidcCo
 		const found = await findUserForClaims(env, claims);
 		if ("code" in found) return fail(found.code);
 		if (found.email !== user.email.trim().toLowerCase()) return fail("wrong_account");
-		if (!(await bindIdentity(env, user.id, claims.iss, claims.sub))) return fail("wrong_account");
 	}
 	const policy = oidcStepUpPolicy(config, user, binding.action);
 	if (policy === "refused" || (policy === "code" && !binding.codeVerified)) return fail("second_factor_unavailable");
+	if (!identity && !(await bindIdentity(env, user.id, claims.iss, claims.sub))) return fail("wrong_account");
 	let stepUpToken: string;
 	try {
 		stepUpToken = await createStepUpGrant(env, {

@@ -10,7 +10,11 @@ import { canManageUsers, isPrimaryAdmin } from "@/lib/auth/admin";
 import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
 import { readJsonBody } from "@/lib/http/request";
 import { createAuditLog } from "@/lib/mailboxes/audit";
-import { isOidcEnabled, readOffboardingSettings } from "@/lib/auth/oidc/config";
+import { isOidcEnabled, readOffboardingSettings, readOidcConfig } from "@/lib/auth/oidc/config";
+import { bindIdentity, findIdentityBySubject, getIdentity } from "@/lib/auth/oidc/identities";
+import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
+import { consumeStepUpGrant } from "@/lib/auth/webauthn/grants";
+import { authError } from "@/lib/http/auth-error";
 import { listOidcIdentities } from "@/lib/auth/oidc/offboarding";
 
 /**
@@ -18,12 +22,28 @@ import { listOidcIdentities } from "@/lib/auth/oidc/offboarding";
  * check, for the tenant's account administrators. The suspensions and reinstatements themselves are in the audit log
  * (`auth.oidc_*` actions) with their reason and time.
  *
- * POST `{ userId, action: "unbind" }` (primary admin only) forgets an account's binding, for a move to another
- * provider: its next provider sign-in binds it again by verified email. A suspended account stays disabled.
+ * POST (primary admin only):
+ * - `{ userId, action: "unbind" }` forgets an account's binding, for a move to another provider. Its next provider
+ *   sign-in binds it again under the usual rules (docs/sso-oidc.md, "Binding"): an account with a password confirms
+ *   it, an admin without one, or an account nobody knows the password of (an auto-provisioned one), needs the
+ *   pre-binding below. A suspended account stays disabled.
+ * - `{ userId, action: "bind", subject, issuer?, stepUpToken }` pre-binds an account that is not bound yet to a
+ *   provider identity (fork, rc2 L3): the `sub` the provider gives that person, under the configured issuer. Needs a
+ *   step-up (`admin.oidc_bind`, bound to the target account). This is how an admin who never signed in, or an
+ *   account without a usable password, gets SSO without trusting the email the provider asserts.
  */
 
 const NO_STORE = { "Cache-Control": "no-store" };
-const actionSchema = z.object({ userId: z.string().min(1).max(191), action: z.literal("unbind") });
+const actionSchema = z.discriminatedUnion("action", [
+	z.object({ userId: z.string().min(1).max(191), action: z.literal("unbind") }),
+	z.object({
+		userId: z.string().min(1).max(191),
+		action: z.literal("bind"),
+		subject: z.string().trim().min(1).max(191),
+		issuer: z.string().trim().min(1).max(191).optional(),
+		stepUpToken: z.string().min(8).max(200).optional(),
+	}),
+]);
 
 export async function GET(request: Request) {
 	const env = getEnv();
@@ -62,6 +82,7 @@ export async function POST(request: Request) {
 	const parsed = actionSchema.safeParse(await readJsonBody(request, 4096).catch(() => null));
 	if (!parsed.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
 	const db = getDb(env);
+	if (parsed.data.action === "bind") return preBind(env, request, auth.user, parsed.data);
 	const [identity] = await db.select().from(oidcIdentities).where(eq(oidcIdentities.userId, parsed.data.userId)).limit(1);
 	if (!identity) return NextResponse.json({ error: "Not found" }, { status: 404 });
 	await db.delete(oidcRefreshTokens).where(eq(oidcRefreshTokens.userId, identity.userId));
@@ -69,3 +90,25 @@ export async function POST(request: Request) {
 	await createAuditLog(env, { actorUserId: auth.user.id, targetUserId: identity.userId, action: "auth.oidc_unbound", metadata: { issuer: identity.issuer, state: identity.state } });
 	return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }
+
+/** Pre-binding by the operator (see the header comment). Checks before the step-up, so a refused request keeps the grant. */
+async function preBind(env: CloudflareEnv, request: Request, actor: { id: string }, input: { userId: string; subject: string; issuer?: string; stepUpToken?: string }) {
+	const config = readOidcConfig(env);
+	if (!config) return NextResponse.json({ error: "Single sign-on is not configured" }, { status: 409 });
+	if (input.issuer !== undefined && input.issuer !== config.issuer) return NextResponse.json({ error: "Only the configured issuer can be bound" }, { status: 400 });
+	const db = getDb({ DB: env.DB_PRIMARY ?? env.DB } as CloudflareEnv);
+	const [target] = await db.select({ id: users.id, deletedAt: users.deletedAt }).from(users).where(eq(users.id, input.userId)).limit(1);
+	if (!target || target.deletedAt) return NextResponse.json({ error: "Not found" }, { status: 404 });
+	if (await getIdentity(env, target.id)) return NextResponse.json({ error: "The account is already bound; unbind it first" }, { status: 409 });
+	if (await findIdentityBySubject(env, config.issuer, input.subject)) return NextResponse.json({ error: "This provider identity is bound to another account" }, { status: 409 });
+	const sessionToken = getSessionTokenFromRequestHeaders(request);
+	if (!input.stepUpToken || !sessionToken || !(await consumeStepUpGrant(env, { token: input.stepUpToken, userId: actor.id, sessionToken, action: "admin.oidc_bind", targetUserId: target.id }))) {
+		return authError("verification_failed", 401);
+	}
+	if (!(await bindIdentity(env, target.id, config.issuer, input.subject))) return NextResponse.json({ error: "The account or the provider identity was bound in the meantime" }, { status: 409 });
+	// No refresh token yet: the account is checked once the person signs in through the provider.
+	await getDb(env).update(oidcIdentities).set({ state: "unmonitored", lastSignInAt: null, lastOkAt: null }).where(eq(oidcIdentities.userId, target.id));
+	await createAuditLog(env, { actorUserId: actor.id, targetUserId: target.id, action: "auth.oidc_bound", metadata: { issuer: config.issuer, subject: input.subject, by: "admin" } });
+	return NextResponse.json({ ok: true }, { headers: NO_STORE });
+}
+

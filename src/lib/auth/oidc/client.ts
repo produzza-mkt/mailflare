@@ -20,6 +20,7 @@ const ERROR_KEYS: Record<string, TranslationKey> = {
 	rate_limited: "authError.rateLimited",
 	wrong_account: "sso.error.wrongAccount",
 	session_changed: "sso.error.sessionChanged",
+	admin_link_required: "sso.error.adminLinkRequired",
 };
 
 export function ssoErrorKey(code: string | null | undefined): TranslationKey {
@@ -35,7 +36,7 @@ export function ssoStartUrl(options: { next?: string | null; adding?: boolean } 
 	return `/api/auth/oidc/start${query ? `?${query}` : ""}`;
 }
 
-/** Claim what the callback left for this page (a session token or a pending second step). */
+/** Claim what the callback left for this page (a session token, a pending second step or a password confirmation). */
 export async function claimSsoLogin(): Promise<{ ok: boolean; data: SsoHandoverResponse }> {
 	const res = await fetch("/api/auth/oidc/handover", {
 		method: "POST",

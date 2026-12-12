@@ -175,33 +175,61 @@ export function sessionTokenFromLogin(response: Response): string | null {
 	return value ? decodeURIComponent(value) : null;
 }
 
-// ---- Provider sign-in waiting for the account's own second step (rc2 M3) --------------------------------
+// ---- Provider sign-in waiting to be finished (rc2 M3, L3) --------------------------------------------------
 
 /** Longer than a login challenge lives (5 minutes), so the row outlasts the challenge it belongs to. */
 const PENDING_LOGIN_MS = 10 * 60_000;
 
-/**
- * Fork: a provider sign-in whose account asks for its own second step finishes in another route
- * (`/api/auth/mfa/verify`, `/api/auth/passkey/mfa/verify`). Remember, under the challenge, that it came from the
- * provider and with which `sid`, so that route records the web session as a provider session.
- */
-export async function rememberPendingSsoLogin(env: CloudflareEnv, challengeToken: string, userId: string, sid: unknown, now = new Date()): Promise<void> {
-	const db = getDb(env);
-	await db.delete(oidcPendingLogins).where(lt(oidcPendingLogins.expiresAt, now));
-	await db.insert(oidcPendingLogins).values({ challengeHash: await hashSessionToken(challengeToken), userId, sid: sidValue(sid), expiresAt: new Date(now.getTime() + PENDING_LOGIN_MS) });
-}
+export type PendingSsoLogin = typeof oidcPendingLogins.$inferSelect;
+
+/** What a provider sign-in proved, kept until the sign-in is complete. */
+export type ProviderSignIn = { issuer: string; subject: string; sid: unknown; refreshToken: string | null; refreshExpiresIn: number | null };
 
 /**
- * Called once the second step consumed `challengeToken` and `completeLogin` made `login`. A challenge the provider
- * sign-in issued records the new web session as a provider session; when that cannot be done, the session is deleted
- * and false is returned (fail closed: a logout at the provider would not reach it). True otherwise, including for a
- * challenge that did not come from the provider.
+ * Fork: a provider sign-in that is not finished yet, keyed by the hash of a one-time token: the login challenge of
+ * the account's own second step (`/api/auth/mfa/verify`, `/api/auth/passkey/mfa/verify`), or the link token of the
+ * local password confirmation (`/api/auth/oidc/link`, rc2 L3). The identity (`iss`+`sub`), the `sid` and the refresh
+ * token (encrypted like `oidc_refresh_tokens`) wait here: nothing is bound, stored or reinstated before the sign-in
+ * is complete (docs/sso-oidc.md, "Binding").
  */
-export async function finishPendingSsoLogin(env: CloudflareEnv, challengeToken: string, userId: string, login: Response, now = new Date()): Promise<boolean> {
+export async function rememberPendingSsoLogin(env: CloudflareEnv, token: string, userId: string, signIn: ProviderSignIn, now = new Date()): Promise<void> {
 	const db = getDb(env);
-	const [pending] = await db.delete(oidcPendingLogins).where(and(eq(oidcPendingLogins.challengeHash, await hashSessionToken(challengeToken)), gt(oidcPendingLogins.expiresAt, now))).returning();
-	if (!pending) return true;
-	return recordOidcSessionOrDiscard(env, userId, pending.userId === userId ? sessionTokenFromLogin(login) : null, pending.sid);
+	await db.delete(oidcPendingLogins).where(lt(oidcPendingLogins.expiresAt, now));
+	await db.insert(oidcPendingLogins).values({
+		challengeHash: await hashSessionToken(token),
+		userId,
+		sid: sidValue(signIn.sid),
+		issuer: signIn.issuer,
+		subject: signIn.subject,
+		refreshToken: signIn.refreshToken ? await encryptRefreshToken(env, userId, signIn.refreshToken) : null,
+		refreshExpiresAt: signIn.refreshToken && signIn.refreshExpiresIn ? new Date(now.getTime() + signIn.refreshExpiresIn * 1000) : null,
+		expiresAt: new Date(now.getTime() + PENDING_LOGIN_MS),
+	});
+}
+
+/** The unexpired pending sign-in under `token`, left in place. */
+export async function peekPendingSsoLogin(env: CloudflareEnv, token: string, now = new Date()): Promise<PendingSsoLogin | null> {
+	const [row] = await primary(env).select().from(oidcPendingLogins).where(and(eq(oidcPendingLogins.challengeHash, await hashSessionToken(token)), gt(oidcPendingLogins.expiresAt, now))).limit(1);
+	return row ?? null;
+}
+
+/** Removes and returns the unexpired pending sign-in under `token` (single use). */
+export async function takePendingSsoLogin(env: CloudflareEnv, token: string, now = new Date()): Promise<PendingSsoLogin | null> {
+	const [row] = await getDb(env).delete(oidcPendingLogins).where(and(eq(oidcPendingLogins.challengeHash, await hashSessionToken(token)), gt(oidcPendingLogins.expiresAt, now))).returning();
+	return row ?? null;
+}
+
+/** Keeps a pending sign-in taken with `takePendingSsoLogin` under another token (the confirmation's second step). */
+export async function movePendingSsoLogin(env: CloudflareEnv, row: PendingSsoLogin, token: string, now = new Date()): Promise<void> {
+	await getDb(env).insert(oidcPendingLogins).values({ ...row, challengeHash: await hashSessionToken(token), expiresAt: new Date(now.getTime() + PENDING_LOGIN_MS) });
+}
+
+/** The provider sign-in a pending row holds; null when it has no identity (a row written before rc2 L3). */
+export async function pendingSignIn(env: CloudflareEnv, row: PendingSsoLogin, now = new Date()): Promise<ProviderSignIn | null> {
+	if (!row.issuer || !row.subject) return null;
+	const refreshToken = row.refreshToken ? await decryptRefreshToken(env, row.userId, row.refreshToken) : null;
+	const left = row.refreshExpiresAt ? Math.floor((row.refreshExpiresAt.getTime() - now.getTime()) / 1000) : null;
+	return { issuer: row.issuer, subject: row.subject, sid: row.sid, refreshToken, refreshExpiresIn: left && left > 0 ? left : null };
 }
 
 /** How long a step-up at the provider holds back the logout of the session that started it. */

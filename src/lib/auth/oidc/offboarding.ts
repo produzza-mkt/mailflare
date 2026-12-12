@@ -273,12 +273,18 @@ async function closeRealtime(env: CloudflareEnv, userId: string): Promise<void> 
 	}
 }
 
+/** Whether a provider sign-in of this identity may lift its suspension (the seat check comes at reinstatement). */
+export function mayReinstateAfterSignIn(config: Pick<OidcConfig, "offboarding">, identity: Pick<OidcIdentity, "state" | "disabledByOffboarding">): boolean {
+	return config.offboarding.autoReinstate && identity.state === "suspended" && !!identity.disabledByOffboarding;
+}
+
 /**
  * A suspension this feature made, lifted by a new provider sign-in of the same identity (the provider vouches for the
- * person again). False when the setting is off, the suspension was not ours, or no license seat is free.
+ * person again). False when the setting is off, the suspension was not ours, or no license seat is free. Called only
+ * once the sign-in is complete, second factor included (rc2 B3).
  */
 export async function reinstateAfterSignIn(env: CloudflareEnv, config: Pick<OidcConfig, "offboarding">, identity: OidcIdentity, now = new Date()): Promise<boolean> {
-	if (!config.offboarding.autoReinstate || identity.state !== "suspended" || !identity.disabledByOffboarding) return false;
+	if (!mayReinstateAfterSignIn(config, identity)) return false;
 	if (await getAccountSeatError(env)) {
 		console.warn(`OIDC offboarding could not reinstate account ${identity.userId}: no license seat is free`);
 		return false;
