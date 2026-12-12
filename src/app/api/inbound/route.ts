@@ -3,6 +3,7 @@ import { getEnv } from "@/lib/cloudflare";
 import { intakeIncomingMail } from "@/lib/email/intake";
 import { verifyInboundSignature, verifyInboundSignatureV2 } from "@/lib/email/intake-signature";
 import { inboundAttachmentLimitReasonFromRaw } from "@/lib/email/inbound-attachments";
+import { acquireInboundBodySlot, claimReplayMarker } from "@/lib/email/inbound-gate";
 import { RequestBodyTooLargeError } from "@/lib/http/errors";
 import { readRawBody } from "@/lib/http/request";
 import { readHeaderMap } from "@/lib/email/provider-trace";
@@ -26,36 +27,57 @@ export async function POST(request: Request) {
 
 	// Unsigned requests are refused before the body is read; the body is then read with a hard cap.
 	if (!request.headers.get("x-mailflare-signature")) return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
-	// A Vercel function cannot receive a large body, so the relay puts such a message in storage first.
-	const uploadKey = directUploadsEnabled(env) ? request.headers.get(UPLOAD_KEY_HEADER) : null;
+	// Bodies are held in memory until the HMAC is checked, so only a few unauthenticated ones are read at a time.
+	const releaseBody = acquireInboundBodySlot();
+	if (!releaseBody) return NextResponse.json({ error: "Too many inbound requests in flight" }, { status: 429, headers: { "Retry-After": "5" } });
 	let raw: ArrayBuffer;
+	let uploadKey: string | null;
+	let from: string;
+	let to: string;
+	let signature: string;
+	let headerMap: string;
+	let timestamp: string | null;
+	let valid: boolean;
 	try {
-		raw = uploadKey
-			? await readUpload(env, uploadKey, RELAY_UPLOAD_OWNER, MAX_RELAY_BYTES)
-			: await readRawBody(request, MAX_RELAY_BYTES);
-	} catch (error) {
-		if (error instanceof RequestBodyTooLargeError) return NextResponse.json({ error: "Message exceeds the 25 MiB receiving limit" }, { status: 413 });
-		throw error;
+		// A Vercel function cannot receive a large body, so the relay puts such a message in storage first.
+		uploadKey = directUploadsEnabled(env) ? request.headers.get(UPLOAD_KEY_HEADER) : null;
+		try {
+			raw = uploadKey
+				? await readUpload(env, uploadKey, RELAY_UPLOAD_OWNER, MAX_RELAY_BYTES)
+				: await readRawBody(request, MAX_RELAY_BYTES);
+		} catch (error) {
+			if (error instanceof RequestBodyTooLargeError) return NextResponse.json({ error: "Message exceeds the 25 MiB receiving limit" }, { status: 413 });
+			throw error;
+		}
+		from = request.headers.get("x-mailflare-from") ?? "";
+		to = request.headers.get("x-mailflare-to") ?? "";
+		signature = request.headers.get("x-mailflare-signature") ?? "";
+		headerMap = request.headers.get("x-mailflare-headers") ?? "{}";
+		timestamp = request.headers.get("x-mailflare-timestamp");
+		// Relays that send a timestamp sign the header map too and cannot be replayed; older relays only
+		// sign the body, which stays accepted unless INBOUND_REQUIRE_SIGNED_HEADERS is set.
+		valid = !from || !to
+			? false
+			: timestamp
+				? await verifyInboundSignatureV2(secret, signature, raw, from, to, headerMap, timestamp)
+				: env.INBOUND_REQUIRE_SIGNED_HEADERS !== "1" && await verifyInboundSignature(secret, signature, raw, from, to);
+	} finally {
+		releaseBody();
 	}
-	const from = request.headers.get("x-mailflare-from") ?? "";
-	const to = request.headers.get("x-mailflare-to") ?? "";
-	const signature = request.headers.get("x-mailflare-signature") ?? "";
-	const headerMap = request.headers.get("x-mailflare-headers") ?? "{}";
-	const timestamp = request.headers.get("x-mailflare-timestamp");
-	// Relays that send a timestamp sign the header map too and cannot be replayed; older relays only
-	// sign the body, which stays accepted unless INBOUND_REQUIRE_SIGNED_HEADERS is set.
-	const valid = !from || !to
-		? false
-		: timestamp
-			? await verifyInboundSignatureV2(secret, signature, raw, from, to, headerMap, timestamp)
-			: env.INBOUND_REQUIRE_SIGNED_HEADERS !== "1" && await verifyInboundSignature(secret, signature, raw, from, to);
 	if (!valid) return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
 	// Only a signed request may consume the stored message.
 	if (uploadKey) await env.BUCKET.delete(uploadKey);
 	if (timestamp) {
+		// The claim is taken before the first await, so two simultaneous deliveries cannot both see the marker missing.
 		const seenKey = `relay-seen/${signature}`;
-		if (await env.BUCKET.head(seenKey)) return NextResponse.json({ error: "Replayed request" }, { status: 409 });
-		await env.BUCKET.put(seenKey, new Uint8Array(0));
+		const releaseClaim = claimReplayMarker(seenKey);
+		if (!releaseClaim) return NextResponse.json({ error: "Replayed request" }, { status: 409 });
+		try {
+			if (await env.BUCKET.head(seenKey)) return NextResponse.json({ error: "Replayed request" }, { status: 409 });
+			await env.BUCKET.put(seenKey, new Uint8Array(0));
+		} finally {
+			releaseClaim();
+		}
 	}
 	const attachmentLimitReason = await inboundAttachmentLimitReasonFromRaw(raw);
 	if (attachmentLimitReason) return NextResponse.json({ action: "reject", reason: attachmentLimitReason });

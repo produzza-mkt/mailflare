@@ -307,6 +307,7 @@ Migrations run at startup. If one fails, the container exits; see the logs. To r
 | `INBOUND_WEBHOOK_SECRET` | unset | Enables `/api/inbound` for the relay |
 | `MAILFLARE_LICENSE_PLAN` | unset | `team` or `pro` keeps this install on that plan with unlimited seats, without a license key or Paymug. Other values are ignored. |
 | `INBOUND_REQUIRE_SIGNED_HEADERS` | unset | `1` refuses old relays that do not sign headers with a timestamp (their requests can be replayed). Redeploy the relay first. |
+| `INBOUND_MAX_UNAUTH_BODIES` | `8` | Most request bodies `/api/inbound` reads at once before their signature is checked (each up to 25 MiB); the rest get 429 with `Retry-After`. One limit for the whole process. |
 
 ### Notifications and AI
 
