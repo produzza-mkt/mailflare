@@ -20,6 +20,7 @@ import { Alert } from "@/design-system";
 import { SsoSignIn, useSsoReturn } from "@/components/auth/sso-sign-in";
 import type { SsoLoginOptions } from "@/lib/auth/oidc/client-types";
 import { authErrorText } from "@/lib/auth/error-messages";
+import { retryAfterSeconds } from "@/lib/auth/retry-after";
 import { isPasskeyCancellation } from "@/lib/auth/webauthn/browser-errors";
 import {
 	finishPasskeyLogin,
@@ -75,10 +76,17 @@ export function LoginClient({ adding = false, sso = null }: { adding?: boolean; 
     setLoading(true);
     setError(null);
     try {
-      const { ok, status, data } = await submitSsoLink(linkPending.linkToken, linkPassword, new FormData(e.currentTarget).get("turnstileToken"));
+      const { ok, status, retryAfter, data } = await submitSsoLink(linkPending.linkToken, linkPassword, new FormData(e.currentTarget).get("turnstileToken"));
       // A failed Turnstile check (400) leaves the link token unspent (rc2 F1): try again on this screen.
       if (!ok && status === 400 && data.code === "verification_failed") {
         setError(authErrorText(data.code, t, "auth.loginFailed"));
+        setTurnstileReset((value) => value + 1);
+        return;
+      }
+      // Too many attempts (429) is answered before the link token is spent: stay on this screen and show the wait.
+      if (!ok && status === 429) {
+        const wait = retryAfterSeconds(retryAfter);
+        setError(wait ? t("authError.rateLimitedWait", { seconds: String(wait) }) : authErrorText(data.code, t, "auth.loginFailed"));
         setTurnstileReset((value) => value + 1);
         return;
       }
