@@ -53,7 +53,7 @@ resource name) is refused with `409`, so nothing the person created is replaced.
 | `GET whoami` | any | The credential's name, scopes, expiry and rate. |
 | `GET directory` | accounts | Domains, accounts (id, email, name), mailboxes and aliases on the issuer's domains. |
 | `POST domains` | accounts | Adds a domain without DNS changes (`pending`; the DNS step is the cut-over). |
-| `POST accounts` | accounts | Account and personal mailbox through `createAccountResponse` (seats, licence, conflicts), with a random password nobody is shown: people sign in through SSO, and the first provider sign-in binds the account (docs/sso-oidc.md). The mailbox answers on its own domain only unless `useAllDomains: true` is sent. |
+| `POST accounts` | accounts | Account and personal mailbox through `createAccountResponse` (seats, licence, conflicts), with a random password nobody is shown: people sign in through SSO. Optional `oidcSubject` pre-binds the account to the person's provider identity (see "Pre-binding to the SSO identity" below); without it, nobody can confirm the password at a first provider sign-in and the primary admin has to bind the account. The mailbox answers on its own domain only unless `useAllDomains: true` is sent. |
 | `POST aliases` | accounts | An alias of a mailbox. A domain still `pending` is accepted (mail reaches it only after the cut-over). |
 | `POST shared-mailboxes` | accounts | A shared inbox owned by the issuer (Team licence), for a group or list. Own domain only unless `useAllDomains: true`. |
 | `POST mailbox-access` | sharing | Access of an account to a shared inbox. Personal mailboxes cannot be shared in Mailflare: `422`. |
@@ -71,6 +71,39 @@ resource name) is refused with `409`, so nothing the person created is replaced.
 | `POST drive/shares` | sharing | View or edit for another account, on an imported item. |
 | `POST drive/link` | sharing | The read-only "anyone with the link" URL of an imported item. |
 | `GET reconcile?userId=` | reconcile | Counts and sizes for one account (messages by state, labels, events, cards, Drive items, shares, links, imported items). |
+
+## Pre-binding to the SSO identity
+
+An imported account has a random password nobody knows. A first provider sign-in of an account that has a password
+asks for that password before it binds the account (docs/sso-oidc.md, "Binding"), so an imported account could not
+sign in through SSO. The import binds it beforehand instead (rc2 P6):
+
+- `POST accounts` takes `oidcSubject`: the `sub` the provider gives that person (with Authentik and
+  `sub_mode: hashed_user_id`, the user's `uid` from `GET /api/v3/core/users/?email=`). The issuer is always the
+  configured `OIDC_ISSUER`; the import cannot name another one.
+- The binding is recorded like the primary admin's `bind` (admin, OIDC accounts): state `unmonitored` until the person
+  signs in through the provider, and an `auth.oidc_bound` row in the audit log with `source: "import"`, the issuer, the
+  `sub` and the credential id. The answer carries `oidcBound: true`.
+- The same call again (same account, same `sub`) answers as before and changes nothing: no second audit row, and an
+  identity that has signed in since keeps its state.
+- Sending `oidcSubject` to an account that already exists binds it too, which is how an account imported earlier
+  without it gets bound. Only an account an import credential created (`import_audit` has its `POST accounts` answered
+  `201`), that nobody has ever signed in to and that is not an admin, can be bound this way: an import credential is a
+  bearer token and must not be able to point someone's provider identity at an account another person can sign in
+  to. Any other account is bound by the primary admin, with step-up.
+
+Refusals carry a `code`, and a refused call creates no account:
+
+| Status | `code` | When |
+| --- | --- | --- |
+| `400` | `oidc_subject_invalid` | `oidcSubject` is present but not a non-empty string of at most 191 characters. |
+| `422` | `oidc_not_configured` | SSO is not configured (no `OIDC_ISSUER`, or an incomplete configuration). |
+| `409` | `oidc_subject_taken` | This `sub` is bound to another account. |
+| `409` | `oidc_account_bound` | The account is bound to another identity. |
+| `409` | `oidc_prelink_refused` | The account is not one the import may bind (see above). |
+
+A client that gets one of these can repeat the call without `oidcSubject` to get the account, and report the binding
+as a manual step. Tests: `tests/rc2-import-prelink.test.mjs`.
 
 ## What imported data does and does not do
 
