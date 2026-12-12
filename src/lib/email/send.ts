@@ -217,10 +217,40 @@ export async function sendEmail(
 	// Fork (docs/outbound-delivery.md): the immediate send claims its job with a lease like the queue does, so a crash
 	// mid-send is found by the delivery sweep. A temporary provider failure is not an error for the caller: the message
 	// is accepted for delivery and retried (a caller that sent it again would duplicate it).
-	const lease = await claimDeliveryJob(db, jobId, messageId, { from: ["queued"] });
-	if (!lease) return { messageId, retrying: true };
-	const result = await deliverEmail(env, delivery, lease);
+	// Fork (drain): during a shutdown the job is not claimed; it stays queued and goes out after the restart. A claim
+	// already under way is handed to the queue, so the shutdown waits for it.
+	if (outboundDraining(env)) {
+		await deferForDrain(env, jobId, messageId, new Date());
+		return { messageId, retrying: true };
+	}
+	const result = await holdForDrain(env, (async () => {
+		const lease = await claimDeliveryJob(db, jobId, messageId, { from: ["queued"] });
+		return lease ? deliverEmail(env, delivery, lease) : null;
+	})());
+	if (!result) return { messageId, retrying: true };
 	return { messageId, ...noteOf(result) };
+}
+
+/**
+ * Fork (drain, docs/outbound-delivery.md): the self-hosted outbound queue says when the server is shutting down
+ * (`stopping`) and waits for the claimed sends handed to it (`hold`). The Workers queue has neither, and never drains.
+ */
+type DrainableQueue = { stopping?: boolean; hold?: (work: Promise<unknown>) => void };
+const drainableQueue = (env: CloudflareEnv) => env.OUTBOUND_QUEUE as unknown as DrainableQueue | undefined;
+const outboundDraining = (env: CloudflareEnv) => drainableQueue(env)?.stopping === true;
+function holdForDrain<T>(env: CloudflareEnv, work: Promise<T>): Promise<T> {
+	drainableQueue(env)?.hold?.(work);
+	return work;
+}
+
+/** Fork (drain): the job is left as it is, and its wake-up waits in the queue for the next boot; the sweep is the fallback. */
+async function deferForDrain(env: CloudflareEnv, jobId: string, messageId: string, at: Date): Promise<void> {
+	console.warn(`Outbound job ${jobId}: shutting down, left for the next boot`);
+	try {
+		await enqueueOutboundJob(env, jobId, messageId, at);
+	} catch (error) {
+		console.error(`Outbound job ${jobId}: its wake-up could not be queued for the next boot; the delivery sweep will start it`, error);
+	}
 }
 
 /** Fork: a send accepted for delivery that has not reached the provider yet, or whose outcome is unknown. */
@@ -569,10 +599,14 @@ export async function sendScheduledMessageNow(env: CloudflareEnv, messageId: str
 	const delivery = deliveryFromJob(job.id, messageId, job.payload);
 	// Load first: a failure here must leave the job queued so the scheduled send can retry.
 	delivery.attachments = await hydrateOutboundAttachmentContents(env, await loadMessageAttachmentRefs(env, messageId));
-	const lease = await claimDeliveryJob(db, job.id, messageId, { from: ["queued"] });
-	if (!lease) return false;
-	await deliverEmail(env, delivery, lease, { recheckCeiling: true });
-	return true;
+	// Fork (drain): not during a shutdown; the message keeps its schedule.
+	if (outboundDraining(env)) return false;
+	return holdForDrain(env, (async () => {
+		const lease = await claimDeliveryJob(db, job.id, messageId, { from: ["queued"] });
+		if (!lease) return false;
+		await deliverEmail(env, delivery, lease, { recheckCeiling: true });
+		return true;
+	})());
 }
 
 /** Wake-ups name the instant they were queued for; one naming another instant is stale (a newer one exists). */
@@ -600,6 +634,8 @@ export async function processOutboundQueue(
 		}
 		const delivery = deliveryFromJob(payload.jobId, payload.messageId, job.payload);
 		delivery.attachments = await hydrateOutboundAttachmentContents(env, await loadMessageAttachmentRefs(env, payload.messageId));
+		// Fork (drain): a consumer started just before the shutdown does not claim; the retry goes out after the restart.
+		if (outboundDraining(env)) return deferForDrain(env, payload.jobId, payload.messageId, due ?? new Date());
 		const lease = await claimDeliveryJob(db, payload.jobId, payload.messageId, { from: ["retrying"] });
 		if (lease) await deliverQueued(env, delivery, lease);
 		return;
@@ -615,6 +651,8 @@ export async function processOutboundQueue(
 	}
 	// Load first: a failure here must leave the job queued so the queue retry can send it.
 	delivery.attachments = await hydrateOutboundAttachmentContents(env, await loadMessageAttachmentRefs(env, payload.messageId));
+	// Fork (drain): a consumer started just before the shutdown does not claim; the job stays queued for the restart.
+	if (outboundDraining(env)) return deferForDrain(env, payload.jobId, payload.messageId, scheduledAt);
 	// Claim the job before delivering. Cancelling deletes only a job that is still
 	// "queued", so exactly one of cancel and delivery wins.
 	const lease = await claimDeliveryJob(db, payload.jobId, payload.messageId, { from: ["queued"], dueAt: job.scheduledAt });
