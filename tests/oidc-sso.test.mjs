@@ -206,12 +206,12 @@ async function startLogin(query = "") {
 	assert.equal(response.status, 303);
 	const location = new URL(response.headers.get("Location"));
 	provider.lastNonce = location.searchParams.get("nonce");
-	return { response, location, flow: cookieValue(response, "ep_oidc_flow") };
+	return { response, location, flow: cookieValue(response, "__Host-ep_oidc_flow") };
 }
 
 async function callback({ flow, state, code = "good-code", extra = "", cookies = {} }) {
 	const query = new URLSearchParams({ code, state });
-	return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}${extra}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: flow, ...cookies }) } }));
+	return app.callback(new Request(`https://mail.test/api/auth/oidc/callback?${query}${extra}`, { headers: { Cookie: cookieHeader({ "__Host-ep_oidc_flow": flow, ...cookies }) } }));
 }
 
 async function signIn(options = {}) {
@@ -266,13 +266,13 @@ test("a verified email signs in the matching account through completeLogin, and 
 	assert.equal(auth.searchParams.get("code_challenge_method"), "S256");
 	assert.match(auth.searchParams.get("code_challenge"), /^[A-Za-z0-9_-]{43}$/);
 	assert.equal(auth.searchParams.get("prompt"), null, "a sign-in does not force re-authentication");
-	assert.match(started.response.headers.getSetCookie()[0], /^ep_oidc_flow=.*Path=\/api\/auth\/oidc; Max-Age=600; HttpOnly; SameSite=Lax/);
+	assert.match(started.response.headers.getSetCookie()[0], /^__Host-ep_oidc_flow=.*; Path=\/; Max-Age=600; HttpOnly; SameSite=Lax; Secure$/);
 
 	assert.equal(response.status, 303);
 	assert.equal(location, "/login/sso", "relative, never the session token in the URL");
 	assert.deepEqual(globalThis.oidc.logins, ["alice"]);
 	assert.equal(cookieValue(response, "ep_session"), "sess-alice");
-	assert.equal(cookieValue(response, "ep_oidc_flow"), "", "the flow cookie is cleared");
+	assert.equal(cookieValue(response, "__Host-ep_oidc_flow"), "", "the flow cookie is cleared");
 	const [request] = provider.tokenRequests;
 	assert.equal(request.form.get("grant_type"), "authorization_code");
 	assert.equal(request.form.get("redirect_uri"), "https://mail.test/api/auth/oidc/callback");
@@ -280,15 +280,15 @@ test("a verified email signs in the matching account through completeLogin, and 
 	assert.equal(request.form.get("client_secret"), null, "client_secret_basic by default");
 	assert.equal(request.authorization, `Basic ${btoa("mailflare-client:s3cret+value")}`);
 
-	const result = cookieValue(response, "ep_oidc_result");
+	const result = cookieValue(response, "__Host-ep_oidc_result");
 	const claim = (headers = { "Sec-Fetch-Site": "same-origin" }, session = "sess-alice") =>
-		app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { ...headers, Cookie: cookieHeader({ ep_oidc_result: result, ep_session: session }) }, body: JSON.stringify({ kind: "login" }) }));
+		app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { ...headers, Cookie: cookieHeader({ "__Host-ep_oidc_result": result, ep_session: session }) }, body: JSON.stringify({ kind: "login" }) }));
 	assert.equal((await claim({ "Sec-Fetch-Site": "cross-site" })).status, 403);
 	assert.equal((await claim(undefined, "sess-admin")).status, 401, "only the session the callback created");
 	const claimed = await claim();
 	assert.equal(claimed.status, 200);
 	assert.deepEqual(await claimed.json(), { ok: true, token: "sess-alice", redirect: "/settings/app-passwords" });
-	assert.equal(cookieValue(claimed, "ep_oidc_result"), "", "claimed once: the cookie is cleared");
+	assert.equal(cookieValue(claimed, "__Host-ep_oidc_result"), "", "claimed once: the cookie is cleared");
 });
 
 test("ES256 ID tokens are accepted", async () => {
@@ -357,7 +357,7 @@ test("a mismatched state is refused before the code is exchanged", async () => {
 	const response = await callback({ flow: started.flow, state: "not-the-state" });
 	assert.equal(errorOf(response.headers.get("Location")), "invalid");
 	assert.equal(provider.tokenRequests.length, 0);
-	assert.equal(cookieValue(response, "ep_oidc_flow"), "");
+	assert.equal(cookieValue(response, "__Host-ep_oidc_flow"), "");
 });
 
 test("a missing, tampered, foreign or expired flow cookie is refused", async () => {
@@ -462,7 +462,7 @@ test("an account that requires a second step gets the usual login challenge unle
 	assert.deepEqual(globalThis.oidc.logins, [], "no session yet");
 	assert.deepEqual(globalThis.oidc.challenges, ["alice"]);
 	assert.doesNotMatch(location, /challenge/);
-	const claimed = await app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Cookie: cookieHeader({ ep_oidc_result: cookieValue(response, "ep_oidc_result") }) }, body: JSON.stringify({ kind: "login" }) }));
+	const claimed = await app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Cookie: cookieHeader({ "__Host-ep_oidc_result": cookieValue(response, "__Host-ep_oidc_result") }) }, body: JSON.stringify({ kind: "login" }) }));
 	assert.deepEqual(await claimed.json(), { ok: true, mfaRequired: true, challengeToken: "mfa-challenge-alice", methods: ["totp"], redirect: "/calendar" });
 
 	setup({ env: { OIDC_TRUST_MFA: "1" } });
@@ -486,7 +486,7 @@ test("next keeps only same-origin paths", () => {
 test("an open-redirect next falls back to the inbox through the whole flow", async () => {
 	setup();
 	const { response } = await signIn({ query: `?next=${encodeURIComponent("//evil.test/phish")}` });
-	const claimed = await app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Cookie: cookieHeader({ ep_oidc_result: cookieValue(response, "ep_oidc_result"), ep_session: "sess-alice" }) }, body: JSON.stringify({ kind: "login" }) }));
+	const claimed = await app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Cookie: cookieHeader({ "__Host-ep_oidc_result": cookieValue(response, "__Host-ep_oidc_result"), ep_session: "sess-alice" }) }, body: JSON.stringify({ kind: "login" }) }));
 	assert.equal((await claimed.json()).redirect, "/inbox");
 });
 
@@ -528,7 +528,7 @@ async function startStepUp({ action = "app_password.create", code, bearer = "ses
 	if (response.status !== 200) return { response };
 	const url = new URL((await response.json()).url);
 	provider.lastNonce = url.searchParams.get("nonce");
-	return { response, url, flow: cookieValue(response, "ep_oidc_flow") };
+	return { response, url, flow: cookieValue(response, "__Host-ep_oidc_flow") };
 }
 
 const grants = () => sqlite.prepare("SELECT * FROM auth_step_ups").all();
@@ -548,8 +548,8 @@ test("a step-up re-authenticates at the provider and mints a grant for this sess
 	assert.equal(grant.purpose, "app_password.create");
 	assert.equal(grant.session_hash, "hash-sess-alice");
 
-	const result = cookieValue(response, "ep_oidc_result");
-	const claim = (bearer, action = "app_password.create") => app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Authorization: `Bearer ${bearer}`, Cookie: cookieHeader({ ep_oidc_result: result }) }, body: JSON.stringify({ kind: "step_up", action }) }));
+	const result = cookieValue(response, "__Host-ep_oidc_result");
+	const claim = (bearer, action = "app_password.create") => app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Authorization: `Bearer ${bearer}`, Cookie: cookieHeader({ "__Host-ep_oidc_result": result }) }, body: JSON.stringify({ kind: "step_up", action }) }));
 	assert.equal((await claim("sess-alice", "passkey.add")).status, 409, "another action gets nothing");
 	assert.equal((await claim("sess-admin")).status, 401, "another account gets nothing");
 	const claimed = await claim("sess-alice");
@@ -623,7 +623,7 @@ test("with the real completeLogin, the callback creates a session row and carrie
 	const started = await realLogin.start(new Request("https://mail.test/api/auth/oidc/start"));
 	const location = new URL(started.headers.get("Location"));
 	provider.lastNonce = location.searchParams.get("nonce");
-	const response = await realLogin.callback(new Request(`https://mail.test/api/auth/oidc/callback?code=good-code&state=${location.searchParams.get("state")}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow") }) } }));
+	const response = await realLogin.callback(new Request(`https://mail.test/api/auth/oidc/callback?code=good-code&state=${location.searchParams.get("state")}`, { headers: { Cookie: cookieHeader({ "__Host-ep_oidc_flow": cookieValue(started, "__Host-ep_oidc_flow") }) } }));
 	assert.equal(response.headers.get("Location"), "/login/sso");
 	const token = cookieValue(response, "ep_session");
 	assert.match(token, /^sess_/);
@@ -631,7 +631,7 @@ test("with the real completeLogin, the callback creates a session row and carrie
 	assert.equal(rows.length, 1);
 	assert.equal(rows[0].user_id, "alice");
 	assert.notEqual(rows[0].token_hash, token, "only the hash is stored");
-	assert.ok(cookieValue(response, "ep_oidc_result"));
+	assert.ok(cookieValue(response, "__Host-ep_oidc_result"));
 });
 
 // ---- Fork: provider identity binding and offboarding inputs (docs/sso-oidc.md, "Offboarding") -------
@@ -677,7 +677,7 @@ test("with OIDC_OFFBOARDING, sign-in asks for offline_access and keeps the refre
 	const location = new URL(started.headers.get("Location"));
 	assert.equal(location.searchParams.get("scope"), "openid email profile offline_access");
 	provider.lastNonce = location.searchParams.get("nonce");
-	const response = await realLogin.callback(new Request(`https://mail.test/api/auth/oidc/callback?code=good-code&state=${location.searchParams.get("state")}`, { headers: { Cookie: cookieHeader({ ep_oidc_flow: cookieValue(started, "ep_oidc_flow") }) } }));
+	const response = await realLogin.callback(new Request(`https://mail.test/api/auth/oidc/callback?code=good-code&state=${location.searchParams.get("state")}`, { headers: { Cookie: cookieHeader({ "__Host-ep_oidc_flow": cookieValue(started, "__Host-ep_oidc_flow") }) } }));
 	assert.equal(response.headers.get("Location"), "/login/sso");
 	const stored = sqlite.prepare("SELECT token FROM oidc_refresh_tokens WHERE user_id = 'alice'").get();
 	assert.match(stored.token, /^v1\./);
@@ -695,8 +695,8 @@ test("the provider confirmation also covers API keys and MCP key send approval (
 		provider.idToken = (nonce) => signJwt(baseClaims(nonce, { auth_time: now() }));
 		const response = await callback({ flow: started.flow, state: started.url.searchParams.get("state"), cookies: { ep_session: "sess-alice" } });
 		assert.equal(response.headers.get("Location"), `/settings/api-keys?oidc_step_up=${action}`);
-		const result = cookieValue(response, "ep_oidc_result");
-		const claimed = await app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Authorization: "Bearer sess-alice", Cookie: cookieHeader({ ep_oidc_result: result }) }, body: JSON.stringify({ kind: "step_up", action }) }));
+		const result = cookieValue(response, "__Host-ep_oidc_result");
+		const claimed = await app.handover(new Request("https://mail.test/api/auth/oidc/handover", { method: "POST", headers: { "Sec-Fetch-Site": "same-origin", Authorization: "Bearer sess-alice", Cookie: cookieHeader({ "__Host-ep_oidc_result": result }) }, body: JSON.stringify({ kind: "step_up", action }) }));
 		const { stepUpToken } = await claimed.json();
 		assert.equal(await app.consumeStepUpGrant({}, { token: stepUpToken, userId: "alice", sessionToken: "sess-alice", action }), true, action);
 	}

@@ -103,10 +103,13 @@ export function readRequestCookie(request: Request, name: string): string | unde
 	return undefined;
 }
 
-/** A `Set-Cookie` value: httpOnly, SameSite=Lax, Secure in production (as the session cookie). */
+/**
+ * A `Set-Cookie` value: httpOnly, SameSite=Lax and always Secure. Fork (rc2 L5, B7): the OIDC cookies use the
+ * `__Host-` prefix, which a browser only accepts with Secure, Path=/ and no Domain, in development too
+ * (browsers treat http://localhost as a secure context).
+ */
 export function serializeCookie(name: string, value: string, options: { path: string; maxAge: number }): string {
-	const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-	return `${name}=${encodeURIComponent(value)}; Path=${options.path}; Max-Age=${options.maxAge}; HttpOnly; SameSite=Lax${secure}`;
+	return `${name}=${encodeURIComponent(value)}; Path=${options.path}; Max-Age=${options.maxAge}; HttpOnly; SameSite=Lax; Secure`;
 }
 
 /** Add `params` to a same-origin path, keeping what it already has. */
