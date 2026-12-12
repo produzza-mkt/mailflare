@@ -51,11 +51,12 @@ test("a send that stores its slot late, ahead of one that already passed, does n
 	// A passed its first check and waits to store its slot, with an earlier time than B's.
 	const a = m.ceiling.takeSendingSlot(env, "u1", "slot-a", 1, now - 5000).then(() => "ok", () => "refused");
 	await reachedInsert.promise;
-	// B takes its slot and checks again, all while A waits.
-	const b = await m.ceiling.takeSendingSlot(env, "u1", "slot-b", 1, now).then(() => "ok", () => "refused");
+	// B asks while A waits: under the lock B queues behind A (it does not run in between).
+	const b = m.ceiling.takeSendingSlot(env, "u1", "slot-b", 1, now).then(() => "ok", () => "refused");
+	await new Promise((resolve) => setImmediate(resolve));
 	release.resolve();
-	const results = [await a, b];
+	const results = [await a, await b];
 	const stored = f.raw.prepare("SELECT COUNT(*) AS n FROM outbound_sends").get().n;
-	assert.ok(stored <= 2, `${stored} slots stored under a ceiling of 2 (${results.join(", ")})`);
-	assert.ok(results.includes("ok"), "the one that was first still passes");
+	assert.deepEqual(results, ["ok", "refused"], "A, which asked first, passes; B finds the hour full");
+	assert.equal(stored, 2, `exactly the ceiling of 2 is stored (seed and A), got ${stored}`);
 });

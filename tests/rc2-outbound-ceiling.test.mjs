@@ -15,8 +15,8 @@ test("N parallel sends above the ceiling: never more than the ceiling passes", a
 	const f = await createFixture(t, m);
 	Object.assign(f.env, { OUTBOUND_MAX_PER_HOUR: "5", OUTBOUND_TENANT_MAX_PER_HOUR: "0" });
 	const results = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => m.ceiling.takeSendingSlot(f.env, "u1", `job_${i}`, 1)));
-	// F2: the second check counts every slot of the window, so sends racing each other may refuse each other (the safe side).
-	assert.ok(results.filter((r) => r.status === "fulfilled").length <= 5);
+	// F3: the check and the insert run under a lock, so the result is exact: the ceiling passes, no more and no fewer.
+	assert.equal(results.filter((r) => r.status === "fulfilled").length, 5);
 	for (const r of results.filter((r) => r.status === "rejected")) assert.ok(r.reason instanceof m.ceiling.OutboundCeilingError);
 	assert.equal(f.raw.prepare("SELECT COUNT(*) AS n FROM outbound_sends").get().n, results.filter((r) => r.status === "fulfilled").length, "a refused send leaves no slot behind");
 	// Sent one after the other, exactly the ceiling passes.
@@ -31,12 +31,12 @@ test("parallel sends above the recipient ceiling and the tenant ceiling are held
 	const f = await createFixture(t, m);
 	Object.assign(f.env, { OUTBOUND_MAX_PER_HOUR: "0", OUTBOUND_MAX_RECIPIENTS_PER_HOUR: "10" });
 	const byRecipients = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => m.ceiling.takeSendingSlot(f.env, "u1", `r_${i}`, 3)));
-	assert.ok(byRecipients.filter((r) => r.status === "fulfilled").length <= 3);
+	assert.equal(byRecipients.filter((r) => r.status === "fulfilled").length, 3);
 
 	const g = await createFixture(t, m);
 	Object.assign(g.env, { OUTBOUND_MAX_PER_HOUR: "0", OUTBOUND_MAX_RECIPIENTS_PER_HOUR: "0", OUTBOUND_TENANT_MAX_PER_HOUR: "4" });
 	const byTenant = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => m.ceiling.takeSendingSlot(g.env, "u1", `t_${i}`, 1)));
-	assert.ok(byTenant.filter((r) => r.status === "fulfilled").length <= 4);
+	assert.equal(byTenant.filter((r) => r.status === "fulfilled").length, 4);
 });
 
 test("scheduled sends due at the same instant respect the ceiling", async (t) => {
@@ -54,7 +54,7 @@ test("scheduled sends due at the same instant respect the ceiling", async (t) =>
 	f.raw.prepare("UPDATE outbound_jobs SET scheduled_at = ?").run(seconds() - 1);
 	const jobs = f.raw.prepare("SELECT id, message_id FROM outbound_jobs").all();
 	await Promise.all(jobs.map((job) => m.send.processOutboundQueue(f.env, { kind: "email.scheduled", jobId: job.id, messageId: job.message_id, scheduledAt: new Date(Date.now() - 1000).toISOString() })));
-	assert.ok(f.sent.length <= 2, "never more than the ceiling goes out");
+	assert.equal(f.sent.length, 2, "exactly the ceiling goes out");
 	const states = f.raw.prepare("SELECT status FROM messages WHERE direction = 'outbound'").all().map((r) => r.status);
 	assert.equal(states.filter((s) => s === "sent").length, f.sent.length);
 	assert.equal(states.filter((s) => s === "sent" || s === "failed").length, 4, "the rest failed, none is left hanging");
