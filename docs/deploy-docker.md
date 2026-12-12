@@ -79,6 +79,8 @@ Use one or both.
 
 Resend and Amazon SES also work, per domain ([providers](providers.md)).
 
+> **Automatic replies.** They go out only for mail with a trusted authentication result: `Authentication-Results` from `mx.cloudflare.net` (the Cloudflare relay) or an SES verdict. A different relay in front of Mailflare leaves the automatic reply silent. (The built-in SMTP listener checks SPF, DKIM and DMARC itself, so it is not affected.) See [Deliverability](deliverability.md#automatic-replies-need-a-trusted-authentication-result).
+
 ### Built-in SMTP listener
 
 1. Point the domain's MX record at your server.

@@ -33,6 +33,13 @@ Other ways to bind:
 - **From an open session.** A signed-in person who confirms a change with the provider ([Confirming your identity](#confirming-your-identity)) binds the account, if the provider asserts the same verified address. The session is the proof.
 - **Pre-binding by the primary admin.** `POST /api/admin/oidc/accounts` with `{"userId": "...", "action": "bind", "subject": "<sub>", "stepUpToken": "..."}` binds an unbound account to the `sub` the provider gives that person, under the configured issuer (`issuer`, if sent, must equal `OIDC_ISSUER`). It needs a confirmation (`admin.oidc_bind`, for that account) and is recorded as `auth.oidc_bound`. The account is `unmonitored` until the person signs in through the provider. In Authentik, the `sub` depends on the provider's **Subject mode** (by default a hash of the user id: read it from a token or the user's consent). There is no screen for this yet.
 
+Two cases wait for the primary admin:
+
+- An account **imported** without an `oidcSubject` (no binding) stays locked out of single sign-on until an admin binds it (pre-binding above).
+- An account with `requireSecondFactor` that has **no TOTP** cannot bind itself unless `OIDC_TRUST_MFA` is on: the provider's sign-in cannot stand in for the second step, so it is refused (`secondFactorUnavailable`) and the admin pre-binds it.
+
+**Residual risk (pre-binding).** Before pre-binding, the check that nobody has signed in to the account cannot see an API key or app password that was used and then revoked (DAV and JMAP only, or the `legacy` and `mcp` kinds), nor evidence that has already left the audit retention. Closing that would take a persistent marker, which needs a migration; it is left out of rc2.
+
 To move accounts to another provider (a new issuer), the primary admin unbinds them (see [the admin listing](#admin-listing-and-audit-trail)). Their next sign-in binds them again under the rules above. An auto-provisioned account has a random password nobody knows, so after an unbind only a pre-binding (or a password reset) links it again.
 
 ## Settings

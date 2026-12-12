@@ -74,6 +74,12 @@ The Deliverability page shows address, reason, source, event count and last even
 
 Table `email_suppressions` stores the address, reason, source, confirmation, first reporting Message-ID, a short diagnostic (300 characters), counts and times. It is in backups. Settings are in `app_settings`: `suppression_mode`, `resend_events_webhook_id`, `resend_events_webhook_secret`, `ses_feedback`. **The Resend secret is stored as plain text**, so protect backups.
 
+## Automatic replies need a trusted authentication result
+
+An automatic reply (vacation responder) goes out only when the inbound message carries a **trusted** authentication result: an `Authentication-Results` header from `mx.cloudflare.net` (Cloudflare Email Routing), or the verdict of Amazon SES (the built-in SMTP listener checks SPF, DKIM and DMARC itself). A DMARC pass counts; with no DMARC verdict, an SPF pass counts when the envelope sender and the From address share the same organisational domain (Public Suffix List). A DMARC fail, or no usable result, gets no reply, so a forged sender cannot be used for backscatter.
+
+A different relay in front of Mailflare (its own header, or none) leaves the automatic reply **silent**: the header is ignored as untrusted.
+
 ## Troubleshooting
 
 | Problem | Cause | Fix |
