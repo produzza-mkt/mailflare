@@ -9,6 +9,7 @@ import { SuppressedRecipientError } from "@/lib/deliverability/suppression-utils
 import { newId } from "@/lib/ids";
 import type { MailboxAutoReplyInput } from "./auto-reply-types";
 import { hasListOrBulkPrecedence } from "@/lib/email/bulk-mail";
+import { organisationalDomain } from "@/lib/deliverability/org-domain";
 
 // One reply per sender per window. Four days matches the interval Dovecot's
 // vacation plugin commonly uses (:days 4).
@@ -113,10 +114,11 @@ export async function sendMailboxAutoReply(
 function isAuthenticated(input: MailboxAutoReplyInput): boolean {
 	if (input.dmarc) return input.dmarc === "pass";
 	if (input.spf !== "pass") return false;
-	const envelopeDomain = domainOf(input.envelopeFrom);
-	const fromDomain = domainOf(input.fromAddress);
-	if (!envelopeDomain || !fromDomain) return false;
-	return envelopeDomain === fromDomain || envelopeDomain.endsWith(`.${fromDomain}`) || fromDomain.endsWith(`.${envelopeDomain}`);
+	// Relaxed alignment, as DMARC does it: the same organisational domain from the Public Suffix List (rc2 F3). A public
+	// suffix, an address or an invalid name has none, so it never aligns.
+	const envelopeOrg = organisationalDomain(domainOf(input.envelopeFrom));
+	const fromOrg = organisationalDomain(domainOf(input.fromAddress));
+	return !!envelopeOrg && envelopeOrg === fromOrg;
 }
 
 function domainOf(address: string | null | undefined): string {
