@@ -83,7 +83,10 @@ export async function POST(request: Request) {
 	if (!isPrimaryAdmin(auth.user)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 	if (!hasValidSessionMutationOrigin(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 	const parsed = actionSchema.safeParse(await readJsonBody(request, 4096).catch(() => null));
-	if (!parsed.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+	if (!parsed.success) {
+		const badSubject = parsed.error.issues.some((issue) => issue.path[0] === "subject");
+		return NextResponse.json({ error: "Invalid request", code: badSubject ? "invalid_subject" : "invalid_request" }, { status: 400 });
+	}
 	const db = getDb(env);
 	if (parsed.data.action === "bind") return preBind(env, request, auth.user, parsed.data);
 	const [identity] = await db.select().from(oidcIdentities).where(eq(oidcIdentities.userId, parsed.data.userId)).limit(1);
@@ -94,24 +97,33 @@ export async function POST(request: Request) {
 	return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }
 
-/** Pre-binding by the operator (see the header comment). Checks before the step-up, so a refused request keeps the grant. */
+/**
+ * Pre-binding by the operator (see the header comment). Checks before the step-up, so a refused request keeps the grant.
+ * Every refusal carries a machine `code` for the admin page; a refused step-up is the usual `verification_failed`.
+ */
 async function preBind(env: CloudflareEnv, request: Request, actor: { id: string }, input: { userId: string; subject: string; issuer?: string; stepUpToken?: string }) {
 	const config = readOidcConfig(env);
-	if (!config) return NextResponse.json({ error: "Single sign-on is not configured" }, { status: 409 });
-	if (input.issuer !== undefined && input.issuer !== config.issuer) return NextResponse.json({ error: "Only the configured issuer can be bound" }, { status: 400 });
+	if (!config) return bindRefusal("Single sign-on is not configured", "sso_not_configured", 409);
+	if (input.issuer !== undefined && input.issuer !== config.issuer) return bindRefusal("Only the configured issuer can be bound", "invalid_issuer", 400);
 	const db = getDb({ DB: env.DB_PRIMARY ?? env.DB } as CloudflareEnv);
 	const [target] = await db.select({ id: users.id, deletedAt: users.deletedAt }).from(users).where(eq(users.id, input.userId)).limit(1);
-	if (!target || target.deletedAt) return NextResponse.json({ error: "Not found" }, { status: 404 });
-	if (await getIdentity(env, target.id)) return NextResponse.json({ error: "The account is already bound; unbind it first" }, { status: 409 });
-	if (await findIdentityBySubject(env, config.issuer, input.subject)) return NextResponse.json({ error: "This provider identity is bound to another account" }, { status: 409 });
+	if (!target || target.deletedAt) return bindRefusal("Not found", "account_not_found", 404);
+	if (await getIdentity(env, target.id)) return bindRefusal("The account is already bound; unbind it first", "already_linked", 409);
+	if (await findIdentityBySubject(env, config.issuer, input.subject)) return bindRefusal("This provider identity is bound to another account", "subject_taken", 409);
 	const sessionToken = getSessionTokenFromRequestHeaders(request);
 	if (!input.stepUpToken || !sessionToken || !(await consumeStepUpGrant(env, { token: input.stepUpToken, userId: actor.id, sessionToken, action: "admin.oidc_bind", targetUserId: target.id }))) {
 		return authError("verification_failed", 401);
 	}
-	if (!(await bindIdentity(env, target.id, config.issuer, input.subject))) return NextResponse.json({ error: "The account or the provider identity was bound in the meantime" }, { status: 409 });
+	if (!(await bindIdentity(env, target.id, config.issuer, input.subject))) return bindRefusal("The account or the provider identity was bound in the meantime", "bind_conflict", 409);
 	// No refresh token yet: the account is checked once the person signs in through the provider.
 	await getDb(env).update(oidcIdentities).set({ state: "unmonitored", lastSignInAt: null, lastOkAt: null }).where(eq(oidcIdentities.userId, target.id));
 	await createAuditLog(env, { actorUserId: actor.id, targetUserId: target.id, action: "auth.oidc_bound", metadata: { issuer: config.issuer, subject: input.subject, by: "admin" } });
 	return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }
 
+
+type BindRefusalCode = "sso_not_configured" | "invalid_issuer" | "account_not_found" | "already_linked" | "subject_taken" | "bind_conflict";
+
+function bindRefusal(error: string, code: BindRefusalCode, status: number) {
+	return NextResponse.json({ error, code }, { status, headers: NO_STORE });
+}

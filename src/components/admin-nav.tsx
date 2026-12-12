@@ -15,6 +15,8 @@ import {
   Bot,
   ShieldCheck,
   ShieldAlert,
+  Link2,
+  FolderInput,
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { matchesAdminSearch } from "./admin-search-utils";
@@ -62,6 +64,8 @@ const sections: { id?: string; labelKey?: TranslationKey; links: AdminNavLink[] 
     links: [
       { href: "/general", labelKey: "admin.nav.general", icon: Settings, permission: "primary" },
       { href: "/accounts", labelKey: "admin.nav.accounts", icon: Users },
+      { href: "/sso-accounts", labelKey: "admin.nav.ssoAccounts", icon: Link2, permission: "users" },
+      { href: "/import-credentials", labelKey: "admin.nav.importCredentials", icon: FolderInput, permission: "primary" },
       { href: "/agent", labelKey: "admin.nav.agent", icon: Bot, permission: "primary" },
       { href: "/api-keys", labelKey: "admin.nav.apiKeys", icon: KeyRound, permission: "primary" },
       { href: "/activity", labelKey: "admin.nav.activity", icon: Activity, permission: "primary" },

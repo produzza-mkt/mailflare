@@ -131,6 +131,21 @@ test("lista traz conta só de senha, unmonitored e admin primário", async () =>
 	assert.ok(!rows.some((row) => "token" in row || "refreshToken" in row), "never a token");
 });
 
+test("cada linha diz se a conta tem vínculo e se tem senha, nunca o hash (rc3-ui)", async () => {
+	await setup();
+	tenant.sqlite.exec("UPDATE users SET password_hash = '$2a$04$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234' WHERE id = 'bob'");
+	const rows = await app.offboarding.listUncoveredAccounts(tenant.env);
+	const flags = Object.fromEntries(rows.map((row) => [row.userId, [row.linked, row.hasPassword]]));
+	assert.deepEqual(flags, { admin: [true, false], bob: [false, true], carol: [true, false], dave: [true, false] });
+	for (const row of rows) assert.deepEqual(Object.keys(row).sort(), ["email", "hasPassword", "isPrimaryAdmin", "linked", "reason", "userId"]);
+	globalThis.coverage.actor = { id: "admin", email: "admin@a.test", role: "admin", isPrimaryAdmin: true, canManageUsers: true, disabled: false, deletedAt: null };
+	const body = await (await app.adminList(new Request("https://mail.a.test/api/admin/oidc/accounts"))).json();
+	assert.ok(!JSON.stringify(body).includes("$2a$"), "no hash in the answer");
+	assert.equal(body.uncovered.find((row) => row.userId === "bob").hasPassword, true);
+	globalThis.coverage.actor = { id: "alice", email: "alice@a.test", role: "user", isPrimaryAdmin: false, canManageUsers: false, disabled: false, deletedAt: null };
+	assert.equal((await app.adminList(new Request("https://mail.a.test/api/admin/oidc/accounts"))).status, 403, "not for someone who cannot manage accounts");
+});
+
 test("com OIDC_OFFBOARDING_PRIMARY_ADMIN=1 o admin primário monitorado sai da lista; sem vínculo, aparece como os outros", async () => {
 	await setup({ OIDC_OFFBOARDING_PRIMARY_ADMIN: "1" });
 	assert.equal(typeof app.offboarding.listUncoveredAccounts, "function", "listUncoveredAccounts exists");
