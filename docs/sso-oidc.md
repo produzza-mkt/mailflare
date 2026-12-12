@@ -6,7 +6,7 @@ Configuration is by environment variables only. Nothing changes while `OIDC_ISSU
 
 ## Before you start: trust
 
-A person signs in with their password (or passkey) **or** with the provider, and both reach the same account. Once linked, the account is **bound** to the provider identity: the token's issuer (`iss`) and subject id (`sub`). An account's **first** provider sign-in finds it by email address: the provider's ID token must carry `email` and `email_verified: true`, and the address is compared, ignoring case, with the account's sign-in address. Email alone does not bind an existing account that has a password, or any administrator (see [Binding](#binding)).
+A person signs in with their password (or passkey) **or** with the provider, and both reach the same account. Once linked, the account is **bound** to the provider identity: the token's issuer (`iss`) and subject id (`sub`). An account's **first** provider sign-in finds it by email address: the provider's ID token must carry `email` and `email_verified: true`, and the address is compared, ignoring case, with the account's sign-in address. Email alone never binds an existing account: one with a password confirms it first, one without is pre-bound or linked from an open session (see [Binding](#binding)).
 
 From then on:
 
@@ -14,7 +14,7 @@ From then on:
 - A token whose verified email names the account but whose `sub` (or issuer) differs is refused ("wrong account").
 - One provider identity can be bound to one account only.
 
-**Mailflare still believes what the provider says about email addresses** for an unbound account without a password (passkeys only) and for a new account (`OIDC_AUTO_PROVISION`). Only configure a provider you control, restrict the application to the people who should use it (in Authentik, a policy binding of a group to the application), and make sure its users cannot set or change their own address. Mailflare cannot tell whether the provider really verified an address: in Authentik, a scope mapping that returns `"email_verified": True` asserts it for every address an administrator typed.
+**Mailflare still believes what the provider says about email addresses** for a new account (`OIDC_AUTO_PROVISION`). Only configure a provider you control, restrict the application to the people who should use it (in Authentik, a policy binding of a group to the application), and make sure its users cannot set or change their own address. Mailflare cannot tell whether the provider really verified an address: in Authentik, a scope mapping that returns `"email_verified": True` asserts it for every address an administrator typed.
 
 ### Binding
 
@@ -26,7 +26,7 @@ The first provider sign-in of an account that is not bound yet:
 | --- | --- |
 | Has a password (any role, the primary admin included) | The sign-in page asks for the account's **current password** to confirm it is the person's own account (`POST /api/auth/oidc/link`). One guess per provider sign-in: a wrong password ends it, and the person starts again at the provider. The usual second step follows if the account needs one. `OIDC_DISABLE_PASSWORD_LOGIN` does not block this confirmation. |
 | Administrator without a password (passkeys only) | Refused with "This administrator account is not linked to single sign-on yet" (`admin_link_required`). The admin signs in with a passkey and links through [Confirming your identity](#confirming-your-identity), or the primary admin pre-binds the account. |
-| Ordinary account without a password (passkeys only) | Bound at the end of the sign-in, by verified email. |
+| Ordinary account without a password (passkeys only) | Refused with "This account is not linked to single sign-on yet" (`link_required`), whatever its second-step settings and `OIDC_TRUST_MFA`: nothing proves it is the person's own account. The person signs in with a passkey and links through [Confirming your identity](#confirming-your-identity), or the primary admin pre-binds the account. |
 
 Other ways to bind:
 

@@ -133,4 +133,5 @@ export type OidcErrorCode =
 	| "rate_limited"
 	| "wrong_account"
 	| "admin_link_required"
+	| "link_required"
 	| "session_changed";

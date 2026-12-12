@@ -102,6 +102,8 @@ function setup() {
 		('admin', 'admin@example.com', 'x', 'Admin', 'admin', 1, 0, 0, NULL, 1),
 		('bob', 'bob@example.com', 'x', 'Bob', 'user', 0, 0, 0, NULL, 1);
 		INSERT INTO domains (id, user_id, hostname, zone_id, status, created_at) VALUES ('dom-1', 'admin', 'example.com', 'zone-1', 'active', 1);`);
+	// bob has no password here, so (rc2 F1, item 1) he is pre-bound, as the operator would.
+	sqlite.prepare("INSERT INTO oidc_identities (user_id, issuer, subject, state, bound_at, suspect_count, suspect_ambiguous, disabled_by_offboarding) VALUES ('bob', ?, 'idp-user-bob', 'active', 1, 0, 0, 0)").run(ISSUER);
 	provider.tokenCalls = 0;
 	provider.announceIss = undefined;
 }
