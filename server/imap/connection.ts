@@ -43,11 +43,13 @@ export type ConnectionContext = {
 	limitFetch?: <T>(userKey: string, job: () => Promise<T>) => Promise<T>;
 	/** The largest message an APPEND may carry. */
 	maxMessageSize: number;
-	/** Takes octets from the process-wide budget of in-flight APPEND data; false when it is spent. */
-	reserveAppend: (bytes: number) => boolean;
-	releaseAppend: (bytes: number) => void;
+	/** Takes octets from the process-wide budget of in-flight APPEND data, and from `owner`'s share of it (rc2 M8); false when either is spent. */
+	reserveAppend: (bytes: number, owner?: string) => boolean;
+	releaseAppend: (bytes: number, owner?: string) => void;
+	/** The connection logged in: it no longer counts against the cap on connections before login (rc2 M8). */
+	authenticated?: () => void;
 	/** Overrides of the timers below, for tests. */
-	timeouts?: Partial<{ preAuthIdleMs: number; authIdleMs: number; loginDeadlineMs: number; revalidateMs: number; writeStallMs: number }>;
+	timeouts?: Partial<{ preAuthIdleMs: number; authIdleMs: number; loginDeadlineMs: number; revalidateMs: number; writeStallMs: number; literalGraceMs: number; literalCheckMs: number; minLiteralBytesPerSecond: number }>;
 	/** Multi-tenancy: the tenant of the login address's domain. Without it the connection uses `env` and `notifier` above. */
 	tenantFor?: MailTenantResolver;
 };
@@ -61,6 +63,14 @@ export const WRITE_STALL_MS = 5 * 60_000;
 /** The next command waits while more than this much output is queued for the socket. */
 export const WRITE_QUEUE_LIMIT = 1024 * 1024;
 export const REVALIDATE_MS = 60_000;
+/**
+ * Rc2 M8: an APPEND message literal holds its share of the memory budget while it arrives, so it must keep arriving.
+ * After a grace period it has to have come in at least at this average rate, or the connection ends and the share is
+ * given back (before, a byte every half hour kept the idle timer happy and held the share indefinitely).
+ */
+export const LITERAL_GRACE_MS = 60_000;
+export const MIN_LITERAL_BYTES_PER_SECOND = 8 * 1024;
+const LITERAL_CHECK_MS = 5_000;
 /** Commands that write: the credentials are checked again right before they run. */
 const MUTATING = new Set(["STORE", "COPY", "MOVE", "EXPUNGE", "APPEND", "CREATE", "DELETE", "RENAME", "CLOSE"]);
 const MAX_FAILED_LOGINS = 5;
@@ -112,6 +122,9 @@ export class ImapConnection {
 	private idleTimer: NodeJS.Timeout | null = null;
 	private deadlineTimer: NodeJS.Timeout | null = null;
 	private revalidateTimer: NodeJS.Timeout | null = null;
+	private literalTimer: NodeJS.Timeout | null = null;
+	/** Whose share of the APPEND budget this connection's literals use: the logged-in user, per tenant. */
+	private appendOwner = "";
 	private wake: (() => void) | null = null;
 	private paused = false;
 	private failedLogins = 0;
@@ -140,8 +153,12 @@ export class ImapConnection {
 		this.encrypted = encrypted;
 		this.remoteAddress = socket.remoteAddress ?? null;
 		this.tokens = context.commandsPerSecond;
-		this.framer.reserve = context.reserveAppend;
-		this.framer.release = context.releaseAppend;
+		this.framer.reserve = (bytes) => {
+			if (!context.reserveAppend(bytes, this.appendOwner)) return false;
+			this.watchLiteral();
+			return true;
+		};
+		this.framer.release = (bytes) => this.releaseAppend(bytes);
 		this.done = new Promise((resolve) => (this.finish = resolve));
 		this.attach(socket);
 		this.deadlineTimer = setTimeout(() => void this.bye("Login timed out"), context.timeouts?.loginDeadlineMs ?? LOGIN_DEADLINE_MS);
@@ -221,6 +238,8 @@ export class ImapConnection {
 		this.closed = true;
 		for (const timer of [this.idleTimer, this.deadlineTimer, this.revalidateTimer]) if (timer) clearTimeout(timer);
 		if (this.revalidateTimer) clearInterval(this.revalidateTimer);
+		if (this.literalTimer) clearInterval(this.literalTimer);
+		this.literalTimer = null;
 		this.offTenantClose?.();
 		this.offTenantClose = null;
 		try {
@@ -385,7 +404,7 @@ export class ImapConnection {
 					await this.execute(event.text, event.body);
 				} finally {
 					// The budget held for an APPEND's bytes is returned however the command ended, or if it never ran.
-					if (event.reserved) this.context.releaseAppend(event.reserved);
+					if (event.reserved) this.releaseAppend(event.reserved);
 				}
 				if (this.closing) return;
 			}
@@ -393,6 +412,34 @@ export class ImapConnection {
 			console.error("IMAP connection failed", error);
 			this.destroy();
 		}
+	}
+
+	private releaseAppend(bytes: number): void {
+		this.context.releaseAppend(bytes, this.appendOwner);
+	}
+
+	/** Ends the connection when the APPEND literal being received falls below the minimum rate after the grace period. */
+	private watchLiteral(): void {
+		if (this.literalTimer) clearInterval(this.literalTimer);
+		const started = Date.now();
+		const timeouts = this.context.timeouts;
+		const grace = timeouts?.literalGraceMs ?? LITERAL_GRACE_MS;
+		const rate = timeouts?.minLiteralBytesPerSecond ?? MIN_LITERAL_BYTES_PER_SECOND;
+		this.literalTimer = setInterval(() => {
+			const progress = this.framer.appendProgress;
+			if (!progress || this.closed) {
+				if (this.literalTimer) clearInterval(this.literalTimer);
+				this.literalTimer = null;
+				return;
+			}
+			const elapsed = Date.now() - started;
+			if (elapsed > grace && progress.received < ((elapsed - grace) / 1000) * rate) {
+				void this.bye("Message upload too slow");
+				// The share goes back now, not when the client finally closes.
+				this.destroy();
+			}
+		}, timeouts?.literalCheckMs ?? LITERAL_CHECK_MS);
+		this.literalTimer.unref();
 	}
 
 	private async takeToken(): Promise<void> {
@@ -827,6 +874,8 @@ export class ImapConnection {
 		if (!this.context.admitUser(this.userKey(result.identity.userId))) throw new ImapError("NO", "Too many connections for this account", "UNAVAILABLE");
 		this.identity = result.identity;
 		this.phase = "auth";
+		this.appendOwner = this.userKey(result.identity.userId);
+		this.context.authenticated?.();
 		this.framer.limits = { ...AUTH_LIMITS, maxAppend: this.context.maxMessageSize };
 		if (this.deadlineTimer) clearTimeout(this.deadlineTimer);
 		this.deadlineTimer = null;
@@ -859,7 +908,7 @@ export class ImapConnection {
 				const event = this.framer.next();
 				if (event?.type === "command") {
 					// An APPEND sent instead of DONE is not run; what the budget holds for it goes back.
-					if (event.reserved) this.context.releaseAppend(event.reserved);
+					if (event.reserved) this.releaseAppend(event.reserved);
 					if (event.text.trim().toUpperCase() === "DONE") return { text: "IDLE terminated" };
 					throw bad("Expected DONE");
 				}

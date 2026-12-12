@@ -1,8 +1,9 @@
 import { createServer as createPlainServer, type Server as PlainServer, type Socket } from "node:net";
 import { createSecureContext, createServer as createTlsServer, type SecureContext, type Server as TlsServer, type TLSSocket } from "node:tls";
-import { ipBucket } from "@/lib/auth/app-passwords";
+import { Admission, admissionLimits, type AdmissionTicket } from "@/lib/imap/admission";
 import { APPEND_MEMORY_FACTOR, DEFAULT_IMAP_MAX_PER_IP, DEFAULT_MAX_MESSAGE_SIZE, MAX_APPEND_BUDGET, isLoopbackHost } from "@/lib/imap/config";
 import { Gate } from "@/lib/imap/gate";
+import { memoryBudget } from "@/lib/imap/memory";
 import type { CertificateMaterial } from "../runtime/tls-files";
 import { ImapConnection, type ConnectionContext } from "./connection";
 import { Notifier, type RealtimeSource } from "./notifier";
@@ -37,7 +38,11 @@ export type ImapServerOptions = {
 	maxFetchesPerUser?: number;
 	/** The largest message one APPEND may carry (APPENDLIMIT). */
 	maxMessageSize?: number;
-	/** Memory the whole process may spend on APPEND data at once, each message charged `APPEND_MEMORY_FACTOR` times its size; over that an APPEND is told to try again. */
+	/**
+	 * Memory the whole process may spend on APPEND data at once, each message charged `APPEND_MEMORY_FACTOR` times its
+	 * size; over that an APPEND is told to try again. By default a quarter of the container's memory, at most 512 MiB
+	 * (rc2 M8). One user may hold a quarter of it, or one message of the largest size if that is more.
+	 */
 	appendBudget?: number;
 	pollMs?: number;
 	timeouts?: ConnectionContext["timeouts"];
@@ -57,26 +62,29 @@ const TLS_HANDSHAKE_TIMEOUT_MS = 10_000;
 export class ImapServer {
 	readonly notifier: Notifier;
 	private readonly connections = new Set<ImapConnection>();
-	private readonly byIp = new Map<string, number>();
 	private readonly byUser = new Map<string, number>();
+	/** APPEND memory held per user (per tenant), against the user's share of the budget. */
+	private readonly appendByUser = new Map<string, number>();
+	/** Connections per process, address, network and before login (rc2 M8). */
+	private readonly admission: Admission;
+	/** Admitted TLS sockets waiting for their handshake, by remote address and port, so the session can find its ticket. */
+	private readonly pendingTickets = new Map<string, AdmissionTicket>();
 	/** Running and waiting FETCH commands per user; an entry goes when its user has none. */
 	private readonly fetchGates = new Map<string, Gate>();
-	private admitted = 0;
 	private appendInFlight = 0;
+	private readonly appendBudget: number;
 	private secureContext: SecureContext | null;
 	private tlsServer: TlsServer | null = null;
 	private plainServer: PlainServer | null = null;
 	private stopping = false;
 	private readonly allowPlaintext: boolean;
-	private readonly maxConnections: number;
-	private readonly maxPerIp: number;
 	private readonly maxPerUser: number;
 
 	constructor(private readonly options: ImapServerOptions) {
 		this.notifier = new Notifier(options.env, options.pollMs, options.realtime);
 		this.secureContext = options.certificate ? this.contextFor(options.certificate) : null;
-		this.maxConnections = options.maxConnections ?? 500;
-		this.maxPerIp = options.maxPerIp ?? DEFAULT_MAX_PER_IP;
+		this.admission = new Admission(admissionLimits(options.maxConnections ?? 500, options.maxPerIp ?? DEFAULT_MAX_PER_IP));
+		this.appendBudget = options.appendBudget ?? memoryBudget(1 / 4, MAX_APPEND_BUDGET);
 		this.maxPerUser = options.maxPerUser ?? DEFAULT_MAX_PER_USER;
 		// LOGIN without TLS is for local testing only: it needs the flag and a loopback bind.
 		if (options.allowPlaintext && !isLoopbackHost(options.host)) console.warn("IMAP_ALLOW_PLAINTEXT is ignored: the listener is not bound to a loopback address");
@@ -99,10 +107,12 @@ export class ImapServer {
 	}
 
 	get connectionCount(): number {
-		return this.admitted;
+		return this.admission.count;
 	}
 
-	private context(): ConnectionContext {
+	private context(ticket?: AdmissionTicket): ConnectionContext {
+		const maxMessageSize = Math.min(this.options.maxMessageSize ?? DEFAULT_MAX_MESSAGE_SIZE, Math.floor(this.appendBudget / APPEND_MEMORY_FACTOR));
+		const userShare = Math.max(maxMessageSize * APPEND_MEMORY_FACTOR, Math.floor(this.appendBudget / 4));
 		return {
 			env: this.options.env,
 			hostname: this.options.hostname,
@@ -124,16 +134,23 @@ export class ImapServer {
 			commandsPerSecond: this.options.commandsPerSecond ?? 100,
 			fetchByteBudget: this.options.maxFetchBytes ?? DEFAULT_MAX_FETCH_BYTES,
 			limitFetch: (userKey, job) => this.limitFetch(userKey, job),
-			maxMessageSize: Math.min(this.options.maxMessageSize ?? DEFAULT_MAX_MESSAGE_SIZE, Math.floor((this.options.appendBudget ?? MAX_APPEND_BUDGET) / APPEND_MEMORY_FACTOR)),
-			reserveAppend: (bytes) => {
+			maxMessageSize,
+			reserveAppend: (bytes, owner = "") => {
 				const cost = bytes * APPEND_MEMORY_FACTOR;
-				if (this.appendInFlight + cost > (this.options.appendBudget ?? MAX_APPEND_BUDGET)) return false;
+				const held = this.appendByUser.get(owner) ?? 0;
+				if (this.appendInFlight + cost > this.appendBudget || held + cost > userShare) return false;
 				this.appendInFlight += cost;
+				this.appendByUser.set(owner, held + cost);
 				return true;
 			},
-			releaseAppend: (bytes) => {
-				this.appendInFlight = Math.max(0, this.appendInFlight - bytes * APPEND_MEMORY_FACTOR);
+			releaseAppend: (bytes, owner = "") => {
+				const cost = bytes * APPEND_MEMORY_FACTOR;
+				this.appendInFlight = Math.max(0, this.appendInFlight - cost);
+				const left = (this.appendByUser.get(owner) ?? 0) - cost;
+				if (left <= 0) this.appendByUser.delete(owner);
+				else this.appendByUser.set(owner, left);
 			},
+			authenticated: () => ticket?.authenticated(),
 			timeouts: this.options.timeouts,
 			tenantFor: this.options.tenantFor,
 		};
@@ -153,21 +170,18 @@ export class ImapServer {
 		}
 	}
 
-	/** Counts the raw connection; false when a limit is reached. Released when the socket closes. */
-	private admit(raw: Socket): boolean {
-		const ip = raw.remoteAddress ? ipBucket(raw.remoteAddress) : "unknown";
-		const perIp = this.byIp.get(ip) ?? 0;
-		if (this.stopping || this.admitted >= this.maxConnections || perIp >= this.maxPerIp) return false;
-		this.admitted += 1;
-		this.byIp.set(ip, perIp + 1);
-		raw.once("close", () => {
-			this.admitted -= 1;
-			const left = (this.byIp.get(ip) ?? 1) - 1;
-			if (left <= 0) this.byIp.delete(ip);
-			else this.byIp.set(ip, left);
-		});
+	/** Counts the raw connection; null when a limit is reached. Released when the socket closes. */
+	private admit(raw: Socket): AdmissionTicket | null {
+		if (this.stopping) return null;
+		const ticket = this.admission.admit(raw.remoteAddress);
+		if (!ticket) return null;
+		raw.once("close", () => ticket.release());
 		raw.setNoDelay(true);
-		return true;
+		return ticket;
+	}
+
+	private static socketKey(socket: Socket): string {
+		return `${socket.remoteAddress}|${socket.remotePort}`;
 	}
 
 	private track(connection: ImapConnection): void {
@@ -188,14 +202,24 @@ export class ImapServer {
 			this.tlsServer = server;
 			const refused = new WeakSet<Socket>();
 			server.on("connection", (raw: Socket) => {
-				if (!this.admit(raw)) {
+				const ticket = this.admit(raw);
+				if (!ticket) {
 					refused.add(raw);
 					raw.destroy();
+					return;
 				}
+				const key = ImapServer.socketKey(raw);
+				this.pendingTickets.set(key, ticket);
+				raw.once("close", () => {
+					if (this.pendingTickets.get(key) === ticket) this.pendingTickets.delete(key);
+				});
 			});
 			server.on("secureConnection", (socket: TLSSocket) => {
 				if (refused.has(socket)) return socket.destroy();
-				this.track(new ImapConnection(socket, this.context(), true));
+				const key = ImapServer.socketKey(socket);
+				const ticket = this.pendingTickets.get(key);
+				this.pendingTickets.delete(key);
+				this.track(new ImapConnection(socket, this.context(ticket), true));
 			});
 			server.on("tlsClientError", () => undefined);
 			server.on("error", (error) => console.error("IMAP TLS listener error", error));
@@ -204,11 +228,12 @@ export class ImapServer {
 		if (starttlsPort !== null) {
 			if (!this.secureContext && !this.allowPlaintext) throw new Error("IMAP STARTTLS needs a TLS certificate (SMTP_TLS_KEY and SMTP_TLS_CERT)");
 			const server = createPlainServer((socket) => {
-				if (!this.admit(socket)) {
+				const ticket = this.admit(socket);
+				if (!ticket) {
 					socket.destroy();
 					return;
 				}
-				this.track(new ImapConnection(socket, this.context(), false));
+				this.track(new ImapConnection(socket, this.context(ticket), false));
 			});
 			server.on("error", (error) => console.error("IMAP STARTTLS listener error", error));
 			this.plainServer = server;

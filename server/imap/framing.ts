@@ -96,6 +96,11 @@ export class Framer {
 		this.dropReserved();
 	}
 
+	/** The APPEND message literal being received: its declared size and the octets that arrived; null when there is none (rc2 M8). */
+	get appendProgress(): { size: number; received: number } | null {
+		return this.appendBody ? { size: this.appendReserved, received: this.appendReserved - this.literalNeed } : null;
+	}
+
 	private dropReserved(): void {
 		if (this.appendReserved) this.release?.(this.appendReserved);
 		this.appendReserved = 0;
