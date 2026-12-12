@@ -442,16 +442,18 @@ async function httpWorld(t, setup) {
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	t.after(async () => { await new Promise((resolve) => server.close(resolve)); await manager.stop(); registry.close(); });
 	const port = server.address().port;
-	const get = (path, headers = {}, rawTarget) => new Promise((resolve, reject) => {
-		const req = httpRequest({ host: "127.0.0.1", port, path: rawTarget ?? path, headers, setHost: false }, (res) => {
+	const get = (path, headers = {}, rawTarget, method = "GET", form) => new Promise((resolve, reject) => {
+		const formHeaders = form === undefined ? {} : { "content-type": "application/x-www-form-urlencoded", "content-length": Buffer.byteLength(form) };
+		const req = httpRequest({ host: "127.0.0.1", port, method, path: rawTarget ?? path, headers: { ...formHeaders, ...headers }, setHost: false }, (res) => {
 			let body = "";
 			res.on("data", (chunk) => { body += chunk; });
 			res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body }));
 		});
 		req.on("error", reject);
-		req.end();
+		req.end(form);
 	});
-	return { registry, manager, get };
+	const post = (path, headers, form) => get(path, headers, undefined, "POST", form);
+	return { registry, manager, get, post };
 }
 
 test("HTTP: the Host header picks the tenant; anything else is a bare 404, X-Forwarded-Host is ignored and rewritten", async (t) => {
@@ -496,10 +498,12 @@ test("HTTP: a suspended tenant answers 503 and runs nothing", async (t) => {
 });
 
 test("HTTP: a new tenant's setup is reachable only through its one-time link until an admin exists", async (t) => {
-	const { get } = await httpWorld(t, (registry) => { registry.create("acme", { setupToken: "s3cret-token" }); registry.addHost("acme", "acme.test"); });
+	const { get, post } = await httpWorld(t, (registry) => { registry.create("acme", { setupToken: "s3cret-token" }); registry.addHost("acme", "acme.test"); });
 	assert.equal((await get("/setup", { host: "acme.test" })).status, 404);
-	assert.equal((await get("/?__mailflare_setup=wrong", { host: "acme.test" })).status, 404);
-	const link = await get("/?__mailflare_setup=s3cret-token", { host: "acme.test" });
+	// rc2 B4: the link carries the token in its fragment and its page posts it; a token in the query is refused.
+	assert.equal((await get("/?__mailflare_setup=s3cret-token", { host: "acme.test" })).status, 404);
+	assert.equal((await post("/_mailflare/setup", { host: "acme.test" }, "token=wrong")).status, 404);
+	const link = await post("/_mailflare/setup", { host: "acme.test" }, "token=s3cret-token");
 	assert.equal(link.status, 303);
 	assert.equal(link.headers.location, "/setup");
 	const cookie = link.headers["set-cookie"][0].split(";")[0];
@@ -521,7 +525,7 @@ test("CLI: create, hosts, domains, config, suspend and delete (separate from sus
 	const dir = tempDir();
 	const created = cli(dir, "create", "acme", "--host", "Mail.Acme.test", "--domain", "acme.test");
 	assert.equal(created.code, 0, created.err);
-	assert.match(created.out, /https:\/\/mail\.acme\.test\/\?__mailflare_setup=[A-Za-z0-9_-]{20,}/);
+	assert.match(created.out, /https:\/\/mail\.acme\.test\/_mailflare\/setup#__mailflare_setup=[A-Za-z0-9_-]{20,}/);
 	assert.equal(cli(dir, "create", "globex", "--host", "globex.test", "--open-setup").code, 0);
 	assert.equal(cli(dir, "domain", "add", "globex", "acme.test").code, 1, "a domain has one owner");
 	assert.equal(cli(dir, "config", "set", "acme", "APP_URL=https://mail.acme.test", "PORT=1").code, 1, "all or nothing");
@@ -604,19 +608,22 @@ test("the app's claims are released when the app deletes the domain or the add f
 	registry.create("globex");
 	install(t, ...m.domainHooks(registry));
 	const inAcme = (fn) => m.runWithTenant({ id: "acme", env: {} }, fn);
-	assert.equal(inAcme(() => m.claimMailDomain("app.test")), true, "a new reservation");
+	// rc2 A5: the app no longer reserves a free name; a reservation its app made before rc2 (source "app") still counts.
+	assert.throws(() => inAcme(() => m.claimMailDomain("app.test")), /not assigned to this install/);
+	assert.equal(registry.snapshot().domains.has("app.test"), false);
+	registry.claimDomain("acme", "app.test", { source: "app" });
 	assert.equal(inAcme(() => m.claimMailDomain("app.test")), false, "already its own: nothing new to release on failure");
 	assert.deepEqual(registry.appDomains("acme"), ["app.test"]);
-	// Refusals carry the words one install uses between accounts: nothing names the other tenant.
-	assert.throws(() => m.runWithTenant({ id: "globex", env: {} }, () => m.claimMailDomain("app.test")), (error) => error.message === "Domain is already registered");
-	assert.throws(() => m.runWithTenant({ id: "globex", env: {} }, () => m.claimMailDomain("x.app.test")), (error) => error.message === "A parent domain or subdomain is already registered to another account");
+	// rc2 B9: one neutral refusal, the same for another tenant's domain and one related to it: nothing names the other tenant.
+	assert.throws(() => m.runWithTenant({ id: "globex", env: {} }, () => m.claimMailDomain("app.test")), (error) => /not assigned to this install/.test(error.message));
+	assert.throws(() => m.runWithTenant({ id: "globex", env: {} }, () => m.claimMailDomain("x.app.test")), (error) => /not assigned to this install/.test(error.message));
 	inAcme(() => m.releaseMailDomain("app.test"));
 	assert.equal(registry.snapshot().domains.has("app.test"), false);
 	// An operator reservation (CLI) is not released by the app, and an app claim is taken over by "domain add".
 	registry.claimDomain("acme", "operator.test", { source: "operator" });
 	inAcme(() => m.releaseMailDomain("operator.test"));
 	assert.equal(registry.snapshot().domains.get("operator.test"), "acme");
-	inAcme(() => m.claimMailDomain("later.test"));
+	registry.claimDomain("acme", "later.test", { source: "app" });
 	registry.claimDomain("acme", "later.test", { source: "operator" });
 	inAcme(() => m.releaseMailDomain("later.test"));
 	assert.equal(registry.snapshot().domains.get("later.test"), "acme");
@@ -637,9 +644,15 @@ test("addDomainForUser releases its reservation when the add fails, and removeDo
 	`);
 	const env = { DB: database, MAILFLARE_RUNTIME: "node" };
 	const scope = { id: "acme", env, signingSecret: "s" };
-	// Fails after the claim (another account of the tenant has the parent domain): the reservation goes again.
-	await assert.rejects(m.runWithTenant(scope, () => m.addDomainForUser(env, "u1", "sub.taken.test", { skipDns: true })), /parent domain or subdomain/);
+	// rc2 A5: the app reserves nothing on its own; a name not assigned to the tenant is refused and leaves nothing behind.
+	await assert.rejects(m.runWithTenant(scope, () => m.addDomainForUser(env, "u1", "sub.taken.test", { skipDns: true })), /not assigned to this install/);
 	assert.equal(registry.snapshot().domains.has("sub.taken.test"), false);
+	// Assigned to the tenant, but the add fails (another account of the tenant has the parent domain): the reservation stays.
+	registry.claimDomain("acme", "sub.taken.test", { source: "operator" });
+	await assert.rejects(m.runWithTenant(scope, () => m.addDomainForUser(env, "u1", "sub.taken.test", { skipDns: true })), /parent domain or subdomain/);
+	assert.equal(registry.snapshot().domains.get("sub.taken.test"), "acme");
+	// A reservation its app made before rc2 is released when the app deletes the domain.
+	registry.claimDomain("acme", "kept.test", { source: "app" });
 	const { domain } = await m.runWithTenant(scope, () => m.addDomainForUser(env, "u1", "kept.test", { skipDns: true }));
 	assert.equal(registry.snapshot().domains.get("kept.test"), "acme");
 	await m.runWithTenant(scope, () => m.removeDomainForUser(env, "u1", domain.id));
@@ -663,12 +676,12 @@ test("CLI: related names are refused with the other tenant named, --force overri
 
 // ---- Setup links ----
 
-test("a setup link expires (72 h unless set), and a new one replaces the old", (t) => {
+test("a setup link expires (24 h unless set, rc2 B4), and a new one replaces the old", (t) => {
 	const dir = tempDir();
 	const before = Date.now();
 	const created = cli(dir, "create", "acme", "--host", "acme.test");
 	const expires = Date.parse(created.out.match(/expires (\S+)\)/)[1]);
-	assert.ok(Math.abs(expires - (before + 72 * 3_600_000)) < 5_000, created.out);
+	assert.ok(Math.abs(expires - (before + 24 * 3_600_000)) < 5_000, created.out);
 	assert.equal(cli(dir, "create", "bad", "--host", "bad.test", "--setup-valid", "0").code, 1);
 	assert.equal(cli(dir, "create", "bad", "--host", "bad.test", "--setup-valid", "x").code, 1);
 	const first = created.out.match(/__mailflare_setup=([A-Za-z0-9_-]+)/)[1];

@@ -388,10 +388,18 @@ export async function eventually(fn, { ms = 15_000, every = 300 } = {}) {
 	}
 }
 
+/**
+ * What a browser does with a setup link (rc2 B4): the token travels in the link's fragment, and the page at
+ * /_mailflare/setup posts it back as a form. A token in the query string is refused.
+ */
+export function openSetup(port, host, token) {
+	return http(port, { method: "POST", host, path: "/_mailflare/setup", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: `token=${encodeURIComponent(token)}` });
+}
+
 async function seedTenant(server, tenant, { setupToken }) {
 	const port = server.ports.http;
 	const { host, domain } = tenant;
-	const gate = await http(port, { host, path: `/?__mailflare_setup=${setupToken}` });
+	const gate = await openSetup(port, host, setupToken);
 	const setupCookie = gate.cookies.__mailflare_setup;
 	if (!setupCookie) throw new Error(`setup link for ${host} gave no cookie (${gate.status})`);
 	const reg = await http(port, {

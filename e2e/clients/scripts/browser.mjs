@@ -143,6 +143,8 @@ try {
 		// Open the one-time tenant setup link, land on /setup, then submit the first-run form's request from the page.
 		const res = await page.goto(args.link);
 		out.status = res?.status();
+		// rc2 B4: the link's page posts the token from its fragment, then the server redirects to /setup.
+		await page.waitForURL((u) => u.pathname === "/setup", { timeout: 15_000 }).catch(() => {});
 		await page.waitForLoadState("networkidle").catch(() => {});
 		out.landed = page.url();
 		out.setupFormVisible = await page.locator('input[type="password"]').first().isVisible().catch(() => false);

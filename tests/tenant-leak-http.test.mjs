@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
-import { bootWorld, contextErrors, eventually, http, imapConnect, rawHttp, rawMessage, root, skipReason, sleep, smtpDeliver, TenantClient } from "./helpers/tenant-leak-world.mjs";
+import { bootWorld, contextErrors, eventually, http, imapConnect, openSetup, rawHttp, rawMessage, root, skipReason, sleep, smtpDeliver, TenantClient } from "./helpers/tenant-leak-world.mjs";
 
 const require = createRequire(`${root}/package.json`);
 
@@ -122,11 +122,11 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 
 		test("setup token of a tenant still waiting for setup does not open another tenant's host", async () => {
 			const token = world.cli(["setup-link", "gamma", "--host", "c.test"]).match(/__mailflare_setup=([A-Za-z0-9_-]+)/)[1];
-			const own = await http(port(), { host: "c.test", path: `/?__mailflare_setup=${token}` });
+			const own = await openSetup(port(), "c.test", token);
 			assert.equal(own.status, 303, "the setup link works on its own host");
 			const unknown = await http(port(), { host: "nowhere.test", path: "/" });
 			for (const host of [A.host, B.host]) {
-				const res = await http(port(), { host, path: `/?__mailflare_setup=${token}` });
+				const res = await openSetup(port(), host, token);
 				assert.ok(!res.headers["set-cookie"]?.some((line) => line.includes(token)), `setup cookie set on ${host}`);
 				assert.notEqual(res.headers.location, "/setup", `${host} redirected to setup`);
 			}
@@ -138,7 +138,7 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 			}
 			// A's (already consumed) setup token on its own host and on B.
 			for (const host of [A.host, B.host]) {
-				const res = await http(port(), { host, path: `/?__mailflare_setup=${A.setupToken}` });
+				const res = await openSetup(port(), host, A.setupToken);
 				assert.ok(!res.headers["set-cookie"]?.some((line) => line.includes(A.setupToken)));
 			}
 		});
