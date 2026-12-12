@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { getEnv } from "@/lib/cloudflare";
 import { getDb } from "@/db";
 import { oidcLogoutJtis } from "@/db/schema";
@@ -27,6 +28,7 @@ const FORCED_JWKS_REFRESH_MS = 60_000;
 const lastForcedJwksRefresh = new Map<string, number>();
 
 const invalid = () => Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
+const unavailable = () => Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "60" } });
 
 async function spendFailureBudget(env: CloudflareEnv, request: Request): Promise<boolean> {
 	if (!env.LOGIN_RATE_LIMIT) return true;
@@ -84,12 +86,25 @@ export async function POST(request: Request) {
 		// Keys could not be fetched: not the token's fault.
 		return Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "60" } });
 	}
-	// Replay: each jti is accepted once while a token carrying it could still be accepted.
+	// Replay: each jti is accepted once while a token carrying it could still be accepted. Fork (rc2 B1): only a row
+	// that is already there is a replay; any other database error is ours, answered 503 so the provider retries, without
+	// spending the failure budget. And a logout that fails to apply gives its jti back, so the retry is not refused.
+	const db = getDb(env);
+	const jtiId = await hashJti(claims.iss, claims.jti);
+	let fresh: { id: string }[];
 	try {
-		await getDb(env).insert(oidcLogoutJtis).values({ id: await hashJti(claims.iss, claims.jti), expiresAt: new Date((claims.iat + LOGOUT_TOKEN_MAX_AGE_SECONDS + 120) * 1000) });
-	} catch {
-		return refuse("replayed jti");
+		fresh = await db.insert(oidcLogoutJtis).values({ id: jtiId, expiresAt: new Date((claims.iat + LOGOUT_TOKEN_MAX_AGE_SECONDS + 120) * 1000) }).onConflictDoNothing().returning({ id: oidcLogoutJtis.id });
+	} catch (error) {
+		console.error("OIDC back-channel logout could not record the jti", error instanceof Error ? error.name : "error");
+		return unavailable();
 	}
-	await applyBackchannelLogout(env, claims);
+	if (fresh.length === 0) return refuse("replayed jti");
+	try {
+		await applyBackchannelLogout(env, claims);
+	} catch (error) {
+		console.error("OIDC back-channel logout could not be applied", error instanceof Error ? error.name : "error");
+		await db.delete(oidcLogoutJtis).where(eq(oidcLogoutJtis.id, jtiId)).catch(() => undefined);
+		return unavailable();
+	}
 	return new Response(null, { status: 200, headers: NO_STORE });
 }

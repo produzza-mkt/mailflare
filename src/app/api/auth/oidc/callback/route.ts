@@ -7,7 +7,7 @@ import { createStepUpGrant, StaleStepUpProofError } from "@/lib/auth/webauthn/gr
 import { isOidcEnabled, readOidcConfig } from "@/lib/auth/oidc/config";
 import { findUserForClaims, oidcStepUpPolicy, resolveOidcAccount, secondFactorMethods } from "@/lib/auth/oidc/accounts";
 import { clearFlowCookie, finishOidcFlow, OidcFlowError, readOidcFlow, resultCookie, type OidcFlowTokens } from "@/lib/auth/oidc/flow";
-import { abandonStepUpSession, bindIdentity, finishStepUpSession, getIdentity, recordOidcSession, recordProviderSignIn, sameIdentity } from "@/lib/auth/oidc/identities";
+import { abandonStepUpSession, bindIdentity, finishStepUpSession, getIdentity, recordOidcSessionOrDiscard, recordProviderSignIn, rememberPendingSsoLogin, sameIdentity, sessionTokenFromLogin } from "@/lib/auth/oidc/identities";
 import { loginErrorRedirect, redirectTo, stepUpErrorRedirect } from "@/lib/auth/oidc/responses";
 import type { OidcConfig, OidcFlowState } from "@/lib/auth/oidc/types";
 import { readRequestCookie, withQuery } from "@/lib/auth/oidc/utils";
@@ -63,6 +63,8 @@ async function finishLogin(env: CloudflareEnv, request: Request, config: OidcCon
 		// The provider proved the first step; the account's own second step finishes it through the
 		// existing login challenge (`/api/auth/mfa/verify` or the passkey MFA routes).
 		const challengeToken = await createLoginChallenge(env, user.id);
+		// Fork (rc2 M3): the route that finishes the second step records the session as a provider session, with this sid.
+		await rememberPendingSsoLogin(env, challengeToken, user.id, claims.sid);
 		const cookie = await resultCookie(env, { kind: "mfa", userId: user.id, challengeToken, methods, next: flow.next, ...(flow.add ? { add: true } : {}) });
 		return redirectTo(withQuery("/login", { ...(flow.add ? { add: "1" } : {}), sso: "mfa" }), [clearFlowCookie(), cookie]);
 	}
@@ -74,9 +76,9 @@ async function finishLogin(env: CloudflareEnv, request: Request, config: OidcCon
 		console.error("OIDC sign-in could not carry the session cookie onto the redirect");
 		return loginErrorRedirect("unavailable", { add: flow.add });
 	}
-	// Remember the provider session (`sid`) behind this web session, for back-channel logout.
-	const sessionToken = cookies.find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1).split(";")[0];
-	if (sessionToken) await recordOidcSession(env, user.id, decodeURIComponent(sessionToken), claims.sid).catch((error) => console.error("OIDC session record failed", error instanceof Error ? error.name : "error"));
+	// Remember the provider session (`sid`) behind this web session, for back-channel logout. Fork (rc2 M3): fail closed,
+	// a provider session that a logout at the provider cannot reach is not handed out.
+	if (!(await recordOidcSessionOrDiscard(env, user.id, sessionTokenFromLogin(login), claims.sid))) return loginErrorRedirect("unavailable", { add: flow.add });
 	const cookie = await resultCookie(env, { kind: "session", userId: user.id, next: flow.next });
 	return redirectTo("/login/sso", [clearFlowCookie(), ...cookies, cookie]);
 }

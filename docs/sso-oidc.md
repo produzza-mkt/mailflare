@@ -160,8 +160,9 @@ Signing out of Mailflare ends the Mailflare session only. Mailflare does not sig
 
 The other direction works with `OIDC_BACKCHANNEL_LOGOUT=1`. When a provider session ends, the provider posts a logout token to `/api/auth/oidc/backchannel-logout`. This happens when you sign out at the provider, when an admin ends the session, when it expires, and on Authentik 2026.8 and later when the user is deactivated. Mailflare then ends the web sessions that this provider session signed in.
 
-- It matches them by the provider's session id (`sid`), which it records at each provider sign-in.
-- If the token names only the user (`sub`), it ends every web session that the provider signed in for that account.
+- It matches them by the provider's session id (`sid`), which it records at each provider sign-in, also when the account's own second step (authenticator code or passkey) finishes the sign-in. A provider sign-in whose session cannot be recorded is refused.
+- A token with a `sid` names one provider session, never the whole account. If no web session is bound to that `sid` and it is not one a confirmation retired (see below), the `sid` is unknown: Mailflare ends only the account's provider web sessions that were recorded without a `sid` (from an ID token without one).
+- If the token names only the user (`sub`, no `sid`), it ends every web session that the provider signed in for that account.
 - Sessions started with a password or passkey are not touched.
 - A logout never suspends anyone. With offboarding on, it moves the account's access check to the next run (see below).
 
@@ -174,7 +175,11 @@ Confirming a security action with the provider (**Confirm with ...**) re-authent
 - When the confirmation succeeds, the session is bound to the `sid` of the new provider session, the mark and the held logout are dropped, and a later logout of the new provider session ends it as usual.
 - When the confirmation fails, or the 10 minutes pass without it finishing, a held logout is applied: the session ends (the scheduler's "OIDC deferred logouts" job does this for abandoned confirmations, whether or not offboarding is on).
 - A logout by `sub` alone (the user leaving everywhere, or deactivated), and a logout of any other session's `sid`, apply at once, marked or not.
-- A logout for the old `sid` that arrives after the confirmation finished no longer matches the session. One that also names the `sub` is treated as an unknown `sid`, and ends every provider web session of that account, as before.
+- The provider delivers the logout for the old `sid` asynchronously, so it often arrives after the confirmation finished. When the confirmation succeeds, Mailflare therefore remembers the old `sid` as retired by that session (`oidc_retired_sids`, one row per confirmation, so several confirmations in a row are covered), for as long as a logout token for it can be accepted (10 minutes) plus 5 minutes.
+- A logout for a retired `sid`, for the same account (or without `sub`), when no web session is still bound to that `sid`, does nothing: no session ends, and the account's `logout_at` and next access check are not touched, so it cannot corroborate a refusal. It is recorded as `auth.oidc_backchannel_logout_retired_sid`.
+- The retired `sid` never spares a web session still bound to it: another Mailflare session signed in by that same provider session ends as usual. And a `sid` retired by another account's confirmation is not a no-op for this one: it is an unknown `sid` here.
+- On the unknown-`sid` path, a session without a `sid` that has a confirmation pending is held back like above, not ended at once.
+- Starting a confirmation on a provider session whose mark cannot be recorded is refused (the session must sign in again).
 
 ## Offboarding
 
@@ -277,6 +282,7 @@ How the figures add up:
   | `auth.oidc_monitoring_lapsed` | A token lapsed, and the account is now unmonitored. |
   | `auth.oidc_backchannel_logout` | A logout token ended sessions (also when a logout held back during a confirmation applies later, `deferred: true`). |
   | `auth.oidc_backchannel_logout_deferred` | A logout token for a session with a confirmation pending was held back. |
+  | `auth.oidc_backchannel_logout_retired_sid` | A logout token named a provider session that a confirmation of the account had already replaced: nothing was done. |
 
 - `GET /api/admin/oidc/accounts` also returns these events (`events`, newest first, the latest 100; `?events=200` for more), with the account's address and, for admin actions, who did it.
 - There is no screen for these yet: the admin audit page lists sign-ins and sign-outs only.
@@ -292,7 +298,7 @@ The token is validated fully (OpenID Connect Back-Channel Logout 1.0, section 2.
 - **Issuer and audience:** `iss` is the discovery document's issuer, and `aud` contains the client id.
 - **Time:** `iat` must be at most 10 minutes old (60 seconds of clock difference allowed), and `exp`, if present, not passed.
 - **Claims:** `events` must contain `http://schemas.openid.net/event/backchannel-logout` with an object value, `sub` and/or `sid` must be present, and there must be no `nonce`.
-- **`jti`:** it is required, and accepted once (replays are refused).
+- **`jti`:** it is required, and accepted once (replays are refused). If applying the logout fails, the `jti` is released and the answer is `503`, so the provider's retry is accepted.
 
 The answers:
 
@@ -301,7 +307,7 @@ The answers:
 | Empty `200` | Any valid token, whether or not it names an account here, so the endpoint does not reveal who exists. |
 | `400 {"error":"invalid_request"}` | Anything invalid. It spends the sender address's sign-in budget. |
 | `429` | That budget is spent. Valid tokens never spend it, so the provider is not throttled. |
-| `503` | The provider's discovery document or keys cannot be fetched, so the provider retries. |
+| `503` | The provider's discovery document or keys cannot be fetched, or Mailflare could not record the `jti` or apply the logout (a database error), so the provider retries. It does not spend the sign-in budget. |
 
 An unknown key id refetches the provider's keys at most once a minute.
 
