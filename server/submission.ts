@@ -211,6 +211,11 @@ export class SubmissionServer {
 		return this.admission.count;
 	}
 
+	/** Connections that have not logged in yet (for tests and the status line). */
+	get preAuthCount(): number {
+		return this.admission.preAuth;
+	}
+
 	/** Memory charged to message data being received right now, in octets (for tests and the status line). */
 	get dataBytesInFlight(): number {
 		return this.inFlight;

@@ -6,7 +6,7 @@ import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { connectTlsClient } from "./helpers/imap-client.mjs";
-import { connectSmtpTls } from "./helpers/smtp-client.mjs";
+import { connectSmtpPlain, connectSmtpTls, upgradeSmtp } from "./helpers/smtp-client.mjs";
 import { makeHelpers, seedWorld } from "./helpers/imap-world.mjs";
 
 // rc2 P4, finding M8: an APPEND literal or a DATA dribbled one byte at a time held its share of the memory budget for
@@ -79,7 +79,7 @@ async function imapWorld(t, options = {}) {
 		assert.equal(result.status, "OK", result.text);
 		return client;
 	};
-	return { ...helpers, server, open };
+	return { ...helpers, server, ports, open };
 }
 
 async function submissionWorld(t, options = {}) {
@@ -106,7 +106,7 @@ async function submissionWorld(t, options = {}) {
 		assert.equal((await client.cmd("DATA")).code, 354);
 		return client;
 	};
-	return { ...helpers, server, session, inData };
+	return { ...helpers, server, ports, session, inData };
 }
 
 /** Resolves true once `client` is closed, false after `ms`. */
@@ -169,6 +169,35 @@ test("connections before login have a cap of their own; the reserved part is for
 	assert.ok(defaults.reservedForAuth > 0 && defaults.reservedForAuth < 500);
 	const tiny = admission.admissionLimits(2, 30);
 	assert.ok(tiny.maxConnections - tiny.reservedForAuth >= 1, "a tiny server still lets one client log in");
+});
+
+test("a real login takes the connection out of the pre-login count: IMAP over TLS, submission over TLS and STARTTLS", async (t) => {
+	assert.ok(m.ImapServer && m.SubmissionServer, "the servers build");
+	const imap = await imapWorld(t);
+	const key = await imap.addKey({ id: "k1" });
+	const raw = await connectTlsClient(imap.ports.tlsPort, ca);
+	t.after(() => raw.end());
+	await raw.greeting();
+	assert.equal(await until(() => imap.server.preAuthCount === 1), true, "counted before login");
+	assert.equal((await raw.login("me@example.test", key.fullKey)).status, "OK");
+	assert.equal(imap.server.preAuthCount, 0, "a logged-in IMAP session is not pre-login any more");
+	assert.equal(imap.server.connectionCount, 1);
+
+	const smtp = await submissionWorld(t, { starttlsPort: 0 });
+	const skey = await smtp.addKey({ id: "ks", scopes: ["submission"] });
+	await smtp.session("me@example.test", skey);
+	assert.equal(smtp.server.preAuthCount, 0, "implicit TLS: logged in");
+	const plain = await connectSmtpPlain(smtp.ports.starttlsPort);
+	t.after(() => plain.end());
+	assert.equal((await plain.reply()).code, 220);
+	assert.equal((await plain.cmd("EHLO client.test")).code, 250);
+	assert.equal((await plain.cmd("STARTTLS")).code, 220);
+	const secure = await upgradeSmtp(plain, ca);
+	t.after(() => secure.end());
+	assert.equal((await secure.cmd("EHLO client.test")).code, 250);
+	assert.equal(smtp.server.preAuthCount, 1, "STARTTLS: still before login");
+	assert.equal((await secure.authPlain("me@example.test", skey.fullKey)).code, 235);
+	assert.equal(smtp.server.preAuthCount, 0, "STARTTLS: logged in");
 });
 
 // ---- IMAP APPEND ----

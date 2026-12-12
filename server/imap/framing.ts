@@ -96,9 +96,14 @@ export class Framer {
 		this.dropReserved();
 	}
 
-	/** The APPEND message literal being received: its declared size and the octets that arrived; null when there is none (rc2 M8). */
+	/**
+	 * The APPEND message literal being received: its declared size and the octets that arrived; null when there is none
+	 * (rc2 M8). It stays set after the last literal octet until the rest of the command line has arrived and the command
+	 * has been handed over, since the reservation is held until then too.
+	 */
 	get appendProgress(): { size: number; received: number } | null {
-		return this.appendBody ? { size: this.appendReserved, received: this.appendReserved - this.literalNeed } : null;
+		if (!this.appendReserved) return null;
+		return { size: this.appendReserved, received: this.appendBody ? this.appendReserved - this.literalNeed : this.appendReserved };
 	}
 
 	private dropReserved(): void {

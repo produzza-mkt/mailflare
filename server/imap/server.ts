@@ -110,6 +110,11 @@ export class ImapServer {
 		return this.admission.count;
 	}
 
+	/** Connections that have not logged in yet (for tests and the status line). */
+	get preAuthCount(): number {
+		return this.admission.preAuth;
+	}
+
 	private context(ticket?: AdmissionTicket): ConnectionContext {
 		const maxMessageSize = Math.min(this.options.maxMessageSize ?? DEFAULT_MAX_MESSAGE_SIZE, Math.floor(this.appendBudget / APPEND_MEMORY_FACTOR));
 		const userShare = Math.max(maxMessageSize * APPEND_MEMORY_FACTOR, Math.floor(this.appendBudget / 4));
