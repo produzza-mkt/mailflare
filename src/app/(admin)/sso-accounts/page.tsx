@@ -98,6 +98,8 @@ export default function SsoAccountsPage() {
 				<p className="mt-2 text-sm text-fg-muted">{t("ssoAccounts.description")}</p>
 			</div>
 			{linked && <Alert tone="success" role="status">{t("ssoAccounts.linked", { email: linked })}</Alert>}
+			{/* A provider confirmation that came back with nothing to finish (expired, or refused before a bind was reopened). */}
+			{error && !target && <Alert tone="danger" role="alert">{error}</Alert>}
 			<section className="space-y-3">
 				{isLoading && <SectionRowSkeleton />}
 				{isError && <Alert tone="danger" role="alert">{loadError instanceof Error ? loadError.message : t("ssoAccounts.loadFailed")}</Alert>}
