@@ -1,6 +1,6 @@
-import { and, eq, isNotNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { getDb } from "@/db";
-import { apiKeys, importAudit, users } from "@/db/schema";
+import { apiKeys, auditLogs, importAudit, users } from "@/db/schema";
 import { readOidcConfig } from "@/lib/auth/oidc/config";
 import { findIdentityBySubject, getIdentity, preBindIdentity, sameIdentity } from "@/lib/auth/oidc/identities";
 import { createAuditLog } from "@/lib/mailboxes/audit";
@@ -18,7 +18,8 @@ import { fail, type ImportContext } from "./context";
  * one an import credential created before (`import_audit`: `POST accounts` answered 201 for it), that nobody has ever
  * signed in to and that is not an admin. "Signed in" covers the web (`users.last_sign_in_at`) and, since rc2 F1, an API
  * key, device key or app password that was used (`api_keys.last_used_at`), and any device key (it only exists after a
- * mobile sign-in). Any other account is bound by the primary admin, with step-up.
+ * mobile sign-in). A revoked key or app password loses its row, so its sign-in in the audit log (`auth.device_login`,
+ * `auth.app_password_login`) counts too. Any other account is bound by the primary admin, with step-up.
  */
 
 export type Prelink = { issuer: string; subject: string };
@@ -82,6 +83,12 @@ async function mayPrelink(ctx: ImportContext, userId: string, created: boolean):
 		.where(and(eq(apiKeys.userId, userId), or(isNotNull(apiKeys.lastUsedAt), eq(apiKeys.kind, "device"))))
 		.limit(1);
 	if (used) return false;
+	const [signedIn] = await db
+		.select({ id: auditLogs.id })
+		.from(auditLogs)
+		.where(and(eq(auditLogs.targetUserId, userId), inArray(auditLogs.action, ["auth.device_login", "auth.app_password_login"])))
+		.limit(1);
+	if (signedIn) return false;
 	if (created) return true;
 	const [made] = await db
 		.select({ id: importAudit.id })
