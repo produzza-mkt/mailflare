@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { dirname, join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { envScope, isTenantConfigurable } from "./env-vars";
-import { DEFAULT_SETUP_VALID_HOURS, RegistryError, SETUP_PARAM_NAME, TenantRegistry, normalizeHostName } from "./registry";
+import { DEFAULT_SETUP_VALID_HOURS, RegistryError, SETUP_PARAM_NAME, SETUP_PATH, TenantRegistry, normalizeHostName } from "./registry";
 
 /**
  * The tenant control plane: `node dist/tenancy-cli.mjs <command>` (in the image: `docker exec <container> node
@@ -14,14 +14,15 @@ const USAGE = `Usage: tenancy-cli <command>
 
   list                                   tenants, status, hosts and mail domains
   create <id> --host <host> [--host ...] [--domain <domain> ...] [--open-setup] [--setup-valid <hours>] [--force]
-                                         new tenant; prints a one-time setup link, valid 72 h unless --setup-valid
+                                         new tenant; prints a one-time setup link, valid 24 h unless --setup-valid
                                          says otherwise (no link with --open-setup)
   setup-link <id> --host <host> [--valid <hours>]
                                          a new setup link (the previous one stops working), while the tenant has no admin
   host add|remove <id> <host> [--force]  HTTP host names that reach the tenant
   domain add|remove <id> <domain> [--force]
                                          mail domains (IMAP/SMTP logins and inbound mail); one tenant per domain, and
-                                         no parent/subdomain of another tenant's domain or host unless --force
+                                         no parent/subdomain of another tenant's domain or host unless --force; a
+                                         tenant's app can add only domains assigned to it here; never a public suffix
   suspend <id> | activate <id>           suspended: HTTP 503, sessions closed, inbound mail deferred, jobs stopped;
                                          activate starts a fresh runtime with the current settings
   config list <id>                       names of the tenant's settings (values are never printed)
@@ -48,8 +49,9 @@ function flagValues(args: string[], name: string): string[] {
 	return values;
 }
 
+/** rc2 B4: the token goes in the fragment, which browsers never send, so it stays out of proxy access logs. */
 function setupLink(host: string, token: string): string {
-	return `https://${host}/?${SETUP_PARAM_NAME}=${token}`;
+	return `https://${host}${SETUP_PATH}#${SETUP_PARAM_NAME}=${token}`;
 }
 
 /** A setup link's validity from `--setup-valid` / `--valid` (hours, fractions allowed), or the default; null when not a positive number. */
@@ -133,7 +135,7 @@ function dispatch(registry: TenantRegistry, root: string, command: string, args:
 				for (const domain of flagValues(args, "--domain")) registry.claimDomain(id, domain, { source: "operator", force });
 			});
 			transaction.immediate();
-			mkdirSync(registry.tenantDir(id), { recursive: true });
+			mkdirSync(registry.tenantDir(id), { recursive: true, mode: 0o700 });
 			io.out(`Created tenant ${id}.`);
 			if (token) io.out(`One-time setup link (works until the first admin exists; expires ${expiryText(expiresAt)}): ${setupLink(normalizeHostName(hosts[0])!, token)}`);
 			else io.out(`Setup is open: the first visitor of https://${normalizeHostName(hosts[0])}/setup becomes its admin.`);
@@ -216,7 +218,7 @@ function dispatch(registry: TenantRegistry, root: string, command: string, args:
 					io.out(`Tenant ${id} deleted, data removed.`);
 				} else {
 					const target = join(root, "deleted", `${id}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
-					mkdirSync(join(root, "deleted"), { recursive: true });
+					mkdirSync(join(root, "deleted"), { recursive: true, mode: 0o700 });
 					renameSync(dir, target);
 					io.out(`Tenant ${id} deleted. Its data was moved to ${target}.`);
 				}
@@ -305,7 +307,7 @@ function adopt(registry: TenantRegistry, root: string, id: string | undefined, a
 	}
 
 	const entries = readdirSync(root).filter((name) => !OWN_ENTRIES.has(name));
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const moved: string[] = [];
 	let signingSecret: string | null = null;
 	try {

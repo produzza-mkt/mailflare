@@ -7,6 +7,7 @@ import { getEmailAddress } from "@/lib/email/address";
 import { fetchSentMessageId, resendClient, resendOmittedHeaders, resendSetsMessageId, type ResendClient } from "@/lib/email/resend-api";
 import type { OutboundProviderConfig, OutboundProviderMessage, ResendKeyStatus } from "@/lib/email/outbound-provider-types";
 import { classifyProviderError, parseRetryAfter, ProviderHttpError } from "@/lib/email/outbound-outcome";
+import { tenantOwnsMailDomain } from "@/lib/tenancy";
 
 /**
  * Fork (docs/outbound-delivery.md): one provider request may take this long. It is well under the delivery lease,
@@ -44,6 +45,8 @@ export async function getResendClient(env: CloudflareEnv): Promise<ResendClient>
 /** The provider for the domain a message is sent from. */
 export async function getOutboundProviderConfig(env: CloudflareEnv, fromAddress: string): Promise<OutboundProviderConfig> {
 	const hostname = getEmailAddress(fromAddress).split("@")[1]?.toLowerCase();
+	// Fork rc2 (M10): in tenancy mode a domain the registry does not give to this tenant never sends, whatever its row says.
+	if (hostname && !tenantOwnsMailDomain(hostname)) throw new Error(`Sending is not set up for ${hostname}: the domain is not assigned to this install.`);
 	const [domain] = hostname
 		? await getDb(env).select({ provider: domains.sendingProvider }).from(domains).where(eq(domains.hostname, hostname)).limit(1)
 		: [];

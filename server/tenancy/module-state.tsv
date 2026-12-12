@@ -214,7 +214,7 @@ src/lib/remote-images/reader.ts	IMAGE_PROPERTIES	immutable	constant set, never c
 src/lib/spam/domain-utils.ts	MULTI_PART_SUFFIXES	immutable	constant set, never changed
 src/lib/spam/domain-utils.ts	SHARED_MAIL_DOMAINS	immutable	constant set, never changed
 src/lib/spam/domain-utils.ts	SHARED_MAIL_LABELS	immutable	constant set, never changed
-src/lib/spam/lookup-cache.ts	memory	shared	results of public blocklist/RDAP lookups keyed by the query
+src/lib/spam/lookup-cache.ts	memory	tenant	filled from each tenant's own bucket (rc2 P5), so kept per tenant
 src/lib/storage/index.ts	proxies	env-keyed	WeakSet of per-env proxies
 src/lib/storage/index.ts	wrapped	env-keyed	WeakMap keyed by the env object, which is per tenant
 src/lib/time/utils.ts	displayFormatters	shared	Intl formatters per locale/zone, pure

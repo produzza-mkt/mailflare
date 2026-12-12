@@ -27,24 +27,27 @@ function prefixConsole(): void {
 }
 
 /**
- * How the app's domain code reaches the control store: claims are taken as the app's (released again when the app
- * deletes the domain or the add fails), and refusals are told in the words one install uses between accounts, so a
- * tenant learns nothing about other tenants. Exported for tests.
+ * What a tenant is told when it adds a mail domain the registry does not give it. One text for every case (another
+ * tenant's domain, one related to it, a free one), so a tenant learns nothing about other tenants (rc2 B9).
+ */
+export const DOMAIN_NOT_ASSIGNED = "This domain is not assigned to this install. Ask your provider to add it, then try again.";
+
+/**
+ * How the app's domain code reaches the control store. rc2 A5: the app makes no reservation of its own (a free name
+ * would go to whichever tenant asked first, with no proof of ownership); it may add a domain only once the operator
+ * reserved it for the tenant (`tenancy-cli domain add`, `create --domain`), or one its app reserved before rc2.
+ * Releases still drop only the app's own reservations. Exported for tests.
  */
 export function domainHooks(registry: TenantRegistry): Parameters<typeof installTenancy> {
 	return [
 		(tenantId, hostname) => {
-			try {
-				return registry.claimDomainDetailed(tenantId, hostname, { source: "app" }).created;
-			} catch (error) {
-				if (error instanceof RegistryError && error.refusal === "taken") throw new Error("Domain is already registered");
-				if (error instanceof RegistryError && error.refusal) throw new Error("A parent domain or subdomain is already registered to another account");
-				throw error;
-			}
+			if (!registry.ownsDomain(tenantId, hostname)) throw new Error(DOMAIN_NOT_ASSIGNED);
+			return false;
 		},
 		(tenantId, hostname) => {
 			registry.releaseDomain(tenantId, hostname, { onlyApp: true });
 		},
+		(tenantId, hostname) => registry.ownsDomain(tenantId, hostname),
 	];
 }
 

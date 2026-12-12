@@ -1,8 +1,11 @@
+import { TenantMap } from "@/lib/tenancy";
+
 /**
  * Caches results of external spam lookups (blocklists, RDAP) per isolate and in object storage. The Cache API
  * is not an option: it does nothing on workers.dev hostnames and does not exist in the self-hosted runtime.
+ * Fork rc2: in multi-tenancy the memory layer is per tenant, since it is filled from each tenant's own bucket.
  */
-const memory = new Map<string, { expires: number; value: unknown }>();
+const memory = new TenantMap<string, { expires: number; value: unknown }>();
 const MAX_MEMORY_ENTRIES = 2000;
 const STORAGE_PREFIX = "spam-cache/";
 

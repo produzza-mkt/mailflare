@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
+import { parse as parseDomain } from "tldts";
 import { isTenantConfigurable } from "./env-vars";
 
 /**
@@ -53,14 +54,27 @@ export function relatedNames(a: string, b: string): boolean {
 	return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 }
 
-/** Default validity of a new setup link, in hours. */
-export const DEFAULT_SETUP_VALID_HOURS = 72;
+/** Default validity of a new setup link, in hours (rc2 B4: was 72). */
+export const DEFAULT_SETUP_VALID_HOURS = 24;
 
 const TENANT_ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 const KEY_CHECK = "mailflare-tenancy-key-check";
-/** The query parameter of a tenant's one-time setup link. */
+/**
+ * The name the setup token goes by: the setup cookie, the fragment of the one-time setup link and, refused there, a
+ * query parameter (rc2 B4: a query string lands in proxy access logs; a fragment never leaves the browser).
+ */
 export const SETUP_PARAM_NAME = "__mailflare_setup";
+/** The path of the setup link: a static page that posts the token from the link's fragment back to the same path. */
+export const SETUP_PATH = "/_mailflare/setup";
+
+/**
+ * True for a public suffix (`com.br`, `co.uk`, `github.io`): the embedded Public Suffix List (tldts), private
+ * suffixes included, no network. A tenant holding one would block every other tenant's domain under it (rc2 M10).
+ */
+export function isPublicSuffix(name: string): boolean {
+	return parseDomain(name, { allowPrivateDomains: true }).publicSuffix === name;
+}
 
 export function isValidTenantId(id: string): boolean {
 	return TENANT_ID.test(id);
@@ -112,8 +126,12 @@ export class TenantRegistry {
 	constructor(readonly root: string, secret: string | undefined, options?: { readonly?: boolean }) {
 		if (!secret || secret.trim().length < 32) throw new RegistryError("MAILFLARE_TENANCY_KEY must be set to at least 32 characters (it encrypts tenant secrets in control.sqlite)");
 		this.key = deriveKey(secret.trim());
-		mkdirSync(root, { recursive: true });
-		this.db = new Database(join(root, "control.sqlite"), options?.readonly ? { readonly: true } : undefined);
+		// rc2 B9: owner-only. A directory made here is 0700; a new control store is created 0600 before SQLite opens it
+		// (its -wal and -shm files take the same mode). On Windows the folder's ACLs apply instead.
+		mkdirSync(root, { recursive: true, mode: 0o700 });
+		const file = join(root, "control.sqlite");
+		if (!options?.readonly && !existsSync(file)) closeSync(openSync(file, "a", 0o600));
+		this.db = new Database(file, options?.readonly ? { readonly: true } : undefined);
 		this.db.pragma("journal_mode = WAL");
 		this.db.pragma("synchronous = FULL");
 		this.db.pragma("busy_timeout = 5000");
@@ -278,6 +296,7 @@ export class TenantRegistry {
 			this.require(id);
 			const host = normalizeHostName(value);
 			if (!host) throw new RegistryError(`"${value}" is not a host name`);
+			if (isPublicSuffix(host)) throw new RegistryError(`${host} is a public suffix, not a host name of one tenant`);
 			const owner = this.db.prepare("SELECT tenant_id FROM tenant_hosts WHERE host = ?").get(host) as { tenant_id: string } | undefined;
 			if (owner && owner.tenant_id !== id) throw new RegistryError(`Host ${host} belongs to another tenant`);
 			if (!options?.force) {
@@ -310,6 +329,8 @@ export class TenantRegistry {
 			this.require(id);
 			const domain = normalizeHostName(value);
 			if (!domain) throw new RegistryError(`"${value}" is not a domain name`);
+			// rc2 M10: never, not even with force; a registrable name under it (acme.com.br) is fine.
+			if (isPublicSuffix(domain)) throw new RegistryError(`${domain} is a public suffix: it cannot belong to one tenant`);
 			const owner = this.db.prepare("SELECT tenant_id, source FROM tenant_domains WHERE domain = ?").get(domain) as { tenant_id: string; source: DomainSource } | undefined;
 			if (owner && owner.tenant_id !== id) throw new RegistryError("Domain is already registered", "taken");
 			if (owner) {
@@ -346,6 +367,14 @@ export class TenantRegistry {
 		return removed;
 	}
 
+	/** Whether the registry gives the mail domain to this tenant (any source). False for a name that is not a domain. */
+	ownsDomain(id: string, value: string): boolean {
+		const domain = normalizeHostName(value);
+		if (!domain) return false;
+		const row = this.db.prepare("SELECT tenant_id FROM tenant_domains WHERE domain = ?").get(domain) as { tenant_id: string } | undefined;
+		return row?.tenant_id === id;
+	}
+
 	/** The tenant's reservations that its app made (for reconciling them against the domains its database lists). */
 	appDomains(id: string): string[] {
 		return (this.db.prepare("SELECT domain FROM tenant_domains WHERE tenant_id = ? AND source = 'app'").all(id) as Array<{ domain: string }>).map((row) => row.domain);
@@ -366,6 +395,12 @@ export class TenantRegistry {
 		const given = Buffer.from(hashSetupToken(token), "hex");
 		const matches = expected.length === given.length && timingSafeEqual(expected, given);
 		return matches && (row.setup_expires_at === null || now < row.setup_expires_at);
+	}
+
+	/** When the pending setup link expires (epoch ms), or null (no pending link, or one without expiry). */
+	setupExpiresAt(id: string): number | null {
+		const row = this.db.prepare("SELECT setup_token_hash, setup_expires_at FROM tenants WHERE id = ?").get(id) as { setup_token_hash: string | null; setup_expires_at: number | null } | undefined;
+		return row?.setup_token_hash ? row.setup_expires_at : null;
 	}
 
 	/** Replaces the setup token of a tenant whose setup is not finished (a lost or expired link); the old token stops working. */

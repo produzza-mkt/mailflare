@@ -24,12 +24,15 @@ export type TenancyHost = {
 	/** The tenant of the running request/job, or undefined outside any tenant. */
 	current(): TenantScope | undefined;
 	/**
-	 * Records that the tenant owns a mail domain; throws when another tenant holds it, its parent, a subdomain of it, or
-	 * a related HTTP host. Returns true when this call made the reservation (false: the tenant already had it).
+	 * Checks that the tenant may add a mail domain; throws (one neutral message) unless the registry already gives it the
+	 * domain. rc2 A5: the app never reserves a domain on its own, the operator does (`tenancy-cli domain add`). Returns
+	 * true when this call made a reservation (never, since rc2; kept so a failed add releases only what it made).
 	 */
 	claimMailDomain(tenantId: string, hostname: string): boolean | void;
 	/** Releases a reservation the tenant's app made (never one the operator made). */
 	releaseMailDomain?(tenantId: string, hostname: string): void;
+	/** Whether the registry gives the mail domain to the tenant (rc2 M10: the send path and restores check it). */
+	ownsMailDomain?(tenantId: string, hostname: string): boolean;
 };
 
 declare global {
@@ -60,8 +63,8 @@ export function currentTenant(what?: string): TenantScope | undefined {
 }
 
 /**
- * Called where a tenant adds a mail domain (src/lib/domains/service.ts). Enforces that a domain belongs to exactly one
- * tenant: the claim lands in the control store before the domain row is written, and fails when another tenant holds it.
+ * Called where a tenant adds a mail domain (src/lib/domains/service.ts), before the domain row is written. In tenancy
+ * mode it fails unless the registry already gives the domain to the current tenant (rc2 A5).
  */
 export function claimMailDomain(hostname: string): boolean {
 	const host = globalThis.__mailflareTenancy;
@@ -80,6 +83,18 @@ export function releaseMailDomain(hostname: string): void {
 	if (!host) return;
 	const scope = currentTenant("a mail domain");
 	host.releaseMailDomain?.(scope!.id, hostname);
+}
+
+/**
+ * Whether the current tenant may use a mail domain: true with tenancy off; in tenancy mode, only when the registry
+ * gives the domain to the current tenant. A domain row alone (restored from a backup, left by an older version)
+ * does not count (rc2 M10).
+ */
+export function tenantOwnsMailDomain(hostname: string): boolean {
+	const host = globalThis.__mailflareTenancy;
+	if (!host) return true;
+	const scope = currentTenant("a mail domain");
+	return host.ownsMailDomain ? host.ownsMailDomain(scope!.id, hostname) === true : false;
 }
 
 /**
@@ -106,16 +121,25 @@ export function refuseInTenancy(): Response | null {
 
 const SINGLE = "";
 
+/**
+ * The entries of each tenant are kept by the tenant's scope object, not by its id (rc2 B9). The manager makes a new
+ * scope every time it opens a tenant's runtime, so a tenant deleted and created again with the same id (or suspended
+ * and reactivated) starts empty, and a closed runtime's entries go with its scope.
+ */
+type ScopeKey = TenantScope;
+
 /** One `Map` per tenant behind the `Map` interface; a plain `Map` when tenancy is off. */
 export class TenantMap<K, V> implements Map<K, V> {
-	private readonly byTenant = new Map<string, Map<K, V>>();
+	private byTenant = new WeakMap<ScopeKey, Map<K, V>>();
+	private single: Map<K, V> | undefined;
 
 	private get map(): Map<K, V> {
-		const id = isTenancyEnabled() ? currentTenant("a tenant-scoped cache")!.id : SINGLE;
-		let map = this.byTenant.get(id);
+		if (!isTenancyEnabled()) return (this.single ??= new Map());
+		const scope = currentTenant("a tenant-scoped cache")!;
+		let map = this.byTenant.get(scope);
 		if (!map) {
 			map = new Map();
-			this.byTenant.set(id, map);
+			this.byTenant.set(scope, map);
 		}
 		return map;
 	}
@@ -127,7 +151,7 @@ export class TenantMap<K, V> implements Map<K, V> {
 	delete(key: K) { return this.map.delete(key); }
 	/** Clears the current tenant's entries; `clearAll` drops every tenant's. */
 	clear() { this.map.clear(); }
-	clearAll() { this.byTenant.clear(); }
+	clearAll() { this.byTenant = new WeakMap(); this.single = undefined; }
 	forEach(callback: (value: V, key: K, map: Map<K, V>) => void, thisArg?: unknown) { this.map.forEach(callback, thisArg); }
 	keys() { return this.map.keys(); }
 	values() { return this.map.values(); }
@@ -138,14 +162,16 @@ export class TenantMap<K, V> implements Map<K, V> {
 
 /** One `Set` per tenant behind the `Set` interface; a plain `Set` when tenancy is off. */
 export class TenantSet<T> implements Set<T> {
-	private readonly byTenant = new Map<string, Set<T>>();
+	private byTenant = new WeakMap<ScopeKey, Set<T>>();
+	private single: Set<T> | undefined;
 
 	private get set(): Set<T> {
-		const id = isTenancyEnabled() ? currentTenant("a tenant-scoped cache")!.id : SINGLE;
-		let set = this.byTenant.get(id);
+		if (!isTenancyEnabled()) return (this.single ??= new Set());
+		const scope = currentTenant("a tenant-scoped cache")!;
+		let set = this.byTenant.get(scope);
 		if (!set) {
 			set = new Set();
-			this.byTenant.set(id, set);
+			this.byTenant.set(scope, set);
 		}
 		return set;
 	}
@@ -155,7 +181,7 @@ export class TenantSet<T> implements Set<T> {
 	add(value: T) { this.set.add(value); return this; }
 	delete(value: T) { return this.set.delete(value); }
 	clear() { this.set.clear(); }
-	clearAll() { this.byTenant.clear(); }
+	clearAll() { this.byTenant = new WeakMap(); this.single = undefined; }
 	forEach(callback: (value: T, key: T, set: Set<T>) => void, thisArg?: unknown) { this.set.forEach(callback, thisArg); }
 	keys() { return this.set.keys(); }
 	values() { return this.set.values(); }

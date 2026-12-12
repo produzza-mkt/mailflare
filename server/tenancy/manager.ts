@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { getDb } from "@/db";
 import { domains as domainsTable } from "@/db/schema";
+import { disableUnassignedDomains } from "@/lib/domains/tenant-assignment";
 import type { TenantScope } from "@/lib/tenancy";
 import { Notifier } from "../imap/notifier";
 import { createNodeRuntime } from "../runtime/env";
@@ -127,6 +128,8 @@ export class TenantManager {
 	async reconcile(): Promise<void> {
 		if (this.stopping) return;
 		const snapshot = this.refresh();
+		// A failure remembered for a tenant that no longer exists must not keep a new tenant of the same id closed (rc2 B9).
+		for (const id of [...this.failed.keys()]) if (!snapshot.tenants.has(id)) this.failed.delete(id);
 		for (const [id, opening] of [...this.opened]) {
 			const record = snapshot.tenants.get(id);
 			if (record?.status !== "active" || record.generation !== opening.generation) await this.closeTenant(id).catch((error) => console.error(`Tenant ${id}: close failed`, error));
@@ -177,7 +180,7 @@ export class TenantManager {
 
 	private async openNow(id: string, generation: number): Promise<TenantRuntime> {
 		const dataDir = this.registry.tenantDir(id);
-		if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });
+		if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 		const config = this.registry.config(id);
 		const signingSecret = this.registry.signingSecret(id);
 		const runtime = createNodeRuntime({ dataDir, source: tenantEnvSource(this.options.processEnv, config) });
@@ -228,10 +231,11 @@ export class TenantManager {
 	}
 
 	/**
-	 * Claims, in the registry, the mail domains the tenant's own database lists (added before tenancy, restored from a
-	 * backup, or added by a path without the claim hook). A domain another tenant holds is reported and left alone: it
-	 * receives no mail and no logins for this tenant. Reservations the app made for domains its database no longer has
-	 * (an account deletion that took its domains along, a restored backup) are released.
+	 * Lines the tenant's database up with the registry. rc2 A5/M10: a domain its database lists is no longer reserved
+	 * for it here (that was a reservation without proof: restore a backup listing someone's domain, reopen the runtime);
+	 * one the registry does not give it is disabled (`disableUnassignedDomains`) and receives, logs in and sends
+	 * nothing for this tenant. Reservations the app made for domains its database no longer has (an account deletion
+	 * that took its domains along, a restored backup) are released.
 	 */
 	private async reconcileDomains(id: string, env: CloudflareEnv): Promise<void> {
 		const rows = await getDb(env).select({ hostname: domainsTable.hostname }).from(domainsTable);
@@ -239,12 +243,8 @@ export class TenantManager {
 		for (const row of rows) {
 			const hostname = normalizeHostName(row.hostname);
 			if (hostname) listed.add(hostname);
-			try {
-				this.registry.claimDomain(id, row.hostname, { source: "app" });
-			} catch (error) {
-				console.error(`Tenant ${id}: mail domain ${row.hostname} is not routed to it: ${error instanceof Error ? error.message : String(error)}`);
-			}
 		}
+		await disableUnassignedDomains(env);
 		for (const domain of this.registry.appDomains(id)) {
 			if (!listed.has(domain) && this.registry.releaseDomain(id, domain, { onlyApp: true })) console.log(`Tenant ${id}: released mail domain ${domain}, which its database no longer lists`);
 		}
