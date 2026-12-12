@@ -196,6 +196,27 @@ test("a new tenant with a repeated id does not inherit the deleted tenant's in-m
 	});
 });
 
+test("a tenant deleted and created again between two registry checks gets a new runtime, not the old one", async (t) => {
+	install(t);
+	const base = tempDir();
+	const registry = new m.TenantRegistry(base, KEY);
+	registry.create("gamma");
+	t.mock.method(console, "log", () => {});
+	const manager = new m.TenantManager({ registry, processEnv: {}, migrationsDir: emptyMigrations(base), refreshMs: 60_000, start: () => () => {} });
+	t.after(async () => { await manager.stop(); registry.close(); });
+	const map = new m.TenantMap();
+	const first = await manager.open("gamma");
+	m.runWithTenant(first.scope, () => map.set("session", "old-tenant"));
+	// No reconcile in between: the new tenant starts at generation 0 again, like the old one.
+	registry.setStatus("gamma", "suspended");
+	registry.delete("gamma");
+	registry.create("gamma");
+	const second = await manager.open("gamma");
+	assert.notEqual(second, first, "the deleted tenant's runtime served the new one");
+	assert.equal(manager.isServing(first), false);
+	m.runWithTenant(second.scope, () => assert.equal(map.get("session"), undefined));
+});
+
 test("the control store and tenant directories are owner-only (0700 / 0600)", { skip: process.platform === "win32" ? "POSIX modes do not apply on Windows" : false }, (t) => {
 	const dir = join(tempDir(), "data");
 	const registry = new m.TenantRegistry(dir, KEY);
