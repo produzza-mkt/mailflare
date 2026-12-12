@@ -16,8 +16,13 @@ and is reached on its own host.
 
    ```http
    POST /api/admin/import-credentials
-   {"name": "Google migration", "scopes": ["accounts","mail","settings","calendar","contacts","drive","sharing","reconcile"], "hours": 24, "allowedIps": ["203.0.113.10"]}
+   {"name": "Google migration", "scopes": ["accounts","mail","settings","calendar","contacts","drive","sharing","reconcile"], "hours": 24, "allowedIps": ["203.0.113.10"], "stepUpToken": "..."}
    ```
+
+   A credential with the `accounts` scope creates accounts and can pre-bind them to SSO identities, so issuing it needs a
+   confirmation of the primary admin: `stepUpToken` is a step-up grant for `admin.import_credential` (no target account),
+   from `POST /api/auth/step-up` (password), the passkey step-up or the provider step-up. Without it: `401`. A credential
+   without `accounts` needs none.
 
    The answer holds the secret (`mfi_` + 64 hex characters) **once**. Hand it to the operator like a password.
 3. When the migration is over: `DELETE /api/admin/import-credentials?id=<id>`, and unset `MAILFLARE_IMPORT_API`.

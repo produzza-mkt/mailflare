@@ -4,6 +4,9 @@ import { requireSessionUser } from "@/lib/api/auth";
 import { isPrimaryAdmin } from "@/lib/auth/admin";
 import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
 import { getEnv } from "@/lib/cloudflare";
+import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
+import { consumeStepUpGrant } from "@/lib/auth/webauthn/grants";
+import { authError } from "@/lib/http/auth-error";
 import { readJsonBody } from "@/lib/http/request";
 import { issueImportCredential, listImportAudit, listImportCredentials, revokeImportCredential } from "@/lib/import-api/credentials";
 import { DEFAULT_IMPORT_CREDENTIAL_HOURS, IMPORT_SCOPES, isImportApiEnabled, MAX_IMPORT_CREDENTIAL_HOURS, MAX_IMPORT_CREDENTIAL_IPS, normalizeAllowedIps } from "@/lib/import-api/scopes";
@@ -12,6 +15,10 @@ import { createAuditLog } from "@/lib/mailboxes/audit";
 /**
  * Fork (docs/import-api.md): the primary admin issues, lists and revokes the credentials of the operator import API.
  * The secret is shown once, in the POST answer. `GET ?audit=<id>` lists that credential's audit trail.
+ *
+ * A credential with the `accounts` scope creates accounts and pre-binds them to provider identities (rc2 P6), so issuing
+ * one needs a step-up of the primary admin (`stepUpToken` for `admin.import_credential`, rc2 F1), like the other
+ * sensitive admin actions. The grant is spent only once the request is otherwise valid.
  */
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -21,6 +28,7 @@ const issueSchema = z.object({
 	hours: z.number().int().min(1).max(MAX_IMPORT_CREDENTIAL_HOURS).default(DEFAULT_IMPORT_CREDENTIAL_HOURS),
 	allowedIps: z.array(z.string().trim().min(2).max(64)).max(MAX_IMPORT_CREDENTIAL_IPS).optional(),
 	ratePerMinute: z.number().int().min(60).max(6000).optional(),
+	stepUpToken: z.string().min(8).max(200).optional(),
 });
 const revokeSchema = z.object({ id: z.string().min(1).max(191) });
 
@@ -51,7 +59,14 @@ export async function POST(request: Request) {
 	} catch (ipError) {
 		return NextResponse.json({ error: ipError instanceof Error ? ipError.message : "Invalid credential request" }, { status: 400 });
 	}
-	const issued = await issueImportCredential(env, { ...parsed.data, createdByUserId: user.id });
+	const { stepUpToken, ...input } = parsed.data;
+	if (input.scopes.includes("accounts")) {
+		const sessionToken = getSessionTokenFromRequestHeaders(request);
+		if (!stepUpToken || !sessionToken || !(await consumeStepUpGrant(env, { token: stepUpToken, userId: user.id, sessionToken, action: "admin.import_credential" }))) {
+			return authError("verification_failed", 401);
+		}
+	}
+	const issued = await issueImportCredential(env, { ...input, createdByUserId: user.id });
 	await createAuditLog(env, { actorUserId: user.id, action: "import.credential_issued", metadata: { credentialId: issued.credential.id, scopes: issued.credential.scopes, expiresAt: issued.credential.expiresAt, allowedIps: issued.credential.allowedIps } });
 	return NextResponse.json(issued, { status: 201, headers: NO_STORE });
 }
