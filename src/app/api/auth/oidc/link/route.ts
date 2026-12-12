@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { getEnv } from "@/lib/cloudflare";
 import { allowLoginAttempt } from "@/lib/auth/rate-limit";
+import { verifyTurnstileToken } from "@/lib/auth/turnstile";
 import { verifyPassword } from "@/lib/auth/password";
 import { createLoginChallenge } from "@/lib/auth/login-challenge";
 import { completeLogin } from "@/lib/auth/login-response";
@@ -23,8 +24,9 @@ const linkSchema = z.object({ linkToken: z.string().min(16).max(200), password: 
  * bound to a provider identity yet, binds it only once the person proves the local account with that password. The
  * callback left the provider sign-in pending under a one-time link token (handed to the page by the handover).
  *
- * - The token is single use: a wrong password spends it, so each guess costs a full provider sign-in (and the login
- *   rate limiter applies on top).
+ * - The token is single use: a wrong password spends it, so each guess costs a full provider sign-in. The login rate
+ *   limiter and Turnstile (when configured) apply on top, as on `/api/auth/login` (rc2 F1); both are checked before
+ *   the token is spent.
  * - The account is the one the provider sign-in named; the page cannot pick another.
  * - An account that requires a second factor gets the usual login challenge, and the binding waits for it
  *   (`/api/auth/mfa/verify`, `/api/auth/passkey/mfa/verify`).
@@ -34,9 +36,11 @@ export async function POST(request: Request) {
 	const env = getEnv();
 	if (!isOidcEnabled(env)) return new Response("Not found", { status: 404 });
 	if (isForeignBrowserRequest(request)) return authError("verification_failed", 403);
-	const parsed = linkSchema.safeParse(await readJsonBody(request, 16 * 1024).catch(() => null));
+	const body = await readJsonBody(request, 16 * 1024).catch(() => null);
+	const parsed = linkSchema.safeParse(body);
 	if (!parsed.success) return authError("invalid_request", 400);
 	if (!(await allowLoginAttempt(env, request))) return authError("rate_limited", 429, { "Retry-After": "60" });
+	if (!(await verifyTurnstileToken(env, request, (body as Record<string, unknown>).turnstileToken))) return authError("verification_failed", 400);
 	const config = readOidcConfig(env);
 	if (!config) return authError("session_expired", 401);
 

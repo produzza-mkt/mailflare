@@ -56,8 +56,9 @@ export async function GET(request: Request) {
 		oidc: isOidcEnabled(env),
 		offboarding: settings.enabled ? { checkIntervalMinutes: settings.checkIntervalMinutes, graceMinutes: settings.graceMinutes, maxPerHour: settings.maxPerHour, autoReinstate: settings.autoReinstate, includesPrimaryAdmin: settings.includePrimaryAdmin } : null,
 		accounts: rows.map((row) => ({ ...row, monitored: (row.state === "active" || row.state === "suspect") && !!row.hasRefreshToken && (!row.isPrimaryAdmin || settings.includePrimaryAdmin), hasRefreshToken: !!row.hasRefreshToken })),
-		// rc2 A2: active accounts offboarding does not reach (a deactivation at the provider leaves them working).
-		uncovered: settings.enabled ? await listUncoveredAccounts(env) : null,
+		// rc2 A2: active accounts offboarding does not reach (a deactivation at the provider leaves them working). With
+		// offboarding off that is every active account (rc2 F1, reason `offboarding_disabled`); without OIDC, none.
+		uncovered: isOidcEnabled(env) ? await listUncoveredAccounts(env) : null,
 		events: await recentOidcEvents(env, parseLimit(new URL(request.url).searchParams.get("events"), 100, 200)),
 	}, { headers: NO_STORE });
 }

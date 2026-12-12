@@ -21,6 +21,7 @@ const ERROR_KEYS: Record<string, TranslationKey> = {
 	wrong_account: "sso.error.wrongAccount",
 	session_changed: "sso.error.sessionChanged",
 	admin_link_required: "sso.error.adminLinkRequired",
+	link_required: "sso.error.linkRequired",
 };
 
 export function ssoErrorKey(code: string | null | undefined): TranslationKey {

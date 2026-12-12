@@ -314,12 +314,12 @@ test("atacante com e-mail da vítima e 2FA pendente não deixa sub vinculado nem
 	await ssoUntilConfirmation();
 	assert.equal(identityOf("alice"), undefined);
 	assert.equal(refreshTokenOf("alice"), undefined);
-	// Victim without a password (passkeys only) and a second factor: the attacker reaches the second step and stops.
+	// Victim without a password (passkeys only) and a second factor: refused at once (rc2 F1, link_required).
 	provider = asPerson({ sub: "idp-attacker", email: "carol@example.com", refresh: "rt-attacker" });
 	globalThis.link.passkeys = { carol: 1 };
 	const response = await sso();
-	assert.equal(response.headers.get("Location"), "/login?sso=mfa");
-	assert.equal(identityOf("carol"), undefined, "the attacker's sub is not bound before the second factor");
+	assert.equal(response.headers.get("Location"), "/login?sso_error=link_required");
+	assert.equal(identityOf("carol"), undefined, "the attacker's sub is not bound");
 	assert.equal(refreshTokenOf("carol"), undefined, "nor is the attacker's refresh token stored");
 });
 
@@ -327,7 +327,9 @@ test("SSO da vítima segue funcionando depois da tentativa", async () => {
 	setup();
 	provider = asPerson({ sub: "idp-carol-attacker", email: "carol@example.com", refresh: "rt-attacker" });
 	globalThis.link.passkeys = { carol: 1 };
-	assert.equal((await sso()).headers.get("Location"), "/login?sso=mfa");
+	assert.equal((await sso()).headers.get("Location"), "/login?sso_error=link_required");
+	// rc2 F1: a passwordless account is pre-bound by the primary admin; the attempt left nothing in the way.
+	bind("carol", "idp-carol");
 	// The real carol now signs in with her own provider account and finishes her second step.
 	provider = asPerson({ sub: "idp-carol", email: "carol@example.com", sid: "prov-sid-carol", refresh: "rt-carol" });
 	const response = await sso();

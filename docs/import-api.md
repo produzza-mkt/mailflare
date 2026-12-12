@@ -16,8 +16,13 @@ and is reached on its own host.
 
    ```http
    POST /api/admin/import-credentials
-   {"name": "Google migration", "scopes": ["accounts","mail","settings","calendar","contacts","drive","sharing","reconcile"], "hours": 24, "allowedIps": ["203.0.113.10"]}
+   {"name": "Google migration", "scopes": ["accounts","mail","settings","calendar","contacts","drive","sharing","reconcile"], "hours": 24, "allowedIps": ["203.0.113.10"], "stepUpToken": "..."}
    ```
+
+   A credential with the `accounts` scope creates accounts and can pre-bind them to SSO identities, so issuing it needs a
+   confirmation of the primary admin: `stepUpToken` is a step-up grant for `admin.import_credential` (no target account),
+   from `POST /api/auth/step-up` (password), the passkey step-up or the provider step-up. Without it: `401`. A credential
+   without `accounts` needs none.
 
    The answer holds the secret (`mfi_` + 64 hex characters) **once**. Hand it to the operator like a password.
 3. When the migration is over: `DELETE /api/admin/import-credentials?id=<id>`, and unset `MAILFLARE_IMPORT_API`.
@@ -88,7 +93,8 @@ sign in through SSO. The import binds it beforehand instead (rc2 P6):
   identity that has signed in since keeps its state.
 - Sending `oidcSubject` to an account that already exists binds it too, which is how an account imported earlier
   without it gets bound. Only an account an import credential created (`import_audit` has its `POST accounts` answered
-  `201`), that nobody has ever signed in to and that is not an admin, can be bound this way: an import credential is a
+  `201`), that nobody has ever signed in to (on the web, or with an API key, device key or app password, and no device
+  key exists, and no such sign-in is in the audit log after a revocation) and that is not an admin, can be bound this way: an import credential is a
   bearer token and must not be able to point someone's provider identity at an account another person can sign in
   to. Any other account is bound by the primary admin, with step-up.
 

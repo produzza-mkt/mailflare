@@ -6,7 +6,7 @@ Configuration is by environment variables only. Nothing changes while `OIDC_ISSU
 
 ## Before you start: trust
 
-A person signs in with their password (or passkey) **or** with the provider, and both reach the same account. Once linked, the account is **bound** to the provider identity: the token's issuer (`iss`) and subject id (`sub`). An account's **first** provider sign-in finds it by email address: the provider's ID token must carry `email` and `email_verified: true`, and the address is compared, ignoring case, with the account's sign-in address. Email alone does not bind an existing account that has a password, or any administrator (see [Binding](#binding)).
+A person signs in with their password (or passkey) **or** with the provider, and both reach the same account. Once linked, the account is **bound** to the provider identity: the token's issuer (`iss`) and subject id (`sub`). An account's **first** provider sign-in finds it by email address: the provider's ID token must carry `email` and `email_verified: true`, and the address is compared, ignoring case, with the account's sign-in address. Email alone never binds an existing account: one with a password confirms it first, one without is pre-bound or linked from an open session (see [Binding](#binding)).
 
 From then on:
 
@@ -14,7 +14,7 @@ From then on:
 - A token whose verified email names the account but whose `sub` (or issuer) differs is refused ("wrong account").
 - One provider identity can be bound to one account only.
 
-**Mailflare still believes what the provider says about email addresses** for an unbound account without a password (passkeys only) and for a new account (`OIDC_AUTO_PROVISION`). Only configure a provider you control, restrict the application to the people who should use it (in Authentik, a policy binding of a group to the application), and make sure its users cannot set or change their own address. Mailflare cannot tell whether the provider really verified an address: in Authentik, a scope mapping that returns `"email_verified": True` asserts it for every address an administrator typed.
+**Mailflare still believes what the provider says about email addresses** for a new account (`OIDC_AUTO_PROVISION`). Only configure a provider you control, restrict the application to the people who should use it (in Authentik, a policy binding of a group to the application), and make sure its users cannot set or change their own address. Mailflare cannot tell whether the provider really verified an address: in Authentik, a scope mapping that returns `"email_verified": True` asserts it for every address an administrator typed.
 
 ### Binding
 
@@ -26,7 +26,7 @@ The first provider sign-in of an account that is not bound yet:
 | --- | --- |
 | Has a password (any role, the primary admin included) | The sign-in page asks for the account's **current password** to confirm it is the person's own account (`POST /api/auth/oidc/link`). One guess per provider sign-in: a wrong password ends it, and the person starts again at the provider. The usual second step follows if the account needs one. `OIDC_DISABLE_PASSWORD_LOGIN` does not block this confirmation. |
 | Administrator without a password (passkeys only) | Refused with "This administrator account is not linked to single sign-on yet" (`admin_link_required`). The admin signs in with a passkey and links through [Confirming your identity](#confirming-your-identity), or the primary admin pre-binds the account. |
-| Ordinary account without a password (passkeys only) | Bound at the end of the sign-in, by verified email. |
+| Ordinary account without a password (passkeys only) | Refused with "This account is not linked to single sign-on yet" (`link_required`), whatever its second-step settings and `OIDC_TRUST_MFA`: nothing proves it is the person's own account. The person signs in with a passkey and links through [Confirming your identity](#confirming-your-identity), or the primary admin pre-binds the account. |
 
 Other ways to bind:
 
@@ -111,7 +111,7 @@ Other providers work the same way. They must publish a discovery document, suppo
 ## How sign-in works
 
 1. The button opens `/api/auth/oidc/start`, which sends the browser to the provider. State, nonce and PKCE verifier stay in a signed, httpOnly cookie, `__Host-ep_oidc_flow`, for ten minutes. The sign-in result travels in `__Host-ep_oidc_result` (five minutes). Both are `__Host-` cookies, so a sibling subdomain cannot plant one. Starting a second sign-in in another tab replaces the first.
-2. The provider sends the browser back to `/api/auth/oidc/callback`. Mailflare checks `state`, checks the response's `iss` when the provider sends one (RFC 9207) against the discovered issuer, exchanges the code with the client secret and the PKCE verifier, and validates the ID token: the signature against the provider's keys, issuer, audience (and `azp` when there are several audiences), expiry, issue time (60 seconds of clock difference allowed) and nonce.
+2. The provider sends the browser back to `/api/auth/oidc/callback`. Mailflare checks `state`, checks the response's `iss` when the provider sends one (RFC 9207) against the discovered issuer (and requires it when the discovery document announces `authorization_response_iss_parameter_supported: true`; Authentik 2026.11 does not announce it), exchanges the code with the client secret and the PKCE verifier, and validates the ID token: the signature against the provider's keys, issuer, audience (and `azp` when there are several audiences), expiry, issue time (60 seconds of clock difference allowed) and nonce.
 3. The account is found by its bound `iss` + `sub`, or, for its first provider sign-in, by its verified email (see [trust](#before-you-start-trust)); an unbound account with a password asks for it first (see [Binding](#binding)). A disabled or deleted account is refused. The exception is an account offboarding suspended, which this sign-in reinstates unless `OIDC_OFFBOARDING_AUTO_REINSTATE=0` (see [Coming back](#coming-back)).
 4. If the account requires a second step, the usual code or passkey screen follows (see below). Then, or right away without one, Mailflare binds the account if needed, reinstates it if offboarding suspended it, stores the refresh token, and signs the browser in, exactly like a password sign-in.
 
@@ -176,7 +176,7 @@ Signing out of Mailflare ends the Mailflare session only. Mailflare does not sig
 The other direction works with `OIDC_BACKCHANNEL_LOGOUT=1`. When a provider session ends, the provider posts a logout token to `/api/auth/oidc/backchannel-logout`. This happens when you sign out at the provider, when an admin ends the session, when it expires, and on Authentik 2026.8 and later when the user is deactivated. Mailflare then ends the web sessions that this provider session signed in.
 
 - It matches them by the provider's session id (`sid`), which it records at each provider sign-in, also when the account's own second step (authenticator code or passkey) finishes the sign-in. A provider sign-in whose session cannot be recorded is refused.
-- A token with a `sid` names one provider session, never the whole account. If no web session is bound to that `sid` and it is not one a confirmation retired (see below), the `sid` is unknown: Mailflare ends only the account's provider web sessions that were recorded without a `sid` (from an ID token without one).
+- A token with a `sid` names one provider session, never the whole account. If no web session is bound to that `sid` and it is not one a confirmation retired (see below), the `sid` is unknown: Mailflare ends only the account's provider web sessions that were recorded without a `sid` (from an ID token without one). If there is none, nothing ends: the logout is audited, but the account's next access check is not moved and the logout does not count as corroboration.
 - If the token names only the user (`sub`, no `sid`), it ends every web session that the provider signed in for that account.
 - Sessions started with a password or passkey are not touched.
 - A logout never suspends anyone. With offboarding on, it moves the account's access check to the next run (see below).
@@ -280,7 +280,7 @@ How the figures add up:
 - **What is already on a device** (downloaded mail, a calendar copy) stays there.
 - **Other runtimes:** Cloudflare Workers check every five minutes. Vercel runs frequent jobs once a day.
 
-Accounts in the first three cases keep working after a deactivation at the provider, password included, and no deadline ends that by itself. They are listed for the operator (rc2): `uncovered` in the [admin listing](#admin-listing-and-audit-trail), and once a day, at the access check, a warning in the server log ("... active accounts are not covered by offboarding") with the count per case, also recorded as `auth.oidc_uncovered_accounts`. Nothing is logged when every active account is covered.
+Accounts in the first three cases keep working after a deactivation at the provider, password included, and no deadline ends that by itself. They are listed for the operator (rc2): `uncovered` in the [admin listing](#admin-listing-and-audit-trail), and once a day, at the access check, a warning in the server log ("... active accounts are not covered by offboarding") with the count per case, also recorded as `auth.oidc_uncovered_accounts`. Nothing is logged when every active account is covered. With OIDC configured and offboarding **off**, no account is covered: the listing names every active account with the reason `offboarding_disabled`, and the daily line ("OIDC offboarding is off: none of the N active accounts is covered") comes from the scheduler's "OIDC coverage report" job, since the access check does not run.
 
 ### Coming back
 
@@ -291,7 +291,7 @@ Accounts in the first three cases keep working after a deactivation at the provi
 ### Admin listing and audit trail
 
 - `GET /api/admin/oidc/accounts` lists every bound account for account administrators: its issuer, state (`active`, `suspect`, `suspended`, `unmonitored`), last check, last confirmation, suspension time and reason, last error, and whether it is monitored. It never shows a token.
-  - With offboarding on, `uncovered` lists the active accounts offboarding does not reach (`null` with it off), each with `userId`, `email`, `isPrimaryAdmin` and `reason`: `unbound` (never signed in through the provider), `unmonitored`, `no_refresh_token` (bound and `active`, but the token is gone) or `primary_admin_exempt`. Disabled and deleted accounts are left out.
+  - With OIDC configured, `uncovered` lists the active accounts offboarding does not reach (`null` without OIDC), each with `userId`, `email`, `isPrimaryAdmin` and `reason`: `unbound` (never signed in through the provider), `unmonitored`, `no_refresh_token` (bound and `active`, but the token is gone), `primary_admin_exempt`, or, with offboarding off, `offboarding_disabled` for every active account. Disabled and deleted accounts are left out.
 - `POST /api/admin/oidc/accounts` with `{"userId": "...", "action": "unbind"}` forgets a binding. It is for the primary admin only, and is recorded as `auth.oidc_unbound`.
 - `POST /api/admin/oidc/accounts` with `"action": "bind"` pre-binds an account (see [Binding](#binding)), recorded as `auth.oidc_bound`.
 - The audit log records these events. Each row has the time, the account and the reason:
@@ -302,7 +302,7 @@ Accounts in the first three cases keep working after a deactivation at the provi
   | `auth.oidc_reinstated` | A suspension ends (`by`: `provider_sign_in` or `admin`). |
   | `auth.oidc_suspension_held` | The mass-refusal hold is in force. |
   | `auth.oidc_monitoring_lapsed` | A token lapsed, and the account is now unmonitored. |
-  | `auth.oidc_uncovered_accounts` | Once a day while some active accounts are not covered: their count, per case (`unbound`, `unmonitored`, `noRefreshToken`, `primaryAdminExempt`). |
+  | `auth.oidc_uncovered_accounts` | Once a day while some active accounts are not covered: their count, per case (`unbound`, `unmonitored`, `noRefreshToken`, `primaryAdminExempt`), or `offboardingDisabled` (all of them) with offboarding off. |
   | `auth.oidc_backchannel_logout` | A logout token ended sessions (also when a logout held back during a confirmation applies later, `deferred: true`). |
   | `auth.oidc_backchannel_logout_deferred` | A logout token for a session with a confirmation pending was held back. |
   | `auth.oidc_backchannel_logout_retired_sid` | A logout token named a provider session that a confirmation of the account had already replaced: nothing was done. |

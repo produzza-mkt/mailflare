@@ -139,7 +139,7 @@ test("com OIDC_OFFBOARDING_PRIMARY_ADMIN=1 o admin primário monitorado sai da l
 	assert.equal(byUser(await app.offboarding.listUncoveredAccounts(tenant.env)).admin, "unbound");
 });
 
-test("a listagem admin de contas OIDC traz as contas não cobertas (só com o offboarding ligado)", async () => {
+test("a listagem admin de contas OIDC traz as contas não cobertas (com o offboarding desligado, todas: rc2 F1)", async () => {
 	await setup();
 	globalThis.coverage.actor = { id: "admin", email: "admin@a.test", role: "admin", isPrimaryAdmin: true, canManageUsers: true, disabled: false, deletedAt: null };
 	const body = await (await app.adminList(new Request("https://mail.a.test/api/admin/oidc/accounts"))).json();
@@ -147,7 +147,7 @@ test("a listagem admin de contas OIDC traz as contas não cobertas (só com o of
 	assert.deepEqual(byUser(body.uncovered), { admin: "primary_admin_exempt", bob: "unbound", carol: "unmonitored", dave: "no_refresh_token" });
 	tenant.env.OIDC_OFFBOARDING = "";
 	const off = await (await app.adminList(new Request("https://mail.a.test/api/admin/oidc/accounts"))).json();
-	assert.equal(off.uncovered, null, "nothing is monitored with offboarding off: no list");
+	assert.deepEqual(byUser(off.uncovered), { admin: "offboarding_disabled", alice: "offboarding_disabled", bob: "offboarding_disabled", carol: "offboarding_disabled", dave: "offboarding_disabled" }, "nothing is monitored with offboarding off: every active account is listed");
 });
 
 test("uma linha de log (e de auditoria) por dia com a contagem, mesmo quando o provedor não responde", async () => {

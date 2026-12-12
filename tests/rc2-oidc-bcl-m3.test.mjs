@@ -114,6 +114,8 @@ function setup() {
 		('admin', 'admin@example.com', 'x', 'Admin', 'admin', 1, 0, 0, NULL, 1),
 		('alice', 'alice@example.com', 'x', 'Alice', 'user', 0, 1, 1, 'SECRET', 1);
 		INSERT INTO domains (id, user_id, hostname, zone_id, status, created_at) VALUES ('dom-1', 'admin', 'example.com', 'zone-1', 'active', 1);`);
+	// alice has no password here, so since rc2 F1 email alone no longer binds her: she is pre-bound, as the operator would.
+	sqlite.prepare("INSERT INTO oidc_identities (user_id, issuer, subject, state, bound_at, suspect_count, suspect_ambiguous, disabled_by_offboarding) VALUES ('alice', ?, ?, 'active', 1, 0, 0, 0)").run(ISSUER, SUB);
 }
 after(() => { sqlite?.close(); delete globalThis.m3; });
 beforeEach(() => app.clearOidcProviderCache());

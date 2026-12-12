@@ -164,6 +164,7 @@ export const stepUpActionSchema = z.enum([
 	"admin.transfer_primary",
 	"admin.forwarding_email",
 	"admin.oidc_bind",
+	"admin.import_credential",
 	"profile.recovery_email",
 	"account.login_email",
 	"routing.forward",

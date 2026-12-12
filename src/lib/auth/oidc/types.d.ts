@@ -45,6 +45,8 @@ export type OidcProviderMetadata = {
 	token_endpoint_auth_methods_supported?: string[];
 	code_challenge_methods_supported?: string[];
 	id_token_signing_alg_values_supported?: string[];
+	/** RFC 9207: the provider says every authorization response carries `iss` (only the boolean `true` counts). */
+	authorization_response_iss_parameter_supported?: boolean;
 };
 
 export type Jwk = {
@@ -133,4 +135,5 @@ export type OidcErrorCode =
 	| "rate_limited"
 	| "wrong_account"
 	| "admin_link_required"
+	| "link_required"
 	| "session_changed";
