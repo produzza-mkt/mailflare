@@ -407,7 +407,9 @@ const providerSessionColumns = { sessionId: oidcSessions.sessionId, userId: oidc
  *      is the provider ending the session that step-up replaced, which can arrive after the callback. Nothing ends,
  *      and neither `logout_at` nor `check_due_at` move, so it cannot corroborate a refusal; only audited;
  *   3. otherwise the `sid` is unknown here: for a bound account, its provider web sessions recorded without a `sid`
- *      (an ID token without one) are the ones it can name, and they end (held back while in step-up, as above).
+ *      (an ID token without one) are the ones it can name, and they end (held back while in step-up, as above). When
+ *      there is none, nothing ends: the logout is audited, and `logout_at` and `check_due_at` stay (rc2 F1), so an
+ *      unknown `sid` cannot corroborate a refusal.
  * - Without a `sid`, every provider-made web session of the account bound to `sub` ends at once.
  *
  * Whenever something was logged out (not only held back, not a retired `sid`), the account's access check moves to
@@ -442,7 +444,8 @@ export async function applyBackchannelLogout(env: CloudflareEnv, claims: { iss: 
 	if (!bound) return;
 	const unnamed = await db(env).select(providerSessionColumns).from(oidcSessions).where(and(eq(oidcSessions.userId, bound.userId), isNull(oidcSessions.sid)));
 	const { held, rest } = await holdPendingStepUps(env, unnamed, now);
-	if (rest.length > 0 || held === 0) await endProviderSessions(env, rest, [bound.userId], now);
+	if (rest.length > 0) await endProviderSessions(env, rest, [bound.userId], now);
+	else if (held === 0) await createAuditLog(env, { targetUserId: bound.userId, action: "auth.oidc_backchannel_logout", metadata: { sessions: 0 } });
 }
 
 /** Holds back the logout of the sessions with a step-up pending (audited per session); returns the others. */

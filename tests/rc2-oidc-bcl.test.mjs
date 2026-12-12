@@ -256,7 +256,7 @@ test("an unknown sid ends only the account's provider sessions without a sid", a
 	assert.ok(after.checkDueAt, "and the access check is moved forward");
 });
 
-test("logout com sid desconhecido + sub durante step-up: a sessão em step-up fica, as outras caem", async () => {
+test("logout com sid desconhecido + sub: das sessões sem sid, a que está em step-up fica e as outras caem", async () => {
 	setup();
 	const sub = await signInAt("alice");
 	const stepping = await providerSession("alice", null, { hold: true });
