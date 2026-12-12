@@ -28,6 +28,7 @@ import {
 	submitMfaCode,
 	submitPasskeyLogin,
 	submitPasskeyMfa,
+	submitSsoLink,
 } from "./utils";
 
 export function LoginClient({ adding = false, sso = null }: { adding?: boolean; sso?: SsoLoginOptions | null }) {
@@ -40,6 +41,9 @@ export function LoginClient({ adding = false, sso = null }: { adding?: boolean; 
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [methods, setMethods] = useState<string[]>([]);
   const [code, setCode] = useState("");
+  // Fork (rc2 L3): an SSO sign-in that waits for this account's password before binding it.
+  const [linkPending, setLinkPending] = useState<{ linkToken: string; email: string } | null>(null);
+  const [linkPassword, setLinkPassword] = useState("");
   const runningRef = useRef(false);
 
   // Where an SSO sign-in that stopped for the second step continues afterwards.
@@ -59,7 +63,39 @@ export function LoginClient({ adding = false, sso = null }: { adding?: boolean; 
       setChallengeToken(next.challengeToken);
       setMethods(next.methods);
     },
+    onLinkRequired: (next) => {
+      ssoNextRef.current = next.redirect ?? null;
+      setLinkPending({ linkToken: next.linkToken, email: next.email });
+    },
   });
+
+  async function onSubmitLink(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!linkPending) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const { ok, data } = await submitSsoLink(linkPending.linkToken, linkPassword);
+      // The link token is single use: whatever the answer, a new attempt starts at the provider.
+      setLinkPending(null);
+      setLinkPassword("");
+      if (!ok) {
+        setError(data.code === "password_incorrect" || data.code === "session_expired" ? t("sso.link.expired") : authErrorText(data.code, t, "auth.loginFailed"));
+        return;
+      }
+      if (data.mfaRequired && data.challengeToken) {
+        setChallengeToken(data.challengeToken);
+        setMethods(data.methods ?? []);
+        return;
+      }
+      finish(data.redirect);
+    } catch {
+      setLinkPending(null);
+      setError(t("auth.loginUnreachable"));
+    } finally {
+      setLoading(false);
+    }
+  }
 
   // Offer saved passkeys through the browser's credential picker. This is
   // conditional mediation: it never opens a modal on its own.
@@ -188,6 +224,43 @@ export function LoginClient({ adding = false, sso = null }: { adding?: boolean; 
     } finally {
       setLoading(false);
     }
+  }
+
+  if (linkPending && !challengeToken) {
+    return (
+      <AuthShell icon={Mail} title={t("sso.link.title")} description={t("sso.link.description", { email: linkPending.email })}>
+        <form method="post" onSubmit={onSubmitLink} className="space-y-5" data-testid="sso-link-form">
+          <input type="email" name="email" autoComplete="username" value={linkPending.email} readOnly hidden />
+          <div className="space-y-2">
+            <Label htmlFor="sso-link-password">{t("auth.password")}</Label>
+            <Input
+              id="sso-link-password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              value={linkPassword}
+              onChange={(event) => setLinkPassword(event.target.value)}
+              required
+            />
+          </div>
+          <Button type="submit" className="h-11 w-full rounded-full px-6 active:scale-[0.98]" disabled={loading || !linkPassword}>
+            {loading ? t("auth.signingIn") : t("sso.link.confirm")}
+          </Button>
+          <button
+            type="button"
+            className="w-full text-center text-sm text-neutral-500 hover:text-neutral-800"
+            onClick={() => {
+              setLinkPending(null);
+              setLinkPassword("");
+              setError(null);
+            }}
+          >
+            {t("auth.backToSignIn")}
+          </button>
+        </form>
+      </AuthShell>
+    );
   }
 
   if (challengeToken) {

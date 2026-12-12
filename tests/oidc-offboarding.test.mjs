@@ -37,6 +37,7 @@ await build({
 			export { runOidcAccessChecks, applyBackchannelLogout, applyDeferredLogouts, listOidcIdentities, STALE_TOKEN_MS } from "./src/lib/auth/oidc/offboarding.ts";
 			export { bindIdentity, saveRefreshToken, readRefreshToken, recordOidcSession, markStepUpPending, finishStepUpSession, abandonStepUpSession, recordProviderSignIn, getIdentity, encryptRefreshToken } from "./src/lib/auth/oidc/identities.ts";
 			export { resolveOidcAccount } from "./src/lib/auth/oidc/accounts.ts";
+			export { applyProviderSignIn } from "./src/lib/auth/oidc/sign-in.ts";
 			export { getOidcConfig } from "./src/lib/auth/oidc/config.ts";
 			export { validateLogoutToken, BACKCHANNEL_LOGOUT_EVENT } from "./src/lib/auth/oidc/logout-token.ts";
 			export { refreshGrant, clearOidcProviderCache } from "./src/lib/auth/oidc/provider.ts";
@@ -636,12 +637,18 @@ test("an account without a refresh token is unmonitored, never suspended", async
 // ---- sub binding -------------------------------------------------------------------------------------
 
 const claims = (tenant, sub, email) => ({ iss: tenant.provider.issuer, sub, aud: tenant.provider.clientId, exp: nowSeconds() + 60, iat: nowSeconds(), email, email_verified: true });
+const signInOf = (tenant, sub) => ({ issuer: tenant.provider.issuer, subject: sub, sid: null, refreshToken: null, refreshExpiresIn: null });
 
 test("the first provider sign-in binds iss + sub; a different sub with the same email is refused; a rename keeps working", async () => {
 	const tenant = await setup();
 	const config = app.getOidcConfig(tenant.env);
 	const first = await app.resolveOidcAccount(tenant.env, config, claims(tenant, "sub-1", "alice@a.test"));
 	assert.equal(first.ok && first.user.id, "alice");
+	// rc2 L3: resolving only decides. alice has a password, so the sign-in asks for it first (`confirm`), and the binding
+	// is written once the sign-in is complete (applyProviderSignIn).
+	assert.equal(first.confirm, true);
+	assert.equal(tenant.identity("alice"), undefined);
+	assert.deepEqual(await app.applyProviderSignIn(tenant.env, config, "alice", signInOf(tenant, "sub-1")), { ok: true });
 	assert.equal(tenant.identity("alice").subject, "sub-1");
 	const intruder = await app.resolveOidcAccount(tenant.env, config, claims(tenant, "sub-2", "alice@a.test"));
 	assert.deepEqual(intruder, { ok: false, code: "wrong_account" });
@@ -671,11 +678,16 @@ test("a person reactivated at the provider who signs in again is reinstated (wit
 	const sub = await suspended(tenant);
 	tenant.provider.users.set(sub, true);
 	const config = app.getOidcConfig(tenant.env);
-	globalThis.off.seatsFull = true;
-	assert.deepEqual(await app.resolveOidcAccount(tenant.env, config, claims(tenant, sub, "alice@a.test")), { ok: false, code: "account_disabled" });
-	globalThis.off.seatsFull = false;
+	// rc2 B3: resolving only decides that this sign-in may reinstate; the reinstatement (and its seat check) happens once
+	// the sign-in is complete, second factor included (applyProviderSignIn).
 	const back = await app.resolveOidcAccount(tenant.env, config, claims(tenant, sub, "alice@a.test"));
 	assert.equal(back.ok && back.user.id, "alice");
+	assert.equal(tenant.user("alice").disabled, 1, "not before the sign-in is complete");
+	globalThis.off.seatsFull = true;
+	assert.deepEqual(await app.applyProviderSignIn(tenant.env, config, "alice", signInOf(tenant, sub)), { ok: false, code: "account_disabled" });
+	assert.equal(tenant.user("alice").disabled, 1);
+	globalThis.off.seatsFull = false;
+	assert.deepEqual(await app.applyProviderSignIn(tenant.env, config, "alice", { ...signInOf(tenant, sub), refreshToken: tenant.provider.issue(sub) }), { ok: true });
 	assert.equal(tenant.user("alice").disabled, 0);
 	assert.equal(tenant.identity("alice").state, "active");
 	assert.equal(JSON.parse(tenant.audit("auth.oidc_reinstated")[0].metadata).by, "provider_sign_in");

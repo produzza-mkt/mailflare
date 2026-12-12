@@ -178,6 +178,14 @@ function setup({ env = {}, extra = {} } = {}) {
 		INSERT INTO domains (id, user_id, hostname, zone_id, status, created_at) VALUES ('dom-1', 'admin', 'example.com', 'zone-1', 'active', 1);`);
 }
 
+/**
+ * rc2 L3: alice has a password, so her first provider sign-in asks for it before binding (tests/rc2-oidc-link.test.mjs).
+ * Tests about the rest of the sign-in start from an account already bound to the provider identity of `baseClaims`.
+ */
+function bindAlice() {
+	sqlite.prepare("INSERT INTO oidc_identities (user_id, issuer, subject, state, bound_at, suspect_count, suspect_ambiguous, disabled_by_offboarding) VALUES ('alice', ?, 'idp-user-1', 'active', 1, 0, 0, 0)").run(ISSUER);
+}
+
 after(() => { sqlite?.close(); delete globalThis.oidc; });
 beforeEach(() => { app.clearOidcProviderCache(); resetProvider(); });
 
@@ -248,6 +256,7 @@ test("configuration needs APP_URL, a client and https, and always asks for openi
 
 test("a verified email signs in the matching account through completeLogin, and the page claims the token once", async () => {
 	setup();
+	bindAlice();
 	const { started, response, location } = await signIn({ query: "?next=%2Fsettings%2Fapp-passwords" });
 	const auth = started.location;
 	assert.equal(auth.origin + auth.pathname, "https://idp.test/application/o/authorize/");
@@ -284,12 +293,14 @@ test("a verified email signs in the matching account through completeLogin, and 
 
 test("ES256 ID tokens are accepted", async () => {
 	setup();
+	bindAlice();
 	const { location } = await signIn({ idToken: (nonce) => signJwt(baseClaims(nonce), { alg: "ES256", kid: "ec-1", key: ec.privateKey }) });
 	assert.equal(location, "/login/sso");
 });
 
 test("an unknown kid refetches the key set once, then signs in with the rotated key", async () => {
 	setup();
+	bindAlice();
 	await signIn();
 	assert.equal(provider.jwksFetches, 1);
 	provider.jwks = [JWK_RSA_NEW];
@@ -444,6 +455,7 @@ test("auto-provisioning refuses other domains, invalid local parts and a full li
 
 test("an account that requires a second step gets the usual login challenge unless OIDC_TRUST_MFA is set", async () => {
 	setup();
+	bindAlice();
 	sqlite.exec("UPDATE users SET require_second_factor = 1, totp_enabled = 1, totp_secret = 'S' WHERE id = 'alice'");
 	const { response, location } = await signIn({ query: "?next=%2Fcalendar" });
 	assert.equal(location, "/login?sso=mfa");
@@ -454,6 +466,7 @@ test("an account that requires a second step gets the usual login challenge unle
 	assert.deepEqual(await claimed.json(), { ok: true, mfaRequired: true, challengeToken: "mfa-challenge-alice", methods: ["totp"], redirect: "/calendar" });
 
 	setup({ env: { OIDC_TRUST_MFA: "1" } });
+	bindAlice();
 	sqlite.exec("UPDATE users SET require_second_factor = 1, totp_enabled = 1, totp_secret = 'S' WHERE id = 'alice'");
 	assert.equal((await signIn()).location, "/login/sso");
 	assert.deepEqual(globalThis.oidc.logins, ["alice"]);
@@ -606,6 +619,7 @@ test("a step-up keeps the second-factor rules: a code where the password path ne
 
 test("with the real completeLogin, the callback creates a session row and carries its cookie on the redirect", async () => {
 	setup();
+	bindAlice();
 	const started = await realLogin.start(new Request("https://mail.test/api/auth/oidc/start"));
 	const location = new URL(started.headers.get("Location"));
 	provider.lastNonce = location.searchParams.get("nonce");
@@ -626,6 +640,11 @@ const identityOf = (id) => sqlite.prepare("SELECT * FROM oidc_identities WHERE u
 
 test("the first sign-in binds the account to iss + sub; another sub asserting the same email is refused", async () => {
 	setup();
+	// rc2 L3: alice has a password, so email alone does not bind: the sign-in asks for it (tests/rc2-oidc-link.test.mjs).
+	assert.equal((await signIn()).location, "/login?sso=link");
+	assert.equal(identityOf("alice"), undefined);
+	// Bound (by the password confirmation, covered there): the bound sub signs in, another sub is refused.
+	bindAlice();
 	assert.equal((await signIn()).location, "/login/sso");
 	assert.deepEqual({ issuer: identityOf("alice").issuer, subject: identityOf("alice").subject }, { issuer: ISSUER, subject: "idp-user-1" });
 	const other = await signIn({ idToken: (nonce) => signJwt(baseClaims(nonce, { sub: "idp-user-2" })) });
@@ -637,7 +656,7 @@ test("the first sign-in binds the account to iss + sub; another sub asserting th
 
 test("a step-up of a bound account must come from its own sub, not just its email", async () => {
 	setup();
-	await signIn();
+	bindAlice();
 	app.clearOidcProviderCache();
 	let started = await startStepUp();
 	provider.idToken = (nonce) => signJwt(baseClaims(nonce, { auth_time: now(), sub: "idp-user-2" }));
@@ -651,6 +670,7 @@ test("a step-up of a bound account must come from its own sub, not just its emai
 
 test("with OIDC_OFFBOARDING, sign-in asks for offline_access and keeps the refresh token encrypted and the provider sid", async () => {
 	setup({ env: { OIDC_OFFBOARDING: "1" } });
+	bindAlice();
 	provider.refreshToken = "provider-refresh-token-1";
 	provider.idToken = (nonce) => signJwt(baseClaims(nonce, { sid: "authentik-session-1" }));
 	const started = await realLogin.start(new Request("https://mail.test/api/auth/oidc/start"));

@@ -20,6 +20,8 @@ function answer(body: Record<string, unknown>, status = 200): Response {
  * - `{ kind: "login" }`: the session token the callback's `completeLogin` set as the cookie (the web
  *   client mirrors it as its Bearer token, exactly like `/api/auth/switch`), or the pending second-step
  *   challenge for an account that requires one;
+ * - `{ kind: "login" }` after a first sign-in of an unbound account with a password: the link token that
+ *   `/api/auth/oidc/link` takes with that password (fork, rc2 L3);
  * - `{ kind: "step_up", action }`: the step-up grant, to the session it was minted for.
  */
 export async function POST(request: Request) {
@@ -39,6 +41,10 @@ export async function POST(request: Request) {
 	}
 	if (body?.kind === "login" && result.kind === "mfa") {
 		return answer({ ok: true, mfaRequired: true, challengeToken: result.challengeToken, methods: result.methods, redirect: result.next });
+	}
+	if (body?.kind === "login" && result.kind === "link") {
+		// Fork (rc2 L3): the account is not bound yet and has a password; the page asks for it and sends it with this token.
+		return answer({ ok: true, linkRequired: true, linkToken: result.linkToken, email: result.email, redirect: result.next });
 	}
 	if (body?.kind === "step_up" && result.kind === "step_up" && body.action === result.action) {
 		const user = await getCurrentUser(env, request);

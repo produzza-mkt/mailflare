@@ -113,6 +113,8 @@ export type OidcFlowState = {
 export type OidcResult =
 	| { v: 1; kind: "session"; userId: string; next: string; exp: number }
 	| { v: 1; kind: "mfa"; userId: string; challengeToken: string; methods: string[]; next: string; add?: boolean; exp: number }
+	/** Fork (rc2 L3): the account has a password and is not bound yet; the page asks for it (`/api/auth/oidc/link`). */
+	| { v: 1; kind: "link"; userId: string; linkToken: string; email: string; next: string; add?: boolean; exp: number }
 	| { v: 1; kind: "step_up"; userId: string; stepUpToken: string; action: StepUpAction; targetUserId: string | null; exp: number };
 
 /** Stable error codes the callback redirects with (never provider text). */
@@ -130,4 +132,5 @@ export type OidcErrorCode =
 	| "second_factor_unavailable"
 	| "rate_limited"
 	| "wrong_account"
+	| "admin_link_required"
 	| "session_changed";

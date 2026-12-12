@@ -75,6 +75,18 @@ async function ssoLogin(appHost, user, pass) {
 	const back = await passAuthentik(appHost, user, pass);
 	await page.waitForLoadState("networkidle").catch(() => {});
 	await page.waitForTimeout(1500);
+	// rc2 L3: the first provider sign-in of an account that has a password asks for it before binding. The harness
+	// accounts use the same password locally and in Authentik (`args.localPass` overrides).
+	const linkPassword = page.locator("#sso-link-password");
+	if (await linkPassword.isVisible().catch(() => false)) {
+		out.linkConfirmation = true;
+		step("app: confirm the local password to link");
+		await linkPassword.fill(args.localPass ?? pass);
+		await linkPassword.press("Enter");
+		await page.waitForURL((u) => u.pathname !== "/login", { timeout: args.timeout ?? 30_000 }).catch(() => step("still on /login after the link confirmation"));
+		await page.waitForLoadState("networkidle").catch(() => {});
+		await page.waitForTimeout(1000);
+	}
 	out.finalUrl = page.url();
 	out.backOnApp = back;
 	const me = await api("GET", "/api/auth/me");

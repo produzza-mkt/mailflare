@@ -17,7 +17,7 @@ import { completeLogin } from "@/lib/auth/login-response";
 import { recordAuthActivity } from "@/lib/auth/activity";
 import { authError } from "@/lib/http/auth-error";
 import { PasskeyVerificationError } from "@/lib/auth/webauthn/errors";
-import { finishPendingSsoLogin } from "@/lib/auth/oidc/identities";
+import { applyPendingSecondStep, recordPendingSession, secondStepMayReinstate } from "@/lib/auth/oidc/sign-in";
 
 /** Finishes a password + passkey sign-in. */
 export async function POST(request: Request) {
@@ -42,7 +42,9 @@ export async function POST(request: Request) {
 	const userId = await getLoginChallengeUserId(env, parsed.data.challengeToken);
 	if (!userId) return authError("passkey_expired", 401);
 	const [user] = await getDb(env).select().from(users).where(eq(users.id, userId)).limit(1);
-	if (!user || user.disabled || user.deletedAt) return authError("account_disabled", 403);
+	if (!user || user.deletedAt) return authError("account_disabled", 403);
+	// Fork (rc2 B3): a provider sign-in that lifts an offboarding suspension still needs this step.
+	if (user.disabled && !(await secondStepMayReinstate(env, parsed.data.challengeToken, user.id))) return authError("account_disabled", 403);
 
 	const challenge = await consumeWebAuthnChallenge(env, {
 		ceremonyToken: parsed.data.ceremonyToken,
@@ -58,9 +60,16 @@ export async function POST(request: Request) {
 		if (!(await consumeLoginChallenge(env, parsed.data.challengeToken))) {
 			return authError("passkey_expired", 401);
 		}
+		// Fork (rc2 L3, B3): a provider sign-in that waited for this step binds, reinstates and stores its refresh token now.
+		const pending = await applyPendingSecondStep(env, parsed.data.challengeToken, user.id);
+		if (!pending.ok) {
+			const refused = authError("account_disabled", 403);
+			removeCeremonyCookie(refused.headers, request, challenge.binding);
+			return refused;
+		}
 		const response = await completeLogin(env, request, user.id, { activity: "auth.passkey_verified", body: { method: "passkey" } });
 		// Fork (rc2 M3): a provider sign-in that needed this step becomes a provider session, or is refused.
-		if (!(await finishPendingSsoLogin(env, parsed.data.challengeToken, user.id, response))) {
+		if (!(await recordPendingSession(env, pending.pending, user.id, response))) {
 			const refused = authError("session_expired", 503);
 			removeCeremonyCookie(refused.headers, request, challenge.binding);
 			return refused;

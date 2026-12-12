@@ -6,7 +6,7 @@ Configuration is by environment variables only. Nothing changes while `OIDC_ISSU
 
 ## Before you start: trust
 
-An account's **first** provider sign-in finds it by email address. The provider's ID token must carry `email` and `email_verified: true`, and the address is compared, ignoring case, with the account's sign-in address. That first sign-in then **binds** the account to the provider identity: the token's issuer (`iss`) and subject id (`sub`).
+A person signs in with their password (or passkey) **or** with the provider, and both reach the same account. Once linked, the account is **bound** to the provider identity: the token's issuer (`iss`) and subject id (`sub`). An account's **first** provider sign-in finds it by email address: the provider's ID token must carry `email` and `email_verified: true`, and the address is compared, ignoring case, with the account's sign-in address. Email alone does not bind an existing account that has a password, or any administrator (see [Binding](#binding)).
 
 From then on:
 
@@ -14,11 +14,26 @@ From then on:
 - A token whose verified email names the account but whose `sub` (or issuer) differs is refused ("wrong account").
 - One provider identity can be bound to one account only.
 
-**Until an account is bound, Mailflare believes whatever the provider says about email addresses.** Anyone who can make the provider assert `alice@example.com` as verified can claim an unbound account, including an administrator's. Only configure a provider you control, and make sure its users cannot set their own unverified address.
+**Mailflare still believes what the provider says about email addresses** for an unbound account without a password (passkeys only) and for a new account (`OIDC_AUTO_PROVISION`). Only configure a provider you control, restrict the application to the people who should use it (in Authentik, a policy binding of a group to the application), and make sure its users cannot set or change their own address. Mailflare cannot tell whether the provider really verified an address: in Authentik, a scope mapping that returns `"email_verified": True` asserts it for every address an administrator typed.
 
-The binding is recorded before an account's own second step, if it needs one, is checked.
+### Binding
 
-To move accounts to another provider (a new issuer), the primary admin unbinds them (see [the admin listing](#admin-listing-and-audit-trail)). Their next sign-in binds them again by email.
+Nothing is bound, no refresh token is stored and no suspension is lifted until the sign-in is complete: the provider, the password confirmation below when one is asked for, and the account's own second step when it needs one. Until then the provider sign-in waits, for at most ten minutes, under a single-use token (`oidc_pending_logins`).
+
+The first provider sign-in of an account that is not bound yet:
+
+| Account | What happens |
+| --- | --- |
+| Has a password (any role, the primary admin included) | The sign-in page asks for the account's **current password** to confirm it is the person's own account (`POST /api/auth/oidc/link`). One guess per provider sign-in: a wrong password ends it, and the person starts again at the provider. The usual second step follows if the account needs one. `OIDC_DISABLE_PASSWORD_LOGIN` does not block this confirmation. |
+| Administrator without a password (passkeys only) | Refused with "This administrator account is not linked to single sign-on yet" (`admin_link_required`). The admin signs in with a passkey and links through [Confirming your identity](#confirming-your-identity), or the primary admin pre-binds the account. |
+| Ordinary account without a password (passkeys only) | Bound at the end of the sign-in, by verified email. |
+
+Other ways to bind:
+
+- **From an open session.** A signed-in person who confirms a change with the provider ([Confirming your identity](#confirming-your-identity)) binds the account, if the provider asserts the same verified address. The session is the proof.
+- **Pre-binding by the primary admin.** `POST /api/admin/oidc/accounts` with `{"userId": "...", "action": "bind", "subject": "<sub>", "stepUpToken": "..."}` binds an unbound account to the `sub` the provider gives that person, under the configured issuer (`issuer`, if sent, must equal `OIDC_ISSUER`). It needs a confirmation (`admin.oidc_bind`, for that account) and is recorded as `auth.oidc_bound`. The account is `unmonitored` until the person signs in through the provider. In Authentik, the `sub` depends on the provider's **Subject mode** (by default a hash of the user id: read it from a token or the user's consent). There is no screen for this yet.
+
+To move accounts to another provider (a new issuer), the primary admin unbinds them (see [the admin listing](#admin-listing-and-audit-trail)). Their next sign-in binds them again under the rules above. An auto-provisioned account has a random password nobody knows, so after an unbind only a pre-binding (or a password reset) links it again.
 
 ## Settings
 
@@ -97,8 +112,8 @@ Other providers work the same way. They must publish a discovery document, suppo
 
 1. The button opens `/api/auth/oidc/start`, which sends the browser to the provider. State, nonce and PKCE verifier stay in a signed, httpOnly cookie for ten minutes. Starting a second sign-in in another tab replaces the first.
 2. The provider sends the browser back to `/api/auth/oidc/callback`. Mailflare checks `state`, exchanges the code with the client secret and the PKCE verifier, and validates the ID token: the signature against the provider's keys, issuer, audience (and `azp` when there are several audiences), expiry, issue time (60 seconds of clock difference allowed) and nonce.
-3. The account is found by its bound `iss` + `sub`, or, for its first provider sign-in, by its verified email (see [trust](#before-you-start-trust)). A disabled or deleted account is refused. The exception is an account offboarding suspended, which this sign-in reinstates unless `OIDC_OFFBOARDING_AUTO_REINSTATE=0` (see [Coming back](#coming-back)).
-4. If the account requires a second step, the usual code or passkey screen follows (see below). Otherwise Mailflare signs the browser in, exactly like a password sign-in.
+3. The account is found by its bound `iss` + `sub`, or, for its first provider sign-in, by its verified email (see [trust](#before-you-start-trust)); an unbound account with a password asks for it first (see [Binding](#binding)). A disabled or deleted account is refused. The exception is an account offboarding suspended, which this sign-in reinstates unless `OIDC_OFFBOARDING_AUTO_REINSTATE=0` (see [Coming back](#coming-back)).
+4. If the account requires a second step, the usual code or passkey screen follows (see below). Then, or right away without one, Mailflare binds the account if needed, reinstates it if offboarding suspended it, stores the refresh token, and signs the browser in, exactly like a password sign-in.
 
 Errors from the provider or the checks return to the sign-in page with a short message. The provider's own error text is never shown or logged.
 
@@ -122,7 +137,7 @@ With `OIDC_TRUST_MFA=1`, the provider's sign-in also counts as the second step. 
 
 ## Confirming your identity
 
-Some changes ask you to confirm your identity first, for example creating an app password. With SSO configured, **Settings → App passwords** also offers **Confirm with <provider>**. Mailflare sends you to the provider with a forced fresh sign-in (`prompt=login`, `max_age=0`; Authentik honours both and reports `auth_time`), checks that the ID token's `auth_time` is no older than the moment you clicked, and that the provider account is the signed-in account's bound identity (same `iss` + `sub`). If the account is not bound yet, it checks for the same verified email instead, and binds the account. It then issues the same single-use, ten-minute confirmation as the password and passkey paths, bound to this session, this change and your current security settings. The page restores the form and creates the app password.
+Some changes ask you to confirm your identity first, for example creating an app password. With SSO configured, **Settings → App passwords** also offers **Confirm with <provider>**. Mailflare sends you to the provider with a forced fresh sign-in (`prompt=login`, `max_age=0`; Authentik honours both and reports `auth_time`), checks that the ID token's `auth_time` is no older than the moment you clicked, and that the provider account is the signed-in account's bound identity (same `iss` + `sub`). If the account is not bound yet, it checks for the same verified email instead, and binds the account once the confirmation's own rules (below) passed. It then issues the same single-use, ten-minute confirmation as the password and passkey paths, bound to this session, this change and your current security settings. The page restores the form and creates the app password.
 
 The same rules as the password path apply:
 
@@ -264,7 +279,7 @@ How the figures add up:
 
 ### Coming back
 
-- **Reactivated at the provider.** By default (`OIDC_OFFBOARDING_AUTO_REINSTATE` on), the person's next provider sign-in reinstates the account. It must be the same `iss` + `sub`, and a license seat must be free. The account is re-enabled, and its kept app passwords and keys work again; the audit log says `auth.oidc_reinstated` by `provider_sign_in`. With `OIDC_OFFBOARDING_AUTO_REINSTATE=0`, the sign-in is refused like any disabled account's, until an admin re-enables it.
+- **Reactivated at the provider.** By default (`OIDC_OFFBOARDING_AUTO_REINSTATE` on), the person's next provider sign-in reinstates the account. It must be the same `iss` + `sub`, and a license seat must be free. An account that requires a second step stays disabled until that step succeeds. The account is re-enabled, and its kept app passwords and keys work again; the audit log says `auth.oidc_reinstated` by `provider_sign_in`. With `OIDC_OFFBOARDING_AUTO_REINSTATE=0`, the sign-in is refused like any disabled account's, until an admin re-enables it.
 - **Re-enabled by an admin** in **Admin → Accounts.** The suspension ends at the next run (`auth.oidc_reinstated` by `admin`). The account stays `unmonitored` until the person signs in through the provider again, because its old refresh token is dead. It is not suspended again for that token.
 - **Disabled by an admin** (not by offboarding). A provider sign-in never re-enables it.
 
@@ -272,6 +287,7 @@ How the figures add up:
 
 - `GET /api/admin/oidc/accounts` lists every bound account for account administrators: its issuer, state (`active`, `suspect`, `suspended`, `unmonitored`), last check, last confirmation, suspension time and reason, last error, and whether it is monitored. It never shows a token.
 - `POST /api/admin/oidc/accounts` with `{"userId": "...", "action": "unbind"}` forgets a binding. It is for the primary admin only, and is recorded as `auth.oidc_unbound`.
+- `POST /api/admin/oidc/accounts` with `"action": "bind"` pre-binds an account (see [Binding](#binding)), recorded as `auth.oidc_bound`.
 - The audit log records these events. Each row has the time, the account and the reason:
 
   | Event | When |
@@ -343,6 +359,8 @@ Mailflare fetches the discovery document, the provider's keys and tokens from th
 | No verified email address | The ID token has no `email`, or `email_verified` is not `true`. In Authentik, see step 4. |
 | No account for this email | Create the account, or set `OIDC_AUTO_PROVISION=1`. |
 | This sign-in attempt has expired | More than ten minutes passed, cookies are blocked, or a second sign-in started in another tab. |
+| Not linked to single sign-on yet (administrator) | An administrator account without a password is not bound. Sign in with a passkey and confirm a change with the provider, or have the primary admin pre-bind it (see [Binding](#binding)). |
+| Confirmation expired or wrong password | The password confirmation of a first binding is single use. Sign in with single sign-on again and type the account's current password. |
 | Wrong account | The account is bound to another provider identity (another `sub` or another issuer) than the one signing in. Unbind it if the provider changed (see [admin listing](#admin-listing-and-audit-trail)). |
 | Log: "the provider issued no refresh token" | Offboarding is on, but the provider did not issue a refresh token. In Authentik, add the `offline_access` scope mapping to the provider. |
 | Log: "OIDC offboarding is holding suspensions" | Many accounts were refused at once. Check the provider (see [When the provider is the problem](#when-the-provider-is-the-problem)). |

@@ -14,6 +14,10 @@ export type SsoHandoverResponse = {
 	challengeToken?: string;
 	methods?: string[];
 	stepUpToken?: string;
+	/** Fork (rc2 L3): the first binding of this account waits for its password (`/api/auth/oidc/link`). */
+	linkRequired?: boolean;
+	linkToken?: string;
+	email?: string;
 	error?: string;
 	code?: string;
 };

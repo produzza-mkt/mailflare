@@ -13,7 +13,7 @@ import { clearSecondFactorAttempt, reserveSecondFactorAttempt } from "@/lib/auth
 import { completeLogin } from "@/lib/auth/login-response";
 import { authError } from "@/lib/http/auth-error";
 import { isForeignBrowserRequest } from "@/lib/auth/origin";
-import { finishPendingSsoLogin } from "@/lib/auth/oidc/identities";
+import { applyPendingSecondStep, recordPendingSession, secondStepMayReinstate } from "@/lib/auth/oidc/sign-in";
 
 /** Second step of a login: trade a challenge plus a TOTP or recovery code for a session. */
 export async function POST(request: Request) {
@@ -37,7 +37,10 @@ export async function POST(request: Request) {
 	if (!userId) return authError("passkey_expired", 401);
 	const db = getDb(env);
 	const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-	if (!user || user.disabled || user.deletedAt) return authError("account_disabled", 403);
+	if (!user || user.deletedAt) return authError("account_disabled", 403);
+	// Fork (rc2 B3): a provider sign-in that lifts an offboarding suspension still needs this step; the account stays
+	// disabled until it succeeds.
+	if (user.disabled && !(await secondStepMayReinstate(env, parsed.data.challengeToken, user.id))) return authError("account_disabled", 403);
 	const attempt = await reserveSecondFactorAttempt(env, user.id, request);
 	if (!attempt) return authError("rate_limited", 429, { "Retry-After": "900" });
 	const method = await verifySecondFactor(env, user, parsed.data.code);
@@ -49,9 +52,12 @@ export async function POST(request: Request) {
 
 	// The factor is proven; the single challenge is burned so a replay cannot
 	// mint a second session.
+	// Fork (rc2 L3, B3): a provider sign-in that waited for this step binds, reinstates and stores its refresh token now.
+	const pending = await applyPendingSecondStep(env, parsed.data.challengeToken, user.id);
+	if (!pending.ok) return authError("account_disabled", 403);
 	const response = await completeLogin(env, request, user.id, { body: { method } });
 	// Fork (rc2 M3): a provider sign-in that needed this step becomes a provider session, or is refused.
-	if (!(await finishPendingSsoLogin(env, parsed.data.challengeToken, user.id, response))) return authError("session_expired", 503);
+	if (!(await recordPendingSession(env, pending.pending, user.id, response))) return authError("session_expired", 503);
 	await recordAuthActivity(env, { action: "auth.mfa_verified", userId: user.id, request });
 	return response;
 }
