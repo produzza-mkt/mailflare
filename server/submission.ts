@@ -3,6 +3,9 @@ import { createServer as createTlsServer, type Server as TlsServer, type TLSSock
 import { SMTPServer, type SMTPServerAuthentication, type SMTPServerAuthenticationResponse, type SMTPServerAddress, type SMTPServerSession } from "smtp-server";
 import type { Readable } from "node:stream";
 import { ipBucket } from "@/lib/auth/app-passwords";
+import { Admission, admissionLimits, type AdmissionTicket } from "@/lib/imap/admission";
+import { loggableUser } from "@/lib/imap/log-user";
+import { memoryBudget } from "@/lib/imap/memory";
 import { getOutboundAttachmentMaxMb } from "@/lib/email/attachment-policy";
 import { authenticateSubmission, revalidateIdentity, type ImapIdentity, type LoginFailure } from "@/lib/imap/auth";
 import { DEFAULT_SUBMISSION_MAX_PER_IP, DEFAULT_SUBMISSION_PER_HOUR, isLoopbackHost } from "@/lib/imap/config";
@@ -35,8 +38,16 @@ export type SubmissionServerOptions = {
 	maxRecipientsPerHour?: number;
 	/** The largest message accepted, in octets; the admin's outgoing limit can only lower it. */
 	maxSize?: number;
-	/** Octets the data of messages being received may add up to across the process. */
+	/**
+	 * Octets the data of messages being received may add up to across the process: by default an eighth of the
+	 * container's memory, at most 256 MiB (rc2 M8). One user may hold a quarter of it, or one message of the largest
+	 * size if that is more.
+	 */
 	dataBudget?: number;
+	/** Rc2 M8: after this grace period the data of a message must arrive at `minDataBytesPerSecond` on average, or the connection is dropped. */
+	dataGraceMs?: number;
+	minDataBytesPerSecond?: number;
+	dataCheckMs?: number;
 	/** Unsent answers one connection may have queued before it is dropped. */
 	maxPendingOutput?: number;
 	outputCheckMs?: number;
@@ -55,6 +66,9 @@ export type SubmissionServerOptions = {
 export const DEFAULT_MAX_CONNECTIONS = 100;
 export const DEFAULT_MAX_PER_IP = DEFAULT_SUBMISSION_MAX_PER_IP;
 const DEFAULT_DATA_BUDGET = 256 * 1024 * 1024;
+const DEFAULT_DATA_GRACE_MS = 60_000;
+const DEFAULT_MIN_DATA_BYTES_PER_SECOND = 8 * 1024;
+const DEFAULT_DATA_CHECK_MS = 5_000;
 const MAX_FAILED_LOGINS = 3;
 /** The pause before a failed login is answered, as on IMAP (spec 9.1). */
 const DEFAULT_FAILURE_DELAY_MS = 1000;
@@ -63,9 +77,6 @@ const DEFAULT_AUTH_TIMEOUT_MS = 30_000;
 const TLS_HANDSHAKE_TIMEOUT_MS = 10_000;
 const SIZE_REFRESH_MS = 30_000;
 const DEFAULT_OUTBOUND_MB = 25;
-
-/** Text that goes into a log line: printable ASCII only. */
-const printable = (text: string) => text.replace(/[^\x20-\x7e]/g, "?");
 
 const smtpError = (code: number, message: string) => Object.assign(new Error(message), { responseCode: code });
 const fromSubmission = (error: SubmissionError) => smtpError(error.responseCode, error.message);
@@ -118,7 +129,7 @@ const MAX_USERNAME = 320;
 const MAX_SECRET = 256;
 
 /** `dropData` gives back the data-budget charge of the message being received, if any; it is safe to call more than once. */
-type Guard = { socket: Socket; failures: number; transactions: number[]; authenticated: boolean; timers: NodeJS.Timeout[]; stops: Array<() => void>; dropData: (() => void) | null; release: () => void; tenant?: MailTenantScope | null };
+type Guard = { socket: Socket; failures: number; transactions: number[]; authenticated: boolean; timers: NodeJS.Timeout[]; stops: Array<() => void>; dropData: (() => void) | null; release: () => void; tenant?: MailTenantScope | null; ticket?: AdmissionTicket | null };
 
 export class SubmissionServer {
 	readonly allowPlaintext: boolean;
@@ -128,16 +139,18 @@ export class SubmissionServer {
 	/** Multi-tenancy: one sending limiter per tenant. */
 	private readonly tenantLimiters = new Map<string, SubmissionLimiter>();
 	private readonly guards = new Map<string, Guard>();
-	private readonly byIp = new Map<string, number>();
-	private admitted = 0;
+	/** Connections per process, address, network and before login (rc2 M8). */
+	private readonly admission: Admission;
+	/** Admitted TLS sockets waiting for their handshake, by remote address and port, so the session can find its ticket. */
+	private readonly pendingTickets = new Map<string, AdmissionTicket>();
 	private inFlight = 0;
+	/** Message data held per user (per tenant), against the user's share of the budget. */
+	private readonly dataByUser = new Map<string, number>();
 	private stopping = false;
 	private sizeLimit: number;
 	private sizeCheckedAt = 0;
 	private tlsServer: TlsServer | null = null;
 	private plainServer: PlainServer | null = null;
-	private readonly maxConnections: number;
-	private readonly maxPerIp: number;
 	private readonly maxPendingOutput: number;
 	private readonly outputCheckMs: number;
 	private readonly dataBudget: number;
@@ -145,11 +158,10 @@ export class SubmissionServer {
 
 	constructor(private readonly options: SubmissionServerOptions) {
 		this.limiter = new SubmissionLimiter(options.maxPerHour ?? DEFAULT_SUBMISSION_PER_HOUR, options.maxRecipientsPerHour ?? (options.maxPerHour ?? DEFAULT_SUBMISSION_PER_HOUR) * 5);
-		this.maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
-		this.maxPerIp = options.maxPerIp ?? DEFAULT_MAX_PER_IP;
+		this.admission = new Admission(admissionLimits(options.maxConnections ?? DEFAULT_MAX_CONNECTIONS, options.maxPerIp ?? DEFAULT_MAX_PER_IP));
 		this.maxPendingOutput = options.maxPendingOutput ?? 256 * 1024;
 		this.outputCheckMs = options.outputCheckMs ?? 1000;
-		this.dataBudget = options.dataBudget ?? DEFAULT_DATA_BUDGET;
+		this.dataBudget = options.dataBudget ?? memoryBudget(1 / 8, DEFAULT_DATA_BUDGET);
 		this.hardSizeCap = options.maxSize ?? Number.MAX_SAFE_INTEGER;
 		this.sizeLimit = Math.min(submissionSizeLimit(DEFAULT_OUTBOUND_MB), this.hardSizeCap);
 		// AUTH without TLS is for local testing only: it needs the flag and a loopback bind.
@@ -196,7 +208,12 @@ export class SubmissionServer {
 	}
 
 	get connectionCount(): number {
-		return this.admitted;
+		return this.admission.count;
+	}
+
+	/** Connections that have not logged in yet (for tests and the status line). */
+	get preAuthCount(): number {
+		return this.admission.preAuth;
 	}
 
 	/** Memory charged to message data being received right now, in octets (for tests and the status line). */
@@ -206,25 +223,22 @@ export class SubmissionServer {
 
 	// ---- connections ----
 
-	/** Counts the raw connection; false when a limit is reached. Released when the socket closes. */
-	private admit(raw: Socket): boolean {
-		const ip = raw.remoteAddress ? ipBucket(raw.remoteAddress) : "unknown";
-		const perIp = this.byIp.get(ip) ?? 0;
-		if (this.stopping || this.admitted >= this.maxConnections || perIp >= this.maxPerIp) return false;
-		this.admitted += 1;
-		this.byIp.set(ip, perIp + 1);
-		raw.once("close", () => {
-			this.admitted -= 1;
-			const left = (this.byIp.get(ip) ?? 1) - 1;
-			if (left <= 0) this.byIp.delete(ip);
-			else this.byIp.set(ip, left);
-		});
+	/** Counts the raw connection; null when a limit is reached. Released when the socket closes. */
+	private admit(raw: Socket): AdmissionTicket | null {
+		if (this.stopping) return null;
+		const ticket = this.admission.admit(raw.remoteAddress);
+		if (!ticket) return null;
+		raw.once("close", () => ticket.release());
 		raw.setNoDelay(true);
-		return true;
+		return ticket;
+	}
+
+	private static socketKey(socket: Socket): string {
+		return `${socket.remoteAddress}|${socket.remotePort}`;
 	}
 
 	/** Hands an admitted socket to the protocol and starts watching it: the login deadline and the output backlog. */
-	private attach(server: SMTPServer, socket: Socket): void {
+	private attach(server: SMTPServer, socket: Socket, ticket: AdmissionTicket | null): void {
 		(server as unknown as { connect(socket: Socket): void }).connect(socket);
 		const connection = [...(server as unknown as { connections: Set<Connection> }).connections].at(-1);
 		if (!connection) {
@@ -241,6 +255,7 @@ export class SubmissionServer {
 			timers: [],
 			stops: [watchOutput(socket, this.maxPendingOutput, this.outputCheckMs)],
 			dropData: null,
+			ticket,
 			release: () => {
 				guard.dropData?.();
 				guard.dropData = null;
@@ -303,7 +318,7 @@ export class SubmissionServer {
 
 	private logFailure(session: SMTPServerSession, reason: LoginFailure, username: string): void {
 		const ip = session.remoteAddress ? ipBucket(session.remoteAddress) : "unknown";
-		console.warn(`SMTP login failed ip=${ip} reason=${reason} user=${JSON.stringify(printable(username).slice(0, 64))}`);
+		console.warn(`SMTP login failed ip=${ip} reason=${reason} user=${loggableUser(username)}`);
 	}
 
 	private async onAuth(auth: SMTPServerAuthentication, session: SMTPServerSession, callback: (error: Error | null | undefined, response?: SMTPServerAuthenticationResponse) => void): Promise<void> {
@@ -327,6 +342,7 @@ export class SubmissionServer {
 		if (result.ok) {
 			if (guard) {
 				guard.authenticated = true;
+				guard.ticket?.authenticated();
 				this.watchKey(guard, result.identity);
 			}
 			return callback(null, { user: result.identity });
@@ -434,14 +450,36 @@ export class SubmissionServer {
 		let charged = 0;
 		let busy = false;
 		const limit = this.sizeLimit;
+		const guard = this.guards.get(session.id);
+		const identity = session.user as ImapIdentity | undefined;
+		const owner = `${guard?.tenant?.key ?? ""}/${identity?.userId ?? session.id}`;
+		const userShare = Math.max(limit, Math.floor(this.dataBudget / 4));
 		const release = () => {
 			this.inFlight -= charged;
+			const left = (this.dataByUser.get(owner) ?? 0) - charged;
+			if (left <= 0) this.dataByUser.delete(owner);
+			else this.dataByUser.set(owner, left);
 			charged = 0;
 		};
+		// Rc2 M8: data that dribbles in below the minimum rate after the grace period ends the connection and gives its share back.
+		const started = Date.now();
+		const grace = this.options.dataGraceMs ?? DEFAULT_DATA_GRACE_MS;
+		const rate = this.options.minDataBytesPerSecond ?? DEFAULT_MIN_DATA_BYTES_PER_SECOND;
+		const watch = setInterval(() => {
+			const elapsed = Date.now() - started;
+			if (elapsed > grace && received < ((elapsed - grace) / 1000) * rate) {
+				finish();
+				guard?.socket.destroy();
+			}
+		}, this.options.dataCheckMs ?? DEFAULT_DATA_CHECK_MS);
+		watch.unref();
+		const finish = () => {
+			clearInterval(watch);
+			release();
+		};
 		// A connection that closes mid-DATA may end the stream with neither "end" nor "error"; closing releases it too.
-		const guard = this.guards.get(session.id);
-		if (guard) guard.dropData = release;
-		stream.on("error", () => release());
+		if (guard) guard.dropData = finish;
+		stream.on("error", () => finish());
 		stream.on("data", (chunk: Buffer) => {
 			received += chunk.length;
 			if (received > limit || busy) {
@@ -450,17 +488,19 @@ export class SubmissionServer {
 				release();
 				return;
 			}
-			if (this.inFlight + chunk.length > this.dataBudget) {
+			if (this.inFlight + chunk.length > this.dataBudget || (this.dataByUser.get(owner) ?? 0) + chunk.length > userShare) {
 				busy = true;
 				chunks.length = 0;
 				release();
 				return;
 			}
 			this.inFlight += chunk.length;
+			this.dataByUser.set(owner, (this.dataByUser.get(owner) ?? 0) + chunk.length);
 			charged += chunk.length;
 			chunks.push(chunk);
 		});
 		stream.on("end", async () => {
+			clearInterval(watch);
 			try {
 				if ((stream as unknown as { sizeExceeded?: boolean }).sizeExceeded || received > limit) return callback(smtpError(552, "Message exceeds size limit"));
 				if (busy) return callback(smtpError(452, "Server busy, try again later"));
@@ -500,14 +540,24 @@ export class SubmissionServer {
 			this.tlsServer = server;
 			const refused = new WeakSet<Socket>();
 			server.on("connection", (raw: Socket) => {
-				if (!this.admit(raw)) {
+				const ticket = this.admit(raw);
+				if (!ticket) {
 					refused.add(raw);
 					raw.destroy();
+					return;
 				}
+				const key = SubmissionServer.socketKey(raw);
+				this.pendingTickets.set(key, ticket);
+				raw.once("close", () => {
+					if (this.pendingTickets.get(key) === ticket) this.pendingTickets.delete(key);
+				});
 			});
 			server.on("secureConnection", (socket: TLSSocket) => {
 				if (refused.has(socket)) return socket.destroy();
-				this.attach(this.implicit, socket);
+				const key = SubmissionServer.socketKey(socket);
+				const ticket = this.pendingTickets.get(key) ?? null;
+				this.pendingTickets.delete(key);
+				this.attach(this.implicit, socket, ticket);
 			});
 			server.on("tlsClientError", () => undefined);
 			server.on("error", (error) => console.error("SMTP submission TLS listener error", error));
@@ -516,8 +566,9 @@ export class SubmissionServer {
 		if (starttlsPort !== null) {
 			if (!certificate && !this.allowPlaintext) throw new Error("SMTP submission STARTTLS needs a TLS certificate (SMTP_TLS_KEY and SMTP_TLS_CERT)");
 			const server = createPlainServer((socket) => {
-				if (!this.admit(socket)) return void socket.destroy();
-				this.attach(this.submit, socket);
+				const ticket = this.admit(socket);
+				if (!ticket) return void socket.destroy();
+				this.attach(this.submit, socket, ticket);
 			});
 			server.on("error", (error) => console.error("SMTP submission STARTTLS listener error", error));
 			this.plainServer = server;

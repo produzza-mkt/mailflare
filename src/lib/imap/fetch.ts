@@ -1,9 +1,11 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { imapMessageCache, messageAttachments, messages } from "@/db/schema";
 import bodystructure from "../../../server/imap/vendor/imapkit/bodystructure.js";
 import envelope from "../../../server/imap/vendor/imapkit/envelope.js";
 import { embeddedMessage, headerSection, normalizeLineBreaks, parseTree, partsOf, type MimeNode } from "../../../server/imap/vendor/imapkit/mimeparser.js";
+import { ByteBudget } from "./budget";
+import { memoryBudget } from "./memory";
 import { synthesizeMessage, type SynthAttachment } from "./synthesize";
 
 /**
@@ -44,6 +46,21 @@ const MAX_TREE_DEPTH = 200;
 export const INDEXER_VERSION = 1;
 /** Cache rows with this size mark a message that cannot be indexed. */
 const UNINDEXABLE = -1;
+
+/**
+ * What indexing one octet of a message costs at the peak: the object's bytes, the binary string, the CRLF-normalised
+ * copy and its bytes, and the parser's tree. The budget below is charged this many times the size before anything is read.
+ */
+export const INDEX_MEMORY_FACTOR = 6;
+/**
+ * The memory the whole process may spend at once on building FETCH indexes (FETCH, and SEARCH, which reads the same
+ * index), an eighth of what the container has, at most 256 MiB. Rc2 A4 (D-OOM): before it, a user with a few
+ * connections could make the process build many large indexes at once and run out of memory. Over the budget a
+ * build waits; a message larger than the budget is built alone.
+ */
+export const indexMemory = new ByteBudget(memoryBudget(1 / 8, 256 * 1024 * 1024), 256);
+/** The most octets one read of a section takes from the store; a larger section is read and sent in pieces of this size. */
+export const SECTION_CHUNK = 1024 * 1024;
 
 /** One view of the octets, never a copy. */
 const binary = (bytes: ArrayBuffer | Uint8Array) => (bytes instanceof Uint8Array ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) : Buffer.from(bytes)).toString("latin1");
@@ -208,6 +225,23 @@ async function build(env: Env, row: MessageRow): Promise<Built> {
 	return { text: binary(bytes), bytes, rawMissing };
 }
 
+/**
+ * The octets a build will hold, before any of them is read: the stored object's size, or for a synthesized message
+ * its columns and attachments with room for the transfer encoding.
+ */
+async function estimateSize(env: Env, row: MessageRow): Promise<number> {
+	if (usesRaw(row)) {
+		const head = await Promise.resolve(env.BUCKET.head(row.rawR2Key!)).catch(() => null);
+		if (head) return head.size;
+	}
+	const [attached] = await getDb(env)
+		.select({ total: sql<number>`coalesce(sum(${messageAttachments.size}), 0)` })
+		.from(messageAttachments)
+		.where(and(eq(messageAttachments.messageId, row.id), isNull(messageAttachments.trashedAt)));
+	const text = (row.textBody?.length ?? 0) + (row.htmlBody?.length ?? 0);
+	return 64 * 1024 + 2 * (text + Number(attached?.total ?? 0));
+}
+
 async function readRow(env: Env, messageId: string) {
 	const [row] = await getDb(env)
 		.select({ cache: imapMessageCache, rawR2Key: messages.rawR2Key })
@@ -264,31 +298,45 @@ export async function getMessageIndex(env: Env, messageId: string, index: (sourc
 	for (let attempt = 0; attempt < 3; attempt += 1) {
 		const [row] = await db.select().from(messages).where(eq(messages.id, messageId)).limit(1);
 		if (!row) return null;
-		const built = await build(env, row);
-		// A row that is still being sent changes bytes when the send completes, so nothing about it is kept.
-		const keep = !settling(row);
-		let described: MimeIndex;
+		// Charged before a byte is read; a build that does not fit waits here instead of allocating.
+		const release = await indexMemory.acquire(INDEX_MEMORY_FACTOR * (await estimateSize(env, row)));
 		try {
-			described = index(built.text);
-		} catch (error) {
-			const failure = asIndexError(error);
-			if (keep) await recordUnindexable(env, row, failure);
-			throw failure;
+			const done = await buildOnce(env, row, messageId, index);
+			if (done) return done;
+		} finally {
+			release();
 		}
-		const synthKey = built.bytes ? cacheKey(row.id, (await sha256Hex(built.bytes)).slice(0, 32)) : null;
-		if (synthKey) await env.BUCKET.put(synthKey, built.bytes!, { httpMetadata: { contentType: "message/rfc822" } });
-		const key = synthKey ?? row.rawR2Key ?? "";
-		if (!keep) return { ...described, key };
-		await db.insert(imapMessageCache).values({ messageId, size: described.size, synthKey, envelope: JSON.stringify(described.envelope), bodystructure: JSON.stringify({ s: described.bodystructure, r: described.ranges } satisfies CacheJson), headerSize: described.headerSize }).onConflictDoNothing();
-		// A draft edited while this ran would stay cached with the old bytes; the sync that sees the edit may have run before the insert.
-		const [again] = await db.select().from(messages).where(eq(messages.id, messageId)).limit(1);
-		if (again && contentKey(again) === contentKey(row)) {
-			if (built.rawMissing) console.warn(`IMAP: the raw object ${row.rawR2Key} of message ${row.id} is missing; its bytes are synthesized from the stored columns`);
-			return { ...described, key };
-		}
-		await db.delete(imapMessageCache).where(eq(imapMessageCache.messageId, messageId));
 	}
 	throw new MimeIndexError("The message kept changing while it was indexed");
+}
+
+/** One build of the index; null when the message changed while it ran and the build must be tried again. */
+async function buildOnce(env: Env, row: MessageRow, messageId: string, index: (source: string) => MimeIndex): Promise<CachedMessage | null> {
+	const db = getDb(env);
+	const built = await build(env, row);
+	// A row that is still being sent changes bytes when the send completes, so nothing about it is kept.
+	const keep = !settling(row);
+	let described: MimeIndex;
+	try {
+		described = index(built.text);
+	} catch (error) {
+		const failure = asIndexError(error);
+		if (keep) await recordUnindexable(env, row, failure);
+		throw failure;
+	}
+	const synthKey = built.bytes ? cacheKey(row.id, (await sha256Hex(built.bytes)).slice(0, 32)) : null;
+	if (synthKey) await env.BUCKET.put(synthKey, built.bytes!, { httpMetadata: { contentType: "message/rfc822" } });
+	const key = synthKey ?? row.rawR2Key ?? "";
+	if (!keep) return { ...described, key };
+	await db.insert(imapMessageCache).values({ messageId, size: described.size, synthKey, envelope: JSON.stringify(described.envelope), bodystructure: JSON.stringify({ s: described.bodystructure, r: described.ranges } satisfies CacheJson), headerSize: described.headerSize }).onConflictDoNothing();
+	// A draft edited while this ran would stay cached with the old bytes; the sync that sees the edit may have run before the insert.
+	const [again] = await db.select().from(messages).where(eq(messages.id, messageId)).limit(1);
+	if (again && contentKey(again) === contentKey(row)) {
+		if (built.rawMissing) console.warn(`IMAP: the raw object ${row.rawR2Key} of message ${row.id} is missing; its bytes are synthesized from the stored columns`);
+		return { ...described, key };
+	}
+	await db.delete(imapMessageCache).where(eq(imapMessageCache.messageId, messageId));
+	return null;
 }
 
 // ---- Sections ----
@@ -344,7 +392,8 @@ export async function readSection(env: Env, messageId: string, spec: SectionSpec
 	}
 }
 
-async function readCachedSection(env: Env, messageId: string, spec: SectionSpec): Promise<SectionResult | null> {
+/** The object and the octets of a section, from the index; null when the message or the section does not exist. */
+async function locateSection(env: Env, messageId: string, spec: SectionSpec): Promise<{ index: CachedMessage; range: [number, number] } | null> {
 	const index = await getMessageIndex(env, messageId);
 	if (!index) return null;
 	const entry = index.ranges[spec.part];
@@ -356,7 +405,13 @@ async function readCachedSection(env: Env, messageId: string, spec: SectionSpec)
 	} else if (spec.kind === "all") range = [bodyStart, bodyEnd];
 	else if (spec.kind === "mime") range = [headerStart, bodyStart];
 	else range = entry.inner ? (spec.kind === "text" ? [entry.inner[1], entry.inner[2]] : [entry.inner[0], entry.inner[1]]) : null;
-	if (!range) return null;
+	return range ? { index, range } : null;
+}
+
+async function readCachedSection(env: Env, messageId: string, spec: SectionSpec): Promise<SectionResult | null> {
+	const located = await locateSection(env, messageId, spec);
+	if (!located) return null;
+	const { index, range } = located;
 	let bytes: Uint8Array | null = null;
 	let total = range[1] - range[0];
 	if (spec.kind === "header.fields" || spec.kind === "header.fields.not") {
@@ -369,4 +424,50 @@ async function readCachedSection(env: Env, messageId: string, spec: SectionSpec)
 	const length = Math.min(spec.partial?.length ?? total, total - offset);
 	if (bytes) return { data: bytes.subarray(offset, offset + length), total };
 	return { data: await readRange(env, index.key, range[0] + offset, range[0] + offset + length), total };
+}
+
+/** A section ready to be sent: its length (after any partial), its full size, and its octets in pieces of at most `SECTION_CHUNK`. */
+export type OpenSection = { length: number; total: number; chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array> };
+
+/**
+ * One FETCH body section, read and handed over in pieces, so a large BODY[] never sits in memory whole (rc2 A4).
+ * The first piece is read before this resolves: an object that is gone is found here, before the caller has announced
+ * the literal's size, and the message is indexed once more as in `readSection`. A piece that is missing or short later
+ * throws, and the caller, which has already promised the client that many octets, must drop the connection.
+ * The header field lists are filtered from the whole header, which is read at once (a header is small).
+ */
+export async function openSection(env: Env, messageId: string, spec: SectionSpec, chunk = SECTION_CHUNK): Promise<OpenSection | null> {
+	try {
+		return await openCachedSection(env, messageId, spec, chunk);
+	} catch (error) {
+		if (!(error instanceof MissingBytesError)) throw error;
+		await getDb(env).delete(imapMessageCache).where(eq(imapMessageCache.messageId, messageId));
+		return openCachedSection(env, messageId, spec, chunk);
+	}
+}
+
+async function openCachedSection(env: Env, messageId: string, spec: SectionSpec, chunk: number): Promise<OpenSection | null> {
+	if (spec.kind === "header.fields" || spec.kind === "header.fields.not") {
+		const result = await readCachedSection(env, messageId, spec);
+		return result ? { length: result.data.byteLength, total: result.total, chunks: [result.data] } : null;
+	}
+	const located = await locateSection(env, messageId, spec);
+	if (!located) return null;
+	const { index, range } = located;
+	const total = range[1] - range[0];
+	const offset = Math.min(spec.partial?.offset ?? 0, total);
+	const length = Math.min(spec.partial?.length ?? total, total - offset);
+	const start = range[0] + offset;
+	const piece = async (at: number): Promise<Uint8Array> => {
+		const want = Math.min(chunk, length - at);
+		const bytes = await readRange(env, index.key, start + at, start + at + want);
+		if (bytes.byteLength !== want) throw new MissingBytesError(`IMAP message bytes are shorter than indexed: ${index.key}`);
+		return bytes;
+	};
+	const first = length > 0 ? await piece(0) : new Uint8Array();
+	async function* chunks(): AsyncGenerator<Uint8Array> {
+		if (length > 0) yield first;
+		for (let at = first.byteLength; at < length; at += chunk) yield await piece(at);
+	}
+	return { length, total, chunks: chunks() };
 }
