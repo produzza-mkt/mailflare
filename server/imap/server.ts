@@ -2,6 +2,7 @@ import { createServer as createPlainServer, type Server as PlainServer, type Soc
 import { createSecureContext, createServer as createTlsServer, type SecureContext, type Server as TlsServer, type TLSSocket } from "node:tls";
 import { ipBucket } from "@/lib/auth/app-passwords";
 import { APPEND_MEMORY_FACTOR, DEFAULT_IMAP_MAX_PER_IP, DEFAULT_MAX_MESSAGE_SIZE, MAX_APPEND_BUDGET, isLoopbackHost } from "@/lib/imap/config";
+import { Gate } from "@/lib/imap/gate";
 import type { CertificateMaterial } from "../runtime/tls-files";
 import { ImapConnection, type ConnectionContext } from "./connection";
 import { Notifier, type RealtimeSource } from "./notifier";
@@ -32,6 +33,8 @@ export type ImapServerOptions = {
 	commandsPerSecond?: number;
 	/** Most octets the body sections of one FETCH command may add up to. */
 	maxFetchBytes?: number;
+	/** FETCH commands one user may have running at once, over all its connections; more wait their turn. */
+	maxFetchesPerUser?: number;
 	/** The largest message one APPEND may carry (APPENDLIMIT). */
 	maxMessageSize?: number;
 	/** Memory the whole process may spend on APPEND data at once, each message charged `APPEND_MEMORY_FACTOR` times its size; over that an APPEND is told to try again. */
@@ -47,6 +50,8 @@ export type ImapServerOptions = {
 export const DEFAULT_MAX_PER_IP = DEFAULT_IMAP_MAX_PER_IP;
 export const DEFAULT_MAX_PER_USER = 20;
 export const DEFAULT_MAX_FETCH_BYTES = 128 * 1024 * 1024;
+/** Rc2 A4: a user's connections take turns at FETCH beyond this, so one account cannot make the process build many large indexes at once. */
+export const DEFAULT_MAX_FETCHES_PER_USER = 3;
 const TLS_HANDSHAKE_TIMEOUT_MS = 10_000;
 
 export class ImapServer {
@@ -54,6 +59,8 @@ export class ImapServer {
 	private readonly connections = new Set<ImapConnection>();
 	private readonly byIp = new Map<string, number>();
 	private readonly byUser = new Map<string, number>();
+	/** Running and waiting FETCH commands per user; an entry goes when its user has none. */
+	private readonly fetchGates = new Map<string, Gate>();
 	private admitted = 0;
 	private appendInFlight = 0;
 	private secureContext: SecureContext | null;
@@ -116,6 +123,7 @@ export class ImapServer {
 			failureDelayMs: this.options.failureDelayMs ?? 1000,
 			commandsPerSecond: this.options.commandsPerSecond ?? 100,
 			fetchByteBudget: this.options.maxFetchBytes ?? DEFAULT_MAX_FETCH_BYTES,
+			limitFetch: (userKey, job) => this.limitFetch(userKey, job),
 			maxMessageSize: Math.min(this.options.maxMessageSize ?? DEFAULT_MAX_MESSAGE_SIZE, Math.floor((this.options.appendBudget ?? MAX_APPEND_BUDGET) / APPEND_MEMORY_FACTOR)),
 			reserveAppend: (bytes) => {
 				const cost = bytes * APPEND_MEMORY_FACTOR;
@@ -129,6 +137,20 @@ export class ImapServer {
 			timeouts: this.options.timeouts,
 			tenantFor: this.options.tenantFor,
 		};
+	}
+
+	private async limitFetch<T>(userKey: string, job: () => Promise<T>): Promise<T> {
+		let gate = this.fetchGates.get(userKey);
+		if (!gate) {
+			// Every connection of the user may wait (one command at a time each), so the queue never refuses.
+			gate = new Gate(this.options.maxFetchesPerUser ?? DEFAULT_MAX_FETCHES_PER_USER, this.maxPerUser);
+			this.fetchGates.set(userKey, gate);
+		}
+		try {
+			return await gate.run(job);
+		} finally {
+			if (gate.running === 0 && gate.queued === 0 && this.fetchGates.get(userKey) === gate) this.fetchGates.delete(userKey);
+		}
 	}
 
 	/** Counts the raw connection; false when a limit is reached. Released when the socket closes. */

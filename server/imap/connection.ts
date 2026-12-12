@@ -39,6 +39,8 @@ export type ConnectionContext = {
 	commandsPerSecond: number;
 	/** The most octets the body sections of one FETCH may add up to. */
 	fetchByteBudget: number;
+	/** Runs one FETCH of a user (keyed like the per-user connection count), waiting while that user has the most running (rc2 A4). */
+	limitFetch?: <T>(userKey: string, job: () => Promise<T>) => Promise<T>;
 	/** The largest message an APPEND may carry. */
 	maxMessageSize: number;
 	/** Takes octets from the process-wide budget of in-flight APPEND data; false when it is spent. */
@@ -479,7 +481,7 @@ export class ImapConnection {
 			case "EXAMINE": return runSelect(this, command, true);
 			case "CLOSE": case "UNSELECT": return this.unselect(base);
 			case "IDLE": return this.idle();
-			case "FETCH": return this.inSelected(() => runFetch(this, command, uid));
+			case "FETCH": return this.inSelected(() => (this.context.limitFetch ? this.context.limitFetch(this.userKey(this.identity!.userId), () => runFetch(this, command, uid)) : runFetch(this, command, uid)));
 			case "SEARCH": return this.inSelected(() => runSearch(this, command, uid));
 			case "STORE": return this.inSelected(() => runStore(this, command, uid));
 			case "COPY": return this.inSelected(() => runCopy(this, command, uid));

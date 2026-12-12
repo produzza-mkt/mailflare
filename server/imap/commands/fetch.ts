@@ -1,6 +1,6 @@
 import type { ParsedCommand } from "imap-handler";
 import { bad, no } from "@/lib/imap/errors";
-import { MimeIndexError, getMessageIndex, readSection, reviveLists, type MimeIndex, type SectionSpec } from "@/lib/imap/fetch";
+import { MimeIndexError, getMessageIndex, openSection, reviveLists, type MimeIndex, type OpenSection, type SectionSpec } from "@/lib/imap/fetch";
 import { changedSince, modseqsOf, parseModseq, vanishedSince } from "@/lib/imap/condstore";
 import { parseSequenceSet, resolveRanges, selectByNumber, selectByUid } from "@/lib/imap/sets";
 import { parseFlagWords, storeFlags } from "@/lib/imap/flags";
@@ -142,14 +142,15 @@ async function indexOf(c: ImapConnection, id: string): Promise<MimeIndex | null>
 	}
 }
 
-async function section(c: ImapConnection, id: string, spec: SectionSpec, unindexable: boolean): Promise<Buffer | null> {
-	if (unindexable) return spec.part === "" ? Buffer.alloc(0) : null;
+const EMPTY: OpenSection = { length: 0, total: 0, chunks: [] };
+
+/** The section, opened to be sent in pieces (rc2 A4: a large BODY[] is never held whole). */
+async function section(c: ImapConnection, id: string, spec: SectionSpec, unindexable: boolean): Promise<OpenSection | null> {
+	if (unindexable) return spec.part === "" ? EMPTY : null;
 	try {
-		const result = await readSection(c.env, id, spec);
-		// A view of the bytes that were read: the literal is sent from this memory, never copied again.
-		return result ? Buffer.from(result.data.buffer, result.data.byteOffset, result.data.byteLength) : null;
+		return await openSection(c.env, id, spec);
 	} catch (error) {
-		if (error instanceof MimeIndexError) return spec.part === "" ? Buffer.alloc(0) : null;
+		if (error instanceof MimeIndexError) return spec.part === "" ? EMPTY : null;
 		throw error;
 	}
 }
@@ -239,8 +240,18 @@ async function respond(c: ImapConnection, rows: Row[], items: Item[], uidMode: b
 							else {
 								add(`${name} {${data.length}}\r\n`);
 								await c.write(Buffer.from(pending, "latin1"));
-								await c.write(data);
 								pending = "";
+								try {
+									// Each piece is written from the memory it was read into and waits for the client to take it.
+									for await (const piece of data.chunks) {
+										if (c.isClosed) break;
+										await c.write(Buffer.from(piece.buffer, piece.byteOffset, piece.byteLength));
+									}
+								} catch (error) {
+									// The literal's size is already announced: the stream cannot be resumed in step.
+									c.destroy();
+									throw error;
+								}
 							}
 						}
 					}

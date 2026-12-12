@@ -150,6 +150,7 @@ src/lib/folders/client.ts	sessionEpoch	browser	client-side folder cache (fetches
 src/lib/http/content-type.ts	INLINE_TYPES	immutable	constant set, never changed
 src/lib/imap/append.ts	appendGate	process	process-wide concurrency cap on APPEND parsing (memory); shared by tenants by design
 src/lib/imap/auth.ts	audited	tenant	login audit throttle per key; TenantMap
+src/lib/imap/fetch.ts	indexMemory	process	process-wide byte budget for building FETCH/SEARCH indexes (memory, rc2 A4); shared by tenants by design
 src/lib/imap/flags.ts	IGNORED_SYSTEM	immutable	constant set, never changed
 src/lib/imap/flags.ts	KEYWORD_CHARS	immutable	constant set, never changed
 src/lib/imap/flags.ts	STORED_SYSTEM	immutable	constant set, never changed
