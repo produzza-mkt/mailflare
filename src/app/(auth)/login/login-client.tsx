@@ -75,8 +75,14 @@ export function LoginClient({ adding = false, sso = null }: { adding?: boolean; 
     setLoading(true);
     setError(null);
     try {
-      const { ok, data } = await submitSsoLink(linkPending.linkToken, linkPassword);
-      // The link token is single use: whatever the answer, a new attempt starts at the provider.
+      const { ok, data } = await submitSsoLink(linkPending.linkToken, linkPassword, new FormData(e.currentTarget).get("turnstileToken"));
+      // A failed Turnstile check leaves the link token unspent (rc2 F1): try again on this screen.
+      if (!ok && data.code === "verification_failed") {
+        setError(authErrorText(data.code, t, "auth.loginFailed"));
+        setTurnstileReset((value) => value + 1);
+        return;
+      }
+      // The link token is single use: whatever else the answer, a new attempt starts at the provider.
       setLinkPending(null);
       setLinkPassword("");
       if (!ok) {
@@ -244,6 +250,7 @@ export function LoginClient({ adding = false, sso = null }: { adding?: boolean; 
               required
             />
           </div>
+          <TurnstileField resetSignal={turnstileReset} />
           <Button type="submit" className="h-11 w-full rounded-full px-6 active:scale-[0.98]" disabled={loading || !linkPassword}>
             {loading ? t("auth.signingIn") : t("sso.link.confirm")}
           </Button>
