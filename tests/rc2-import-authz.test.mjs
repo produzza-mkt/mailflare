@@ -191,3 +191,21 @@ test("B8: conta importada não usa todos os domínios, a menos que o pedido diga
 	assert.equal((await call(env, secret, "POST", "accounts", { json: { email: "dave@example.com", sourceKey: "google:user:dave", useAllDomains: true } })).status, 201);
 	assert.equal(sqlite.prepare("select use_all_domains v from mailboxes where id = 'mbx_dave'").get().v, 1);
 });
+
+test("A3: domínio recém-registrado pela própria credencial não vira destino interno; só caixa ou apelido que existe", async (t) => {
+	const { env, sqlite } = await world(t);
+	// What `POST domains` (scope accounts) would leave behind: an unclaimed hostname, now the issuer's, still pending.
+	sqlite.exec("INSERT INTO domains (id, user_id, hostname, zone_id, status, receiving_provider, created_at) VALUES ('dom-evil', 'admin', 'attacker.test', 'manual', 'pending', 'none', 1)");
+	const { secret } = await credential(env, ["settings"]);
+	const res = await call(env, secret, "POST", "forwarding", { json: { userId: "bob", address: "x@attacker.test" } });
+	assert.equal(res.status, 422);
+	assert.equal((await res.json()).code, "external_forwarding_refused");
+	// An address on the company domain that no mailbox or alias answers is not internal either.
+	assert.equal((await call(env, secret, "POST", "forwarding", { json: { userId: "bob", address: "nobody@example.com" } })).status, 422);
+	const filter = await call(env, secret, "POST", "filters", { json: { mailboxId: "mb-bob", sourceKey: "gmail:bob:filter:9", matchField: "email", matchOperator: "contains", matchValue: "x", destination: "forward", forwardTo: "x@attacker.test" } });
+	assert.equal(filter.status, 422);
+	assert.equal(sqlite.prepare("select forwarding_email from users where id = 'bob'").get().forwarding_email, null);
+	// An alias of a mailbox on the company domain is internal.
+	sqlite.exec("INSERT INTO mailbox_aliases (id, mailbox_id, domain_id, local_part, created_at) VALUES ('als-1', 'mb-admin', 'dom-1', 'contato', 1)");
+	assert.equal((await call(env, secret, "POST", "forwarding", { json: { userId: "bob", address: "Contato@example.com" } })).status, 200);
+});
