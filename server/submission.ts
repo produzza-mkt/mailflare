@@ -4,6 +4,7 @@ import { SMTPServer, type SMTPServerAuthentication, type SMTPServerAuthenticatio
 import type { Readable } from "node:stream";
 import { ipBucket } from "@/lib/auth/app-passwords";
 import { Admission, admissionLimits, type AdmissionTicket } from "@/lib/imap/admission";
+import { loggableUser } from "@/lib/imap/log-user";
 import { memoryBudget } from "@/lib/imap/memory";
 import { getOutboundAttachmentMaxMb } from "@/lib/email/attachment-policy";
 import { authenticateSubmission, revalidateIdentity, type ImapIdentity, type LoginFailure } from "@/lib/imap/auth";
@@ -76,9 +77,6 @@ const DEFAULT_AUTH_TIMEOUT_MS = 30_000;
 const TLS_HANDSHAKE_TIMEOUT_MS = 10_000;
 const SIZE_REFRESH_MS = 30_000;
 const DEFAULT_OUTBOUND_MB = 25;
-
-/** Text that goes into a log line: printable ASCII only. */
-const printable = (text: string) => text.replace(/[^\x20-\x7e]/g, "?");
 
 const smtpError = (code: number, message: string) => Object.assign(new Error(message), { responseCode: code });
 const fromSubmission = (error: SubmissionError) => smtpError(error.responseCode, error.message);
@@ -315,7 +313,7 @@ export class SubmissionServer {
 
 	private logFailure(session: SMTPServerSession, reason: LoginFailure, username: string): void {
 		const ip = session.remoteAddress ? ipBucket(session.remoteAddress) : "unknown";
-		console.warn(`SMTP login failed ip=${ip} reason=${reason} user=${JSON.stringify(printable(username).slice(0, 64))}`);
+		console.warn(`SMTP login failed ip=${ip} reason=${reason} user=${loggableUser(username)}`);
 	}
 
 	private async onAuth(auth: SMTPServerAuthentication, session: SMTPServerSession, callback: (error: Error | null | undefined, response?: SMTPServerAuthenticationResponse) => void): Promise<void> {

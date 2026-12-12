@@ -5,6 +5,7 @@ import type { ParsedCommand } from "imap-handler";
 import { ipBucket } from "@/lib/auth/app-passwords";
 import { authenticateImap, revalidateIdentity, type ImapIdentity, type LoginFailure } from "@/lib/imap/auth";
 import { ImapError, bad } from "@/lib/imap/errors";
+import { loggableUser } from "@/lib/imap/log-user";
 import { RANGES_PER_LINE, formatRanges, type UidRange } from "@/lib/imap/condstore";
 import { canStillSee, loadNamespace, type Namespace } from "@/lib/imap/namespace";
 import type { FolderView } from "@/lib/imap/view";
@@ -832,12 +833,13 @@ export class ImapConnection {
 
 	/**
 	 * One log line per failed login, for fail2ban and the like: the address (an IPv6 client by its /64, the
-	 * same bucket the guess budget uses), why it failed, and the user name cut to 64 printable characters.
+	 * same bucket the guess budget uses), why it failed, and the user name: as typed (cut to 64 characters) when it
+	 * looks like an address, else a keyed hash, so a password typed in the wrong field never reaches the log (rc2 B5).
 	 * Never the password. The line is not an audit entry; nothing is written to the database.
 	 */
 	private logFailure(reason: LoginFailure, username: string): void {
 		const ip = this.remoteAddress ? ipBucket(this.remoteAddress) : "unknown";
-		console.warn(`IMAP login failed ip=${ip} reason=${reason} user=${JSON.stringify(printable(username).slice(0, 64))}`);
+		console.warn(`IMAP login failed ip=${ip} reason=${reason} user=${loggableUser(username)}`);
 	}
 
 	private async failLogin(reason: LoginFailure, username: string): Promise<Completion> {

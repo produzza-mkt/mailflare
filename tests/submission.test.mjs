@@ -200,7 +200,9 @@ test("without AUTH nothing is accepted; a wrong password is 535 with one log lin
 	assert.equal((await client.cmd("DATA")).code, 530);
 	const wrong = await client.authPlain("me@Example.test\u00e9", "definitely-wrong-secret-value");
 	assert.equal(wrong.code, 535);
-	assert.deepEqual(w.warnings.filter((line) => line.startsWith("SMTP login failed")), ['SMTP login failed ip=127.0.0.1 reason=bad_secret user="me@Example.test?"']);
+	// rc2 B5: a name that is not a plain address (here an 8-bit character) is logged as a keyed hash.
+	assert.equal(w.warnings.filter((line) => line.startsWith("SMTP login failed")).length, 1);
+	assert.match(w.warnings.find((line) => line.startsWith("SMTP login failed")), /^SMTP login failed ip=127.0.0.1 reason=bad_secret user=hash:[0-9a-f]{16}$/);
 	assert.equal(w.warnings.join("\n").includes("definitely-wrong"), false);
 	const reading = await w.addKey({ id: "ki", scopes: ["imap"] });
 	const other = await w.implicit();
@@ -224,7 +226,7 @@ test("an empty or oversized user name or password is refused as malformed withou
 	assert.deepEqual(w.warnings.filter((line) => line.startsWith("SMTP login")).map((line) => /reason=(\w+)/.exec(line)[1]), ["malformed", "malformed"]);
 });
 
-test("a long user name is logged cut to 64 printable characters", async (t) => {
+test("a user name that is not an address is logged as a hash, not as typed (rc2 B5)", async (t) => {
 	const w = await world(t);
 	const client = await w.implicit();
 	t.after(() => client.end());
@@ -232,7 +234,7 @@ test("a long user name is logged cut to 64 printable characters", async (t) => {
 	await client.cmd("EHLO client.test");
 	await client.authPlain(`${"é".repeat(100)}@example.test`, "wrong");
 	const line = w.warnings.find((entry) => entry.startsWith("SMTP login failed"));
-	assert.equal(line, `SMTP login failed ip=127.0.0.1 reason=bad_secret user="${"?".repeat(64)}"`);
+	assert.match(line, /^SMTP login failed ip=127.0.0.1 reason=bad_secret user=hash:[0-9a-f]{16}$/);
 });
 
 test("guesses are throttled with a temporary 421 that ends the connection, and the budget is the shared per-address one", async (t) => {

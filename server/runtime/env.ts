@@ -32,7 +32,8 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime
 	const bucket = openFileBucket(join(dataDir, "blobs"));
 	const mailer = openMailer(mailerConfigFromEnv(source));
 	// Jobs survive restarts in their own file, apart from the app database (server/runtime/queue.ts).
-	const queueStore = openQueueStore(dataDir);
+	// The key seals an IMAP import password while its job waits (rc2 B5).
+	const queueStore = openQueueStore(dataDir, { secretKey: optional("MCP_ENCRYPTION_KEY") });
 	const inboundQueue = openQueue("mailflare-inbound", queueStore);
 	const outboundQueue = openQueue("mailflare-outbound", queueStore);
 	const agentQueue = openQueue("mailflare-agent", queueStore);

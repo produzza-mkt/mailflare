@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 
@@ -45,15 +46,59 @@ function redactError(error: unknown, body: unknown): string {
 	return text.slice(0, 4000);
 }
 
-export type QueueStoreOptions = { now?: () => number };
+/**
+ * Rc2 B5: the IMAP import password of a pending job is sealed (AES-256-GCM) with a key derived from
+ * `MCP_ENCRYPTION_KEY` before the row is written, and opened only when the job is delivered, so `queue.sqlite` (and a
+ * copy of the data directory) does not hold it in clear text. A row written before this, or by a runtime without the
+ * key, holds the password as a string and is delivered as it is. Without a key (or one shorter than 16 characters, the
+ * MCP rule) the password is stored as before and the operator is warned once.
+ */
+const SECRET_FIELD = "imapPassword";
+const MIN_KEY_LENGTH = 16;
+/** Binds the ciphertext to its use, so it cannot be swapped with anything else sealed with the same key. */
+const SEAL_CONTEXT = "mailflare-queue:imapPassword:v1";
+type Sealed = { sealed: "v1"; iv: string; data: string; tag: string };
+
+const isSealed = (value: unknown): value is Sealed =>
+	!!value && typeof value === "object" && (value as Sealed).sealed === "v1" && typeof (value as Sealed).iv === "string" && typeof (value as Sealed).data === "string" && typeof (value as Sealed).tag === "string";
+
+function sealSecret(key: Buffer, secret: string): Sealed {
+	const iv = randomBytes(12);
+	const cipher = createCipheriv("aes-256-gcm", key, iv);
+	cipher.setAAD(Buffer.from(SEAL_CONTEXT));
+	const data = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
+	return { sealed: "v1", iv: Buffer.from(iv).toString("base64"), data: data.toString("base64"), tag: Buffer.from(cipher.getAuthTag()).toString("base64") };
+}
+
+function openSecret(key: Buffer | null, sealed: Sealed): string {
+	if (!key) throw new Error("The job's IMAP password is sealed and cannot be opened: MCP_ENCRYPTION_KEY is not set");
+	try {
+		const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(sealed.iv, "base64"));
+		decipher.setAAD(Buffer.from(SEAL_CONTEXT));
+		decipher.setAuthTag(Buffer.from(sealed.tag, "base64"));
+		return Buffer.concat([decipher.update(Buffer.from(sealed.data, "base64")), decipher.final()]).toString("utf8");
+	} catch {
+		throw new Error("The job's IMAP password cannot be opened; MCP_ENCRYPTION_KEY may have changed");
+	}
+}
+
+export type QueueStoreOptions = {
+	now?: () => number;
+	/** `MCP_ENCRYPTION_KEY` of the runtime: seals the IMAP import password of queued jobs (rc2 B5). */
+	secretKey?: string;
+};
 
 /** One SQLite file holding the jobs of every queue of a runtime. */
 export class QueueStore {
 	readonly db: Database.Database;
 	readonly now: () => number;
+	private readonly key: Buffer | null;
+	private warned = false;
 
 	constructor(filename: string, options?: QueueStoreOptions) {
 		this.now = options?.now ?? Date.now;
+		const secret = options?.secretKey?.trim();
+		this.key = secret && secret.length >= MIN_KEY_LENGTH ? createHash("sha256").update(`${SEAL_CONTEXT}:${secret}`).digest() : null;
 		this.db = new Database(filename);
 		this.db.pragma("journal_mode = WAL");
 		// FULL whatever SQLITE_SYNCHRONOUS says for the app database: an accepted job must survive a power loss.
@@ -77,6 +122,23 @@ export class QueueStore {
 
 	close() {
 		this.db.close();
+	}
+
+	/** The body as it is written to disk: with the password sealed when there is a key. */
+	seal(body: unknown): unknown {
+		if (!body || typeof body !== "object" || typeof (body as Record<string, unknown>)[SECRET_FIELD] !== "string") return body;
+		if (!this.key) {
+			if (!this.warned) console.warn("Queue: MCP_ENCRYPTION_KEY is not set (or shorter than 16 characters), so an IMAP import password waits in queue.sqlite in clear text until its job runs");
+			this.warned = true;
+			return body;
+		}
+		return { ...body, [SECRET_FIELD]: sealSecret(this.key, (body as Record<string, string>)[SECRET_FIELD]) };
+	}
+
+	/** The body as the consumer gets it: the password opened (a clear-text one from an older row is left as it is). Throws when it cannot be opened. */
+	open(body: unknown): unknown {
+		if (!body || typeof body !== "object" || !isSealed((body as Record<string, unknown>)[SECRET_FIELD])) return body;
+		return { ...body, [SECRET_FIELD]: openSecret(this.key, (body as Record<string, Sealed>)[SECRET_FIELD]) };
 	}
 }
 
@@ -136,7 +198,7 @@ export class InProcessQueue {
 		const now = this.store.now();
 		this.store.db
 			.prepare("INSERT INTO jobs (queue, body, run_at, created_at) VALUES (?, ?, ?, ?)")
-			.run(this.name, JSON.stringify(body ?? null), now + Math.max(0, delaySeconds ?? 0) * 1000, now);
+			.run(this.name, JSON.stringify(this.store.seal(body ?? null)), now + Math.max(0, delaySeconds ?? 0) * 1000, now);
 	}
 
 	/** Starts every due job not already running, then sets one timer for the next one. */
@@ -180,13 +242,23 @@ export class InProcessQueue {
 	}
 
 	private start(row: Row) {
-		const body = JSON.parse(row.body) as unknown;
+		const stored = JSON.parse(row.body) as unknown;
+		let body = stored;
+		let unreadable: unknown = null;
+		try {
+			body = this.store.open(stored);
+		} catch (error) {
+			// A password that cannot be opened (the key changed or is gone): the job cannot run, and is not retried.
+			unreadable = error;
+		}
 		// Every allowed delivery was started and none finished: the process died during each.
 		const interrupted = row.attempts > this.maxRetries;
 		if (!interrupted) this.store.db.prepare("UPDATE jobs SET attempts = attempts + 1 WHERE id = ?").run(row.id);
 		const run = interrupted
 			? this.fail(row.id, body, new Error(`Delivery interrupted ${row.attempts} times (process stopped or crashed)`))
-			: this.deliver(row.id, body, row.attempts + 1);
+			: unreadable
+				? this.fail(row.id, body, unreadable)
+				: this.deliver(row.id, body, row.attempts + 1);
 		const delivery = run.finally(() => {
 			this.inFlight.delete(row.id);
 			this.pump();

@@ -198,13 +198,13 @@ test("every failed login writes one log line: address bucket, reason code, a sho
 	const long = `${"a".repeat(70)}\x01\x7f\xe9"q\\`;
 	client.write(`l1 LOGIN {${long.length}+}\r\n${long} "wrong-password-value-67890"\r\n`);
 	await client.finish("l1");
-	assert.equal(lines()[3], `IMAP login failed ip=127.0.0.1 reason=bad_secret user="${"a".repeat(64)}"`, "cut to 64 characters");
+	assert.match(lines()[3], /^IMAP login failed ip=127.0.0.1 reason=bad_secret user=hash:[0-9a-f]{16}$/, "rc2 B5: a name that is not an address is logged as a hash");
 	const second = await w.open();
 	t.after(() => second.end());
 	await second.greeting();
 	second.write(`l2 LOGIN {8+}\r\nx\x01y\x7f\xe9"q\\ "wrong-password-value-67890"\r\n`);
 	await second.finish("l2");
-	assert.equal(lines()[4], 'IMAP login failed ip=127.0.0.1 reason=bad_secret user="x?y??\\"q\\\\"', "control and 8-bit characters become ?, quote and backslash are escaped");
+	assert.match(lines()[4], /^IMAP login failed ip=127.0.0.1 reason=bad_secret user=hash:[0-9a-f]{16}$/, "rc2 B5: control and 8-bit characters are never logged as typed");
 	for (const line of warnings) assert.ok(!line.includes("wrong-password-value") && !line.includes(key.fullKey), line);
 	assert.equal(lines().length, 5, "one line per failure");
 	assert.equal((await second.login("me@example.test", key.fullKey)).status, "OK");
@@ -759,7 +759,8 @@ test("per-address, per-user and process connection limits", async (t) => {
 
 test("connections are counted per address: an IPv6 client by its /64, a mapped IPv4 address as the IPv4 one", async (t) => {
 	const w = await world(t, { maxPerIp: 2 });
-	const admit = (address) => w.server.admit({ remoteAddress: address, once() {}, setNoDelay() {} });
+	// rc2 M8: admit() returns the admission ticket (or null) instead of a boolean.
+	const admit = (address) => Boolean(w.server.admit({ remoteAddress: address, once() {}, setNoDelay() {} }));
 	assert.equal(admit("2001:db8:1:2::1"), true);
 	assert.equal(admit("2001:db8:1:2:ffff::9"), true);
 	assert.equal(admit("2001:db8:1:2::3"), false, "the same /64 shares one allowance");
