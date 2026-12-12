@@ -521,7 +521,7 @@ export async function listOidcIdentities(env: CloudflareEnv) {
 		.orderBy(asc(users.email));
 }
 
-export type UncoveredReason = "unbound" | "unmonitored" | "no_refresh_token" | "primary_admin_exempt";
+export type UncoveredReason = "unbound" | "unmonitored" | "no_refresh_token" | "primary_admin_exempt" | "offboarding_disabled";
 export type UncoveredAccount = { userId: string; email: string; isPrimaryAdmin: boolean; reason: UncoveredReason };
 
 /**
@@ -530,7 +530,8 @@ export type UncoveredAccount = { userId: string; email: string; isPrimaryAdmin: 
  * - `primary_admin_exempt`: the primary admin, unless `OIDC_OFFBOARDING_PRIMARY_ADMIN=1`;
  * - `unbound`: never signed in through the provider (password only);
  * - `unmonitored`: bound, but not checked (no usable refresh token, lapsed, reinstated by an admin);
- * - `no_refresh_token`: bound and `active` or `suspect`, but the refresh token is gone.
+ * - `no_refresh_token`: bound and `active` or `suspect`, but the refresh token is gone;
+ * - `offboarding_disabled`: offboarding is off (rc2 F1), so it covers nobody: every active account, bound or not.
  * Disabled and deleted accounts are not listed. No deadline applies to them (owner's decision 2 in the rc2 plan).
  */
 export async function listUncoveredAccounts(env: CloudflareEnv): Promise<UncoveredAccount[]> {
@@ -552,7 +553,8 @@ export async function listUncoveredAccounts(env: CloudflareEnv): Promise<Uncover
 	for (const row of rows) {
 		const isPrimaryAdmin = !!row.isPrimaryAdmin;
 		let reason: UncoveredReason | null = null;
-		if (isPrimaryAdmin && !settings.includePrimaryAdmin) reason = "primary_admin_exempt";
+		if (!settings.enabled) reason = "offboarding_disabled";
+		else if (isPrimaryAdmin && !settings.includePrimaryAdmin) reason = "primary_admin_exempt";
 		else if (!row.state) reason = "unbound";
 		else if (row.state !== "active" && row.state !== "suspect") reason = "unmonitored";
 		else if (!Number(row.hasRefreshToken)) reason = "no_refresh_token";
@@ -564,7 +566,8 @@ export async function listUncoveredAccounts(env: CloudflareEnv): Promise<Uncover
 /**
  * One log line a day with how many active accounts offboarding does not cover (rc2 A2), recorded in the audit log as
  * `auth.oidc_uncovered_accounts`, which is also what spaces the lines out (no state kept in the process). Nothing
- * when every account is covered. Runs before discovery, so a provider outage does not silence it.
+ * when every account is covered. Runs before discovery, so a provider outage does not silence it. With offboarding off
+ * the access check run does nothing, so the scheduler calls `reportOidcCoverage` instead.
  */
 async function reportUncoveredAccounts(env: CloudflareEnv, now: Date): Promise<void> {
 	const dayAgo = new Date(now.getTime() - 24 * HOUR_MS);
@@ -572,8 +575,23 @@ async function reportUncoveredAccounts(env: CloudflareEnv, now: Date): Promise<v
 	if (recent) return;
 	const uncovered = await listUncoveredAccounts(env);
 	if (uncovered.length === 0) return;
+	if (uncovered.every((row) => row.reason === "offboarding_disabled")) {
+		console.warn(`OIDC offboarding is off: none of the ${uncovered.length} active accounts is covered. A deactivation at the provider does not reach them (their password, app passwords and keys keep working); see GET /api/admin/oidc/accounts and OIDC_OFFBOARDING.`);
+		await createAuditLog(env, { action: "auth.oidc_uncovered_accounts", metadata: { count: uncovered.length, offboardingDisabled: uncovered.length } });
+		return;
+	}
 	const count = (reason: UncoveredReason) => uncovered.filter((row) => row.reason === reason).length;
 	const metadata = { count: uncovered.length, unbound: count("unbound"), unmonitored: count("unmonitored"), noRefreshToken: count("no_refresh_token"), primaryAdminExempt: count("primary_admin_exempt") };
 	console.warn(`OIDC offboarding: ${metadata.count} active accounts are not covered by offboarding (${metadata.unbound} never bound, ${metadata.unmonitored} unmonitored, ${metadata.noRefreshToken} without a refresh token, ${metadata.primaryAdminExempt} exempt primary admin). A deactivation at the provider does not reach them; see GET /api/admin/oidc/accounts.`);
 	await createAuditLog(env, { action: "auth.oidc_uncovered_accounts", metadata });
+}
+
+/**
+ * Fork (rc2 F1): the daily uncovered-accounts line when OIDC is configured but offboarding is off, a scheduled job of
+ * its own because `runOidcAccessChecks` does nothing then. With offboarding on, that run writes the line; without OIDC
+ * there is nothing to cover. Cheap: one indexed audit lookup per run once the day's line is written.
+ */
+export async function reportOidcCoverage(env: CloudflareEnv, now = new Date()): Promise<void> {
+	if (!isOidcEnabled(env) || readOffboardingSettings(env).enabled) return;
+	await reportUncoveredAccounts(env, now);
 }

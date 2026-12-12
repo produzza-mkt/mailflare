@@ -280,7 +280,7 @@ How the figures add up:
 - **What is already on a device** (downloaded mail, a calendar copy) stays there.
 - **Other runtimes:** Cloudflare Workers check every five minutes. Vercel runs frequent jobs once a day.
 
-Accounts in the first three cases keep working after a deactivation at the provider, password included, and no deadline ends that by itself. They are listed for the operator (rc2): `uncovered` in the [admin listing](#admin-listing-and-audit-trail), and once a day, at the access check, a warning in the server log ("... active accounts are not covered by offboarding") with the count per case, also recorded as `auth.oidc_uncovered_accounts`. Nothing is logged when every active account is covered.
+Accounts in the first three cases keep working after a deactivation at the provider, password included, and no deadline ends that by itself. They are listed for the operator (rc2): `uncovered` in the [admin listing](#admin-listing-and-audit-trail), and once a day, at the access check, a warning in the server log ("... active accounts are not covered by offboarding") with the count per case, also recorded as `auth.oidc_uncovered_accounts`. Nothing is logged when every active account is covered. With OIDC configured and offboarding **off**, no account is covered: the listing names every active account with the reason `offboarding_disabled`, and the daily line ("OIDC offboarding is off: none of the N active accounts is covered") comes from the scheduler's "OIDC coverage report" job, since the access check does not run.
 
 ### Coming back
 
@@ -291,7 +291,7 @@ Accounts in the first three cases keep working after a deactivation at the provi
 ### Admin listing and audit trail
 
 - `GET /api/admin/oidc/accounts` lists every bound account for account administrators: its issuer, state (`active`, `suspect`, `suspended`, `unmonitored`), last check, last confirmation, suspension time and reason, last error, and whether it is monitored. It never shows a token.
-  - With offboarding on, `uncovered` lists the active accounts offboarding does not reach (`null` with it off), each with `userId`, `email`, `isPrimaryAdmin` and `reason`: `unbound` (never signed in through the provider), `unmonitored`, `no_refresh_token` (bound and `active`, but the token is gone) or `primary_admin_exempt`. Disabled and deleted accounts are left out.
+  - With OIDC configured, `uncovered` lists the active accounts offboarding does not reach (`null` without OIDC), each with `userId`, `email`, `isPrimaryAdmin` and `reason`: `unbound` (never signed in through the provider), `unmonitored`, `no_refresh_token` (bound and `active`, but the token is gone), `primary_admin_exempt`, or, with offboarding off, `offboarding_disabled` for every active account. Disabled and deleted accounts are left out.
 - `POST /api/admin/oidc/accounts` with `{"userId": "...", "action": "unbind"}` forgets a binding. It is for the primary admin only, and is recorded as `auth.oidc_unbound`.
 - `POST /api/admin/oidc/accounts` with `"action": "bind"` pre-binds an account (see [Binding](#binding)), recorded as `auth.oidc_bound`.
 - The audit log records these events. Each row has the time, the account and the reason:
@@ -302,7 +302,7 @@ Accounts in the first three cases keep working after a deactivation at the provi
   | `auth.oidc_reinstated` | A suspension ends (`by`: `provider_sign_in` or `admin`). |
   | `auth.oidc_suspension_held` | The mass-refusal hold is in force. |
   | `auth.oidc_monitoring_lapsed` | A token lapsed, and the account is now unmonitored. |
-  | `auth.oidc_uncovered_accounts` | Once a day while some active accounts are not covered: their count, per case (`unbound`, `unmonitored`, `noRefreshToken`, `primaryAdminExempt`). |
+  | `auth.oidc_uncovered_accounts` | Once a day while some active accounts are not covered: their count, per case (`unbound`, `unmonitored`, `noRefreshToken`, `primaryAdminExempt`), or `offboardingDisabled` (all of them) with offboarding off. |
   | `auth.oidc_backchannel_logout` | A logout token ended sessions (also when a logout held back during a confirmation applies later, `deferred: true`). |
   | `auth.oidc_backchannel_logout_deferred` | A logout token for a session with a confirmation pending was held back. |
   | `auth.oidc_backchannel_logout_retired_sid` | A logout token named a provider session that a confirmation of the account had already replaced: nothing was done. |
