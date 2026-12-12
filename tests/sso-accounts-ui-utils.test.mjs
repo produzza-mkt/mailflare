@@ -80,3 +80,31 @@ test("conflicts, a missing account and a rate limit are told apart and translate
 	assert.equal(bindErrorText(bindFailure(429, {}, null), t), "authError.rateLimited");
 	assert.equal(bindErrorText(new Error("boom"), t), "ssoAccounts.error.failed");
 });
+
+test("the route's linked flag hides a bound account even when the identities list misses it", () => {
+	const data = {
+		oidc: true,
+		accounts: [],
+		uncovered: [
+			{ userId: "u-free", email: "a@x", isPrimaryAdmin: false, reason: "offboarding_disabled", linked: false, hasPassword: false },
+			{ userId: "u-linked", email: "b@x", isPrimaryAdmin: false, reason: "offboarding_disabled", linked: true, hasPassword: true },
+		],
+	};
+	assert.deepEqual(unlinkedAccounts(data).map((row) => row.userId), ["u-free"]);
+	assert.equal(unlinkedAccounts(data)[0].hasPassword, false);
+});
+
+test("a refused bind is explained by its code first, then by its status", () => {
+	const cases = [
+		[409, "already_linked", "ssoAccounts.error.alreadyLinked"],
+		[409, "subject_taken", "ssoAccounts.error.subjectTaken"],
+		[409, "bind_conflict", "ssoAccounts.error.conflict"],
+		[409, "sso_not_configured", "ssoAccounts.notConfigured"],
+		[404, "account_not_found", "ssoAccounts.error.notFound"],
+		[400, "invalid_subject", "ssoAccounts.error.invalid"],
+		[409, "something_new", "ssoAccounts.error.conflict"],
+		[404, undefined, "ssoAccounts.error.notFound"],
+	];
+	for (const [status, code, key] of cases) assert.equal(bindErrorText(bindFailure(status, { error: "x", ...(code ? { code } : {}) }, null), t), key, `${status} ${code}`);
+	assert.equal(bindErrorText(bindFailure(401, { error: "x", code: "verification_failed" }, null), t), "authError.verificationFailed", "a refused proof keeps its own text");
+});

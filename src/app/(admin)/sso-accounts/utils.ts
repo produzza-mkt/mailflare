@@ -10,13 +10,13 @@ export const OIDC_SUBJECT_MAX_LENGTH = 191;
 
 /**
  * Accounts with no provider identity at all. `uncovered` also lists bound accounts (unmonitored, no refresh token),
- * and its `reason` hides the binding when offboarding is off or the account is an exempt primary admin, so the rows are
- * checked against the bound identities of the same answer instead.
+ * and its `reason` hides the binding when offboarding is off or the account is an exempt primary admin, so the rows'
+ * `linked` is used, and also checked against the bound identities of the same answer.
  */
 export function unlinkedAccounts(data: OidcAccountsResponse): UncoveredAccount[] {
 	if (!data.uncovered) return [];
 	const bound = new Set((data.accounts ?? []).map((account) => account.userId));
-	return data.uncovered.filter((account) => !bound.has(account.userId));
+	return data.uncovered.filter((account) => account.linked !== true && !bound.has(account.userId));
 }
 
 export async function loadSsoAccounts(): Promise<SsoAccountsData> {
@@ -74,9 +74,28 @@ const BIND_ERROR_KEYS: Record<Exclude<BindErrorKind, "rate_limited">, Translatio
 	failed: "ssoAccounts.error.failed",
 };
 
-/** The translated reason a bind was refused. */
+/** The key for the route's machine `code` of a refused bind, or null to fall back to the status. */
+export function bindCodeKey(code: string | undefined): TranslationKey | null {
+	switch (code) {
+		case "already_linked": return "ssoAccounts.error.alreadyLinked";
+		case "subject_taken": return "ssoAccounts.error.subjectTaken";
+		case "bind_conflict": return "ssoAccounts.error.conflict";
+		case "sso_not_configured": return "ssoAccounts.notConfigured";
+		case "account_not_found": return "ssoAccounts.error.notFound";
+		case "invalid_subject":
+		case "invalid_issuer":
+		case "invalid_request": return "ssoAccounts.error.invalid";
+		default: return null;
+	}
+}
+
+/** The translated reason a bind was refused: by the route's `code`, else by the status. */
 export function bindErrorText(error: unknown, t: Translator): string {
 	if (!(error instanceof BindError)) return t("ssoAccounts.error.failed");
+	if (error.kind !== "verification" && error.kind !== "rate_limited") {
+		const key = bindCodeKey(error.code);
+		if (key) return t(key);
+	}
 	if (error.kind === "rate_limited") return error.retryAfter ? t("ssoAccounts.error.rateLimitedWait", { seconds: error.retryAfter }) : t("authError.rateLimited");
 	return t(BIND_ERROR_KEYS[error.kind]);
 }

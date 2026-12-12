@@ -1,14 +1,17 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Copy } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
 import { Alert, Button, Checkbox, Input, Label, Panel } from "@/design-system";
 import { useSecurityStatus } from "@/components/settings/security-status-store";
+import { saveAdminOidcDraft, takeAdminOidcDraft } from "@/components/settings/admin-oidc-draft";
 import { StepUpDialog } from "@/components/settings/step-up-dialog";
+import { authErrorText } from "@/lib/auth/error-messages";
+import { readOidcStepUpReturn, ssoErrorKey } from "@/lib/auth/oidc/client";
 import { ClientRequestError } from "@/lib/http/client-error";
-import type { ImportScope } from "@/lib/import-api/scopes";
+import { IMPORT_SCOPES, type ImportScope } from "@/lib/import-api/scopes";
 import type { IssuedImportCredential } from "./types";
 import { importScopeOptions, importCredentialNeedsStepUp, loadImportApiEnabled, requestImportCredential } from "./utils";
 
@@ -29,11 +32,34 @@ export default function ImportCredentialsPage() {
 
 	const { data: enabled } = useQuery({ queryKey: ["admin-import-api-enabled"], queryFn: loadImportApiEnabled });
 
-	async function issue(stepUpToken?: string) {
+	// Fork: back from "Confirm with <provider>" (docs/sso-oidc.md): issue the credential the page saved before leaving.
+	// With no confirmation dialog open, a refused grant is shown on the form.
+	useEffect(() => {
+		const returned = readOidcStepUpReturn("admin.import_credential");
+		if (!returned) return;
+		const draft = takeAdminOidcDraft("import_credential");
+		const draftScopes = (draft?.scopes ?? []).filter((scope): scope is ImportScope => (IMPORT_SCOPES as readonly string[]).includes(scope));
+		if (draft) {
+			setName(draft.name);
+			setScopes(draftScopes);
+		}
+		if ("error" in returned) return void setError(t(ssoErrorKey(returned.error)));
+		if (!draft || draftScopes.length === 0) return void setError(t("sso.error.expired"));
+		void returned.claim()
+			.then((stepUpToken) => issue(stepUpToken, { name: draft.name, scopes: draftScopes }))
+			.catch((cause) => {
+				const code = cause instanceof ClientRequestError ? cause.code : undefined;
+				setError(code === "expired" ? t("sso.error.expired") : authErrorText(code, t, "importCredentials.issueFailed"));
+			});
+	// Runs once, on the load the provider returned to.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	async function issue(stepUpToken?: string, input = { name, scopes }) {
 		setIssuing(true);
 		setError(null);
 		try {
-			setIssued(await requestImportCredential({ name, scopes }, stepUpToken));
+			setIssued(await requestImportCredential(input, stepUpToken));
 			setCopied(false);
 			setName("");
 			setScopes([]);
@@ -120,6 +146,7 @@ export default function ImportCredentialsPage() {
 				action="admin.import_credential"
 				onOpenChange={setConfirming}
 				onAuthorized={(stepUpToken) => issue(stepUpToken)}
+				oidc={{ onBeforeRedirect: () => saveAdminOidcDraft({ kind: "import_credential", name: name.trim(), scopes }) }}
 			/>
 		</div>
 	);
