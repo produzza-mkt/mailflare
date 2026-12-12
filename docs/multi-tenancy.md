@@ -201,6 +201,7 @@ links issued before the upgrade stop working once. With tenancy off nothing chan
 | `MAILFLARE_LICENSE_PLAN` | tenant | App identity and secrets |
 | `INBOUND_WEBHOOK_SECRET` | tenant | Inbound webhook |
 | `INBOUND_REQUIRE_SIGNED_HEADERS` | tenant | Inbound webhook |
+| `INBOUND_MAX_UNAUTH_BODIES` | process | Inbound webhook |
 | `BACKUP_RECOVERY_SECRET` | tenant | App identity and secrets |
 | `MCP_ENCRYPTION_KEY` | tenant | App identity and secrets |
 | `SMTP_URL` | tenant | Outbound mail |

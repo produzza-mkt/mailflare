@@ -79,6 +79,7 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	MAILFLARE_LICENSE_PLAN: "tenant",
 	INBOUND_WEBHOOK_SECRET: "tenant",
 	INBOUND_REQUIRE_SIGNED_HEADERS: "tenant",
+	INBOUND_MAX_UNAUTH_BODIES: "process",
 	BACKUP_RECOVERY_SECRET: "tenant",
 	MCP_ENCRYPTION_KEY: "tenant",
 	SMTP_URL: "tenant",
