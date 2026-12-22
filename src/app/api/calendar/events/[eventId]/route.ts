@@ -6,6 +6,7 @@ import { getEnv } from "@/lib/cloudflare";
 import { createCalendarInvitation } from "@/lib/calendar/utils";
 import { sendEmail } from "@/lib/email/send";
 import { sendToAttendees } from "@/lib/calendar/invite-delivery";
+import { readStoredAttendees } from "@/lib/calendar/stored-attendees";
 import type { CalendarEventInput } from "../types";
 import type { CalendarEventRouteParams } from "./types";
 import { normalizeCalendarColor } from "@/lib/calendar/colors";
@@ -166,13 +167,13 @@ export async function DELETE(request: Request, { params }: CalendarEventRoutePar
 		return NextResponse.json({ ok: true });
 	}
 	await deleteSeriesRows(db, user.id, existing.id);
+	let inviteErrors: string[] = [];
 	if (!isInboundInvite && existing.mailboxId && input.from) {
-		let attendees: string[] = [];
-		try { attendees = (JSON.parse(existing.attendees || "[]") as string[]).filter((address) => /^\S+@\S+\.\S+$/.test(address)); } catch { attendees = []; }
+		const attendees = readStoredAttendees(existing.attendees).filter((address) => /^\S+@\S+\.\S+$/.test(address));
 		if (attendees.length) {
 			const file = createCalendarInvitation({ title: existing.title, description: existing.description, location: existing.location, startsAt: existing.startsAt, endsAt: existing.endsAt, uid: existing.id, allDay: existing.allDay, timeZone: existing.timeZone, method: "CANCEL", organizer: input.from, attendees, sequence: (existing.eventSequence ?? 0) + 1, reminderMinutes: null, repeat: "none", repeatDays: [], repeatAnchorDay: null, repeatUntil: null, repeatInterval: 1, repeatWeekday: null, repeatWeek: null, excludedOccurrences: [], overrides: [] });
-			await Promise.all(attendees.map((to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, subject: `Cancelled: ${existing.title}`, text: `This event has been cancelled: ${existing.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: file }] })));
+			inviteErrors = await sendToAttendees(attendees, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, subject: `Cancelled: ${existing.title}`, text: `This event has been cancelled: ${existing.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: file }] }));
 		}
 	}
-	return NextResponse.json({ ok: true });
+	return NextResponse.json(inviteErrors.length ? { ok: true, inviteErrors: [...new Set(inviteErrors)] } : { ok: true });
 }

@@ -1,3 +1,4 @@
+import { isArgumentObject, responseMap } from "./request-utils";
 import { and, eq } from "drizzle-orm";
 import { agentDraftMetadata, messages } from "@/db/schema";
 import { sendEmail } from "@/lib/email/send";
@@ -8,6 +9,7 @@ import { deleteMessageWithObjects } from "@/lib/email/message-cleanup";
 import { decodeIdentityId, identityId } from "./ids";
 import { listJmapMailboxes, listSendableAddresses } from "./access";
 import { getEmailState } from "./state";
+import { resolveReplyDraftThread } from "./draft-thread-utils";
 import { JmapError } from "./errors";
 import type { JmapContext, JmapMethodHandler } from "./types";
 
@@ -62,12 +64,21 @@ export const identitySet: JmapMethodHandler = async (ctx, args) => ({
  */
 export const emailSubmissionSet: JmapMethodHandler = async (ctx, args) => {
 	const oldState = await getEmailState(ctx);
-	const created: Record<string, unknown> = {};
-	const notCreated: Record<string, unknown> = {};
+	const created = responseMap<unknown>();
+	const notCreated = responseMap<unknown>();
 	const destroyedEmails: string[] = [];
 
 	for (const [creationId, value] of Object.entries((args.create ?? {}) as Record<string, Record<string, unknown>>)) {
-		const emailId = ctx.createdIds[String(value.emailId).replace(/^#/, "")] ?? String(value.emailId ?? "");
+		if (!isArgumentObject(value)) {
+			notCreated[creationId] = { type: "invalidProperties" };
+			continue;
+		}
+		if (typeof value.emailId !== "string") {
+			notCreated[creationId] = { type: "invalidProperties", properties: ["emailId"] };
+			continue;
+		}
+		const creationRef = value.emailId.replace(/^#/, "");
+		const emailId = Object.hasOwn(ctx.createdIds, creationRef) ? ctx.createdIds[creationRef] : value.emailId;
 		const identity = typeof value.identityId === "string" ? decodeIdentityId(value.identityId) : null;
 		const accessible = await listJmapMailboxes(ctx);
 		if (!identity || !accessible.some((mailbox) => mailbox.id === identity.mailboxId && mailbox.permission !== "read_only")) {
@@ -87,6 +98,7 @@ export const emailSubmissionSet: JmapMethodHandler = async (ctx, args) => {
 		}
 		try {
 			const attachments = await loadMessageAttachmentRefs(ctx.env, draft.id);
+			const threadId = draft.threadId ?? await resolveReplyDraftThread(ctx, identity.mailboxId, draft.inReplyTo, draft.references);
 			const result = await sendEmail(ctx.env, {
 				userId: ctx.auth.userId,
 				from: identity.address,
@@ -98,7 +110,7 @@ export const emailSubmissionSet: JmapMethodHandler = async (ctx, args) => {
 				html: draft.htmlBody ?? undefined,
 				inReplyTo: draft.inReplyTo,
 				references: draft.references,
-				threadId: draft.threadId,
+				threadId,
 				mailboxId: identity.mailboxId,
 				attachments,
 				publicOrigin: ctx.origin,
@@ -116,7 +128,7 @@ export const emailSubmissionSet: JmapMethodHandler = async (ctx, args) => {
 				id: result.messageId,
 				identityId: value.identityId,
 				emailId: result.messageId,
-				threadId: draft.threadId ?? result.messageId,
+				threadId: threadId ?? result.messageId,
 				envelope: null,
 				sendAt: new Date().toISOString(),
 				undoStatus: "final",
@@ -142,10 +154,10 @@ export const emailSubmissionSet: JmapMethodHandler = async (ctx, args) => {
 		accountId: ctx.accountId,
 		oldState,
 		newState: await getEmailState(ctx),
-		created,
+		created: { ...created },
 		updated: {},
 		destroyed: [],
-		notCreated,
+		notCreated: { ...notCreated },
 		notUpdated: Object.fromEntries(Object.keys((args.update ?? {}) as object).map((id) => [id, { type: "forbidden" }])),
 		notDestroyed: Object.fromEntries(((args.destroy ?? []) as string[]).map((id) => [id, { type: "forbidden" }])),
 		// Surfaced so the processor can append the implicit Email/set response.

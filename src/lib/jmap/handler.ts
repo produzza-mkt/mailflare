@@ -131,8 +131,9 @@ function eventSource(ctx: JmapContext, url: URL): Response {
 	const stream = new ReadableStream<Uint8Array>({
 		async start(controller) {
 			const emit = async () => {
-				const email = await getEmailState(ctx);
-				const mailbox = await getMailboxState(ctx, email);
+				const tickContext = { ...ctx, memo: undefined };
+				const email = await getEmailState(tickContext);
+				const mailbox = await getMailboxState(tickContext, email);
 				if (stopped) return;
 				const state = `${mailbox}|${email}`;
 				if (state === last) {

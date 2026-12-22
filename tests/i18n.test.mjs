@@ -130,6 +130,15 @@ test("existing locale-specific plural translations remain available", async () =
 	assert.equal(i18n.createTranslator("pl", catalog)("thread.attachmentCount", { count: 3 }), "3 załączniki");
 });
 
+test("English plural fallback uses English rules and preserves translated variants", () => {
+	const key = "thread.attachmentCount";
+	assert.equal(i18n.createTranslator("ru", {})(key, { count: 21 }), "21 attachments");
+	assert.equal(i18n.createTranslator("ru")(key, { count: 21 }), "21 attachments");
+	assert.equal(i18n.createTranslator("ja", {})(key, { count: 1 }), "1 attachment");
+	const translated = i18n.createTranslator("ru", { [`${key}.other`]: "{count} вложений" });
+	assert.equal(translated(key, { count: 21 }), "21 вложений");
+});
+
 test("preference cookie persists for a year, covers every path and is Secure on HTTPS", () => {
 	assert.equal(i18n.serializeLocaleCookie("pt-BR", true), "mailflare-locale=pt-BR; Path=/; Max-Age=31536000; SameSite=Lax; Secure");
 	assert.equal(i18n.serializeLocaleCookie("en", false), "mailflare-locale=en; Path=/; Max-Age=31536000; SameSite=Lax");

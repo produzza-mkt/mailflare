@@ -17,6 +17,7 @@ import { normalizeCalendarColor } from "@/lib/calendar/colors";
 import { REMINDER_MINUTE_OPTIONS } from "@/lib/calendar/reminder-utils";
 import { DEFAULT_REPEAT_DAYS, parseCalendarRepeatDays } from "@/lib/calendar/recurrence";
 import { sameZonedDay } from "@/lib/calendar/repeat-fields";
+import { readStoredAttendees } from "@/lib/calendar/stored-attendees";
 import { DEFAULT_FOLDER_COLOR, FOLDER_COLOR_OPTIONS } from "@/lib/folders/colors";
 import type { TranslationKey } from "@/lib/i18n/types";
 import type { CalendarRepeat } from "@/lib/calendar/types";
@@ -396,6 +397,8 @@ export default function CalendarPage() {
         (selectedMailbox ? `${selectedMailbox.localPart}@${selectedMailbox.hostname}` : "");
       const response = await authFetch(`/api/calendar/events/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ effectiveFrom, from }) });
       if (response.ok) {
+        const result = (await response.json().catch(() => ({}))) as { inviteErrors?: string[] };
+        if (result.inviteErrors?.length) toast.error(t("compose.error.sendFailed"));
         setEventsVersion((version) => version + 1);
         setClosingEventEditor(true);
       } else {
@@ -437,7 +440,7 @@ export default function CalendarPage() {
     setEndsAt(formatLocalDateTime(new Date(event.endsAt)));
     setAllDay(event.allDay === true);
     setDurationOptionsOpen(false);
-    setGuests(JSON.parse(event.attendees || "[]").join(", "));
+    setGuests(readStoredAttendees(event.attendees).join(", "));
     setClosingEventEditor(false);
     setAdding(true);
   }
@@ -482,7 +485,7 @@ export default function CalendarPage() {
           title: event.title,
           description: event.description,
           location: event.location,
-          attendees: JSON.parse(event.attendees || "[]"),
+          attendees: readStoredAttendees(event.attendees),
           color: event.color,
           repeat: event.repeat,
           repeatDays: parseCalendarRepeatDays(event.repeatDays),

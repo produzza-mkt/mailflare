@@ -1,3 +1,4 @@
+import { isArgumentObject, responseMap } from "./request-utils";
 import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { mailboxChangesSince } from "./changes";
 import { folders, messages } from "@/db/schema";
@@ -192,14 +193,18 @@ export const mailboxSet: JmapMethodHandler = async (ctx, args) => {
 	const oldState = await getMailboxState(ctx);
 	if (args.ifInState && args.ifInState !== oldState) return { type: "stateMismatch" };
 	const accessible = await listJmapMailboxes(ctx);
-	const created: Record<string, unknown> = {};
-	const notCreated: Record<string, unknown> = {};
-	const updated: Record<string, null> = {};
-	const notUpdated: Record<string, unknown> = {};
+	const created = responseMap<unknown>();
+	const notCreated = responseMap<unknown>();
+	const updated = responseMap<null>();
+	const notUpdated = responseMap<unknown>();
 	const destroyed: string[] = [];
-	const notDestroyed: Record<string, unknown> = {};
+	const notDestroyed = responseMap<unknown>();
 
 	for (const [creationId, value] of Object.entries((args.create ?? {}) as Record<string, Record<string, unknown>>)) {
+		if (!isArgumentObject(value)) {
+			notCreated[creationId] = { type: "invalidProperties" };
+			continue;
+		}
 		const parent = typeof value.parentId === "string" ? decodeMailboxRef(value.parentId) : null;
 		const name = typeof value.name === "string" ? value.name.trim() : "";
 		const mailbox = parent && accessible.find((row) => row.id === parent.mailboxId);
@@ -224,6 +229,10 @@ export const mailboxSet: JmapMethodHandler = async (ctx, args) => {
 	}
 
 	for (const [id, patch] of Object.entries((args.update ?? {}) as Record<string, Record<string, unknown>>)) {
+		if (!isArgumentObject(patch)) {
+			notUpdated[id] = { type: "invalidProperties" };
+			continue;
+		}
 		const ref = decodeMailboxRef(id);
 		const mailbox = ref && accessible.find((row) => row.id === ref.mailboxId);
 		if (!ref || !mailbox) {
@@ -288,19 +297,19 @@ export const mailboxSet: JmapMethodHandler = async (ctx, args) => {
 		accountId: ctx.accountId,
 		oldState,
 		newState: await getMailboxState(ctx),
-		created,
-		updated,
+		created: { ...created },
+		updated: { ...updated },
 		destroyed,
-		notCreated,
-		notUpdated,
-		notDestroyed,
+		notCreated: { ...notCreated },
+		notUpdated: { ...notUpdated },
+		notDestroyed: { ...notDestroyed },
 	};
 };
 
 export function pick(item: Record<string, unknown>, properties: string[] | null | undefined): Record<string, unknown> {
 	if (!properties) return item;
 	const result: Record<string, unknown> = { id: item.id };
-	for (const key of properties) if (key in item) result[key] = item[key];
+	for (const key of properties) if (Object.hasOwn(item, key)) result[key] = item[key];
 	return result;
 }
 

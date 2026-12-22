@@ -11,7 +11,13 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = mkdtempSync(join(tmpdir(), "mailflare-realtime-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 await build({
-	entryPoints: [join(root, "server/runtime/realtime.ts")],
+	stdin: {
+		contents: `
+			export { RealtimeHubRegistry } from "./server/runtime/realtime.ts";
+			export { parseRevisionPing } from "./src/lib/realtime/ping-utils.ts";
+		`,
+		resolveDir: root,
+	},
 	outfile: join(dir, "r.mjs"),
 	bundle: true,
 	platform: "node",
@@ -20,7 +26,7 @@ await build({
 	alias: { "@": join(root, "src") },
 	external: ["ws"],
 });
-const { RealtimeHubRegistry } = await import(pathToFileURL(join(dir, "r.mjs")).href);
+const { RealtimeHubRegistry, parseRevisionPing } = await import(pathToFileURL(join(dir, "r.mjs")).href);
 
 test("a socket error event is handled, not thrown", () => {
 	const hub = new RealtimeHubRegistry();
@@ -28,4 +34,12 @@ test("a socket error event is handled, not thrown", () => {
 	hub.attach("user-1", socket, "session-1");
 	assert.doesNotThrow(() => socket.emit("error", new Error("Invalid WebSocket frame")));
 	assert.equal(socket.terminated, true);
+});
+
+test("revision pings require a string revision or null for the initial ping", () => {
+	assert.deepEqual(parseRevisionPing('{"type":"ping","revision":"7"}'), { type: "ping", revision: "7" });
+	assert.deepEqual(parseRevisionPing('{"type":"ping","revision":null}'), { type: "ping", revision: null });
+	for (const message of ["null", "[]", "{", '{"type":"ping"}', '{"type":"ping","revision":7}']) {
+		assert.equal(parseRevisionPing(message), null, message);
+	}
 });

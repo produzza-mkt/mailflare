@@ -1,6 +1,7 @@
 import type { WebSocket } from "ws";
 import { getLiveSessionIds, getUserMailRevision } from "@/lib/realtime/revision";
-import type { RevisionPing, RevisionNotification } from "@/lib/realtime/types";
+import { parseRevisionPing } from "@/lib/realtime/ping-utils";
+import type { RevisionNotification } from "@/lib/realtime/types";
 
 /**
  * Per-user WebSocket fan-out, standing in for the RealtimeHub Durable
@@ -49,9 +50,8 @@ export class RealtimeHubRegistry {
 				return;
 			}
 			void this.run(async () => {
-				let ping: RevisionPing;
-				try { ping = JSON.parse(message) as RevisionPing; } catch { return; }
-				if (ping.type !== "ping" || !this.env) return;
+				const ping = parseRevisionPing(message);
+				if (!ping || !this.env) return;
 				if ((await this.liveSockets(userId, [socket])).length === 0) return;
 				const revision = await getUserMailRevision(this.env, userId);
 				const notification: RevisionNotification = { type: "revision", revision, changed: ping.revision !== null && ping.revision !== revision };

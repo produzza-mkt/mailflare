@@ -103,20 +103,23 @@ function conditionToSql(condition: FilterCondition, accessible: Set<string>, vie
 	if (condition.noneInThreadHaveKeyword) parts.push(not(threadHasMessage(condition.noneInThreadHaveKeyword, true, viewerId)));
 	if (condition.from) parts.push(containsLike(messages.fromAddr, condition.from));
 	if (condition.to) parts.push(containsLike(messages.toAddr, condition.to));
-	if (condition.cc) parts.push(containsLike(messages.ccAddr, condition.cc));
-	if (condition.bcc) parts.push(containsLike(messages.bccAddr, condition.bcc));
-	if (condition.subject) parts.push(containsLike(messages.subject, condition.subject));
-	if (condition.body) parts.push(or(containsLike(messages.textBody, condition.body), containsLike(messages.htmlBody, condition.body))!);
+	if (condition.cc) parts.push(containsLike(sql`coalesce(${messages.ccAddr}, '')`, condition.cc));
+	if (condition.bcc) parts.push(containsLike(sql`coalesce(${messages.bccAddr}, '')`, condition.bcc));
+	if (condition.subject) parts.push(containsLike(sql`coalesce(${messages.subject}, '')`, condition.subject));
+	if (condition.body) parts.push(or(
+		containsLike(sql`coalesce(${messages.textBody}, '')`, condition.body),
+		containsLike(sql`coalesce(${messages.htmlBody}, '')`, condition.body),
+	)!);
 	if (condition.text) {
 		const pattern = `%${escapeLike(condition.text)}%`;
 		parts.push(
 			or(
-				like(messages.subject, pattern),
+				like(sql`coalesce(${messages.subject}, '')`, pattern),
 				like(messages.fromAddr, pattern),
 				like(messages.toAddr, pattern),
-				like(messages.ccAddr, pattern),
-				like(messages.textBody, pattern),
-				like(messages.snippet, pattern),
+				like(sql`coalesce(${messages.ccAddr}, '')`, pattern),
+				like(sql`coalesce(${messages.textBody}, '')`, pattern),
+				like(sql`coalesce(${messages.snippet}, '')`, pattern),
 			)!,
 		);
 	}

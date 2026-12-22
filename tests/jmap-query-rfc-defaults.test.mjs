@@ -92,6 +92,14 @@ test("an anchorOffset before the first message clamps to position 0", async (t) 
 	assert.deepEqual(res.ids, ["m_a", "m_b"]);
 });
 
+test("NOT on a text property includes messages where that property is missing", async (t) => {
+	const ctx = await fixture(t, [{ id: "m_empty" }, { id: "m_match", subject: "Invoices" }]);
+	for (const property of ["subject", "text"]) {
+		const filter = { operator: "NOT", conditions: [{ [property]: "invoice" }] };
+		assert.deepEqual((await query(ctx, { filter })).ids, ["m_empty"]);
+	}
+});
+
 test("a negative position still counts back from the end", async (t) => {
 	const ctx = await fixture(t, ["a", "b", "c"].map((subject, i) => ({ id: `m_${subject}`, subject, at: 10 + i })));
 	const res = await query(ctx, { sort: [{ property: "subject", isAscending: true }], position: -1 });

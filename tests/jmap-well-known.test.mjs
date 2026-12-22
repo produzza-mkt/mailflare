@@ -12,6 +12,7 @@ const mocks = {
 };
 const { app, newDatabase } = await loadApp("jmap-well-known", `
 	export * as wellKnown from "./src/app/.well-known/jmap/route.ts";
+	export { handleJmapRequest } from "./src/lib/jmap/handler.ts";
 	export { jmapSessionUrl } from "./src/lib/jmap/session.ts";
 `, { mocks });
 
@@ -57,4 +58,54 @@ test("POST without credentials is a JSON 401, never HTML", async (t) => {
 test("the advertised session URL prefers APP_URL over the request origin", () => {
 	assert.equal(app.jmapSessionUrl({ APP_URL: " https://mail.example.org/ " }, new Request(URL_)), "https://mail.example.org/jmap/session");
 	assert.equal(app.jmapSessionUrl({}, new Request(URL_)), "https://mail.example.com/jmap/session");
+});
+
+test("malformed requests and result references get their respective protocol errors", async (t) => {
+	await setup(t);
+	const post = (methodCalls, fields = {}) => app.wellKnown.POST(new Request(URL_, {
+		method: "POST",
+		headers: { Authorization: "Bearer good", "Content-Type": "application/json" },
+		body: JSON.stringify({ using: ["urn:ietf:params:jmap:core"], methodCalls, ...fields }),
+	}));
+	assert.equal((await post([["Core/echo", [], "a"]])).status, 400);
+	assert.equal((await post([], { createdIds: [] })).status, 400);
+	const response = await post([
+		["Core/echo", { list: [{ "a/b": "one" }, { "a/b": "two" }] }, "first"],
+		["Core/echo", { "#values": { resultOf: "first", name: "Core/echo", path: "/list/*/a~1b" } }, "second"],
+		["Core/echo", { "#values": { resultOf: "first", name: "Core/echo", path: "/unknown" } }, "third"],
+		["Core/echo", { "#value": null }, "fourth"],
+		["Email/set", { destroy: [123] }, "fifth"],
+		["Email/query", { sort: "subject" }, "sixth"],
+		["Mailbox/set", { create: { draft: null } }, "seventh"],
+	]);
+	const { methodResponses } = await response.json();
+	assert.deepEqual(methodResponses[1], ["Core/echo", { values: ["one", "two"] }, "second"]);
+	assert.deepEqual(methodResponses.slice(2, 6).map(([name, value]) => [name, value.type]), [
+		["error", "invalidResultReference"], ["error", "invalidResultReference"],
+		["error", "invalidArguments"], ["error", "invalidArguments"],
+	]);
+	assert.deepEqual(methodResponses[6][1].notCreated, { draft: { type: "invalidProperties" } });
+});
+
+test("the same EventSource stream observes a mailbox state change after it connects", async (t) => {
+	const { env, sqlite } = await newDatabase(t, `
+		INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u1', 'u1@example.com', 'Email', 'x', 'user', 0);
+		INSERT INTO domains (id, user_id, hostname, zone_id, created_at) VALUES ('d1', 'u1', 'example.com', 'zone', 0);
+		INSERT INTO mailboxes (id, user_id, domain_id, local_part, created_at) VALUES ('mb1', 'u1', 'd1', 'u1', 0);
+	`);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const response = await app.handleJmapRequest(new Request("https://mail.example.com/jmap/eventsource?ping=10", {
+		headers: { Authorization: "Bearer good" },
+	}), env);
+	assert.equal(response.status, 200);
+	const reader = response.body.getReader();
+	t.after(() => reader.cancel());
+	const decode = new TextDecoder();
+	const first = decode.decode((await reader.read()).value);
+	assert.match(first, /^event: state\n/);
+	sqlite.prepare("INSERT INTO jmap_changes (seq, mailbox_id, object_type, object_id, change) VALUES (41, 'mb1', 'email', 'm1', 'created')").run();
+	t.mock.timers.tick(10_000);
+	const changed = decode.decode((await reader.read()).value);
+	assert.match(changed, /^event: state\n/);
+	assert.notEqual(changed, first);
 });

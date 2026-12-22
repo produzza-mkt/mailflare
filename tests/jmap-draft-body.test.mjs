@@ -9,7 +9,14 @@ const { app, newDatabase } = await loadApp("jmap-draft-body", `
 	export { FileBucket } from "./server/runtime/file-bucket.ts";
 	export { storeUpload } from "./src/lib/jmap/blobs.ts";
 	export { processRequest } from "./src/lib/jmap/processor.ts";
-`);
+`, {
+	mocks: {
+		"@/lib/email/send": `export async function sendEmail(env, input) {
+			env.testSubmission = input;
+			return { messageId: "sent-1" };
+		}`,
+	},
+});
 
 async function fixture(t) {
 	const { env, db, sqlite } = await newDatabase(t, sharedMailboxSeed("read_only"));
@@ -58,6 +65,36 @@ test("Email/set stores a plain draft supplied as bodyStructure and bodyValues", 
 		bodyValues: { text: { value: "Message body" } },
 	});
 	assert.deepEqual(storedBody(sqlite, result), { text_body: "Message body", html_body: null });
+});
+
+test("Email/set links replies to the stored conversation in the draft's mailbox", async (t) => {
+	const { ctx, sqlite } = await fixture(t);
+	sqlite.exec(`
+		INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, provider_message_id, status, thread_id, created_at)
+		VALUES ('other-parent', 'admin', 'mb-admin', 'inbound', 'a@example.net', 'admin@example.com', '<parent@example.net>', 'received', 'other-thread', 1),
+		       ('parent', 'delegate', 'mb-delegate', 'inbound', 'a@example.net', 'delegate@example.com', '<parent@example.net>', 'received', 'local-thread', 2);
+	`);
+	const readThread = sqlite.prepare("SELECT thread_id FROM messages WHERE id = ?");
+	for (const headers of [{ inReplyTo: ["parent@example.net"] }, { references: ["parent@example.net", "unknown@example.net"] }]) {
+		const reply = await createDraft(ctx, headers);
+		assert.equal(readThread.get(reply.created.draft.id).thread_id, "local-thread");
+	}
+	const fresh = await createDraft(ctx, {});
+	assert.equal(readThread.get(fresh.created.draft.id).thread_id, null);
+	const unknown = await createDraft(ctx, { inReplyTo: ["unknown@example.net"] });
+	assert.equal(readThread.get(unknown.created.draft.id).thread_id, null);
+
+	// A reply draft saved before the fix may have headers but no thread id.
+	const draft = await createDraft(ctx, { inReplyTo: ["parent@example.net"] });
+	sqlite.prepare("UPDATE messages SET thread_id = NULL WHERE id = ?").run(draft.created.draft.id);
+	const response = await app.processRequest(ctx, {
+		using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:submission"],
+		methodCalls: [["EmailSubmission/set", {
+			create: { sent: { emailId: draft.created.draft.id, identityId: "mb-delegate~delegate@example.com" } },
+		}, "submit"]],
+	});
+	assert.equal(response.methodResponses[0][1].created?.sent?.threadId, "local-thread", JSON.stringify(response));
+	assert.equal(ctx.env.testSubmission.threadId, "local-thread");
 });
 
 test("Email/set keeps nested plain and HTML alternatives with uploaded attachments", async (t) => {

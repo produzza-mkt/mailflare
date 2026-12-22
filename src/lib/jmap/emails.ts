@@ -1,3 +1,4 @@
+import { isArgumentObject, responseMap, validateEmailQueryArguments } from "./request-utils";
 import { and, asc, count, countDistinct, desc, eq, inArray, sql } from "drizzle-orm";
 import { emailChangesSince, threadChangesSince } from "./changes";
 import { getDialect } from "@/db";
@@ -14,6 +15,7 @@ import { deleteMessageWithObjects } from "@/lib/email/message-cleanup";
 import { LIMITS, KEYWORD_FLAGGED, KEYWORD_SEEN } from "./constants";
 import { JmapError, invalidArguments } from "./errors";
 import { decodeBlobId, decodeMailboxRef, roleToStatus } from "./ids";
+import { resolveReplyDraftThread } from "./draft-thread-utils";
 import { buildEmailObject, loadAttachmentsByMessage, resolveHeaderProperty } from "./email-objects";
 import { importFlags, parseReceivedAt, resolveDraftsMailbox } from "./email-import-utils";
 import { filterToSql, mailboxRefCondition, sortToSql, tieBreakToSql } from "./email-query";
@@ -138,7 +140,7 @@ export const emailGet: JmapMethodHandler = async (ctx, args) => {
 		const picked: Record<string, unknown> = { id: row.id };
 		for (const key of properties) {
 			if (key.startsWith("header:")) picked[key] = resolveHeaderProperty(row, key);
-			else if (key in full) picked[key] = (full as Record<string, unknown>)[key];
+			else if (Object.hasOwn(full, key)) picked[key] = (full as Record<string, unknown>)[key];
 		}
 		return picked;
 	});
@@ -154,6 +156,7 @@ function cacheableQuery(args: Record<string, unknown>): boolean {
 const MATERIALISED_QUERY_LIMIT = 10_000;
 
 export const emailQuery: JmapMethodHandler = async (ctx, args) => {
+	validateEmailQueryArguments(args);
 	const { ids: accessibleIds, condition } = await scope(ctx);
 	const filter = filterToSql(args.filter as Filter | null | undefined, new Set(accessibleIds), ctx.auth.userId);
 	const where = filter ? and(condition, filter) : condition;
@@ -167,7 +170,7 @@ export const emailQuery: JmapMethodHandler = async (ctx, args) => {
 	// The answer follows from the stored messages alone, so it is kept for as long as the state stands still
 	// (state-cache.ts). `hasAttachment` reads another table, whose rows arrive after the message's own change.
 	const cacheKey = cacheableQuery(args) ? JSON.stringify([args.filter ?? null, args.sort ?? null, collapse]) : null;
-	const cached = <T>(part: string, load: () => Promise<T>) => (cacheKey ? cachedForState(ctx, `email-query\n${part}\n${cacheKey}`, load) : load());
+	const cached = <T>(part: string, load: () => Promise<T>) => (cacheKey ? cachedForState(ctx, `email-query:v2\n${part}\n${cacheKey}`, load) : load());
 	const countTotal = () =>
 		cached("total", async () => {
 			const [row] = await ctx.db.select({ n: collapse ? countDistinct(threadKey) : count() }).from(messages).where(where);
@@ -418,6 +421,7 @@ async function createDraft(ctx: JmapContext, value: Record<string, unknown>, acc
 		});
 	}
 	if (missingBlobs.length) return { error: { type: "blobNotFound", notFound: missingBlobs } };
+	row.threadId = await resolveReplyDraftThread(ctx, row.mailboxId, row.inReplyTo, row.references);
 	const id = await insertDraft(ctx, row);
 
 	if (uploads.length) {
@@ -494,14 +498,18 @@ export const emailSet: JmapMethodHandler = async (ctx, args) => {
 	const writable = new Set(mailboxRows.filter((row) => row.permission !== "read_only").map((row) => row.id));
 	// Moving or deleting mail needs full_access, as in the REST routes (canManage); delegates keep flags and drafts.
 	const manageable = new Set(mailboxRows.filter((row) => row.permission === "full_access").map((row) => row.id));
-	const created: Record<string, unknown> = {};
-	const notCreated: Record<string, unknown> = {};
-	const updated: Record<string, null> = {};
-	const notUpdated: Record<string, unknown> = {};
+	const created = responseMap<unknown>();
+	const notCreated = responseMap<unknown>();
+	const updated = responseMap<null>();
+	const notUpdated = responseMap<unknown>();
 	const destroyed: string[] = [];
-	const notDestroyed: Record<string, unknown> = {};
+	const notDestroyed = responseMap<unknown>();
 
 	for (const [creationId, value] of Object.entries((args.create ?? {}) as Record<string, Record<string, unknown>>)) {
+		if (!isArgumentObject(value)) {
+			notCreated[creationId] = { type: "invalidProperties" };
+			continue;
+		}
 		const result = await createDraft(ctx, value, writable);
 		if ("error" in result) {
 			notCreated[creationId] = result.error;
@@ -516,6 +524,10 @@ export const emailSet: JmapMethodHandler = async (ctx, args) => {
 	const rows = await loadMessages(ctx, updates.map(([id]) => id));
 	const byId = new Map(rows.map((row) => [row.id, row]));
 	for (const [id, patch] of updates) {
+		if (!isArgumentObject(patch)) {
+			notUpdated[id] = { type: "invalidProperties" };
+			continue;
+		}
 		const row = byId.get(id);
 		if (!row || !row.mailboxId) {
 			notUpdated[id] = { type: "notFound" };
@@ -588,7 +600,11 @@ export const emailSet: JmapMethodHandler = async (ctx, args) => {
 		destroyed.push(id);
 	}
 
-	return { accountId: ctx.accountId, oldState, newState: await getEmailState(ctx), created, updated, destroyed, notCreated, notUpdated, notDestroyed };
+	return {
+		accountId: ctx.accountId, oldState, newState: await getEmailState(ctx), destroyed,
+		created: { ...created }, updated: { ...updated },
+		notCreated: { ...notCreated }, notUpdated: { ...notUpdated }, notDestroyed: { ...notDestroyed },
+	};
 };
 
 /**
@@ -702,11 +718,15 @@ export const emailImport: JmapMethodHandler = async (ctx, args) => {
 	const emails = (args.emails ?? {}) as Record<string, Record<string, unknown>>;
 	if (Object.keys(emails).length > LIMITS.maxObjectsInSet) throw new JmapError("requestTooLarge");
 	const writable = new Set((await listJmapMailboxes(ctx)).filter((row) => row.permission !== "read_only").map((row) => row.id));
-	const created: Record<string, unknown> = {};
-	const notCreated: Record<string, unknown> = {};
+	const created = responseMap<unknown>();
+	const notCreated = responseMap<unknown>();
 
 	for (const [creationId, value] of Object.entries(emails)) {
-		const result = await importEmail(ctx, value ?? {}, writable);
+		if (!isArgumentObject(value)) {
+			notCreated[creationId] = { type: "invalidProperties" };
+			continue;
+		}
+		const result = await importEmail(ctx, value, writable);
 		if ("error" in result) {
 			notCreated[creationId] = result.error;
 			continue;
@@ -722,7 +742,7 @@ export const emailImport: JmapMethodHandler = async (ctx, args) => {
 		created[creationId] = { id: object.id, blobId: object.blobId, threadId: object.threadId, size: object.size };
 	}
 
-	return { accountId: ctx.accountId, oldState, newState: await getEmailState(ctx), created, notCreated };
+	return { accountId: ctx.accountId, oldState, newState: await getEmailState(ctx), created: { ...created }, notCreated: { ...notCreated } };
 };
 
 export const emailUnsupported = (method: string): JmapMethodHandler => async () => ({ type: "unknownMethod", description: `${method} is not supported` });
