@@ -26,7 +26,14 @@ const PROTOCOL_SCOPE: Record<AppPasswordProtocol, AppPasswordScope> = {
  * credential nothing accepts.
  */
 export async function availableAppPasswordProtocols(env: CloudflareEnv): Promise<AppPasswordScope[]> {
-	return (await isDavEnabled(env)) ? ["jmap", "dav"] : ["jmap"];
+	const protocols: AppPasswordScope[] = (await isDavEnabled(env)) ? ["jmap", "dav"] : ["jmap"];
+	if (!isNodeRuntime(env)) return protocols;
+	// Protocols a plugin's listener answers (IMAP, SMTP submission). Loaded here because the plugins import this file.
+	const { activePlugins } = await import("@/lib/apps/registers");
+	for (const plugin of await activePlugins(env, (item) => !!item.registers?.services?.["app-passwords.protocols.v1"])) {
+		protocols.push(...(await (plugin.registers!.services!["app-passwords.protocols.v1"] as () => Promise<AppPasswordScope[]>)()));
+	}
+	return protocols;
 }
 
 /**

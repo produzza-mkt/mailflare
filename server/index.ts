@@ -22,6 +22,7 @@ import { isRealtimeOriginAllowed } from "./runtime/realtime-origin";
 import { serveFetch } from "./runtime/fetch-adapter";
 import { installPublicFetch } from "./runtime/public-fetch";
 import { applyMigrations } from "./runtime/migrate";
+import { startPluginListeners } from "./runtime/plugin-listeners";
 import { startScheduler } from "./runtime/scheduler";
 import { startSmtpListener } from "./runtime/smtp";
 
@@ -149,9 +150,11 @@ async function main() {
 		});
 	}
 	const stopScheduler = startScheduler(env);
+	const stopPluginListeners = await startPluginListeners(env);
 
 	const shutdown = () => {
 		stopScheduler();
+		void stopPluginListeners();
 		runtime.inboundQueue.stop();
 		runtime.outboundQueue.stop();
 		runtime.agentQueue.stop();

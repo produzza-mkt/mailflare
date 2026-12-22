@@ -16,6 +16,7 @@ export type StepUpAction =
 	| "admin.recovery_link"
 	| "admin.transfer_primary"
 	| "admin.forwarding_email"
+	| "admin.import_credential"
 	| "profile.recovery_email"
 	| "account.login_email"
 	| "routing.forward"

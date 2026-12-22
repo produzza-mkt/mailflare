@@ -514,6 +514,8 @@ export function importViolation(specifier, { dependencies, inside, app = false, 
 	// An app that is moved out of core (`isolated`) uses the plugin SDK only; the others still run on the system layer.
 	if (specifier.startsWith("@/")) return app && !isolated ? null : isolated ? "imports core code; an isolated app uses the plugin SDK only" : "imports core code; use the plugin SDK";
 	if (specifier.startsWith("cloudflare:")) return "reaches platform bindings directly";
+	// A server-side app (a mail protocol listener) needs sockets, TLS and files; an isolated app never does.
+	if (app && !isolated && specifier.startsWith("node:")) return null;
 	const parts = specifier.split("/");
 	const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
 	return dependencies.includes(name) || (app && (coreDependencies.includes(name) || name === "next" || name === "react" || name === "react-dom")) ? null : `imports "${name}", which is not one of its dependencies`;
