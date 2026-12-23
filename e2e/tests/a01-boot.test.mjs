@@ -1,4 +1,4 @@
-// A1. Image builds, container starts, HEALTHCHECK goes healthy, /setup completes, migrations incl. 9001-9004 applied.
+// A1. Image builds, container starts, HEALTHCHECK goes healthy, /setup completes, migrations incl. the fork ones (9001-9013, no 9008) applied.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appHealth, appLogs, docker, record, startApp, waitFor, web, compose } from "../lib/stack.mjs";
@@ -24,7 +24,7 @@ test("A1 boot, healthcheck, setup and fork migrations", { timeout: 600_000 }, as
 
 	const migrations = sql("select name from d1_migrations order by id").map((r) => r.name);
 	const fork = migrations.filter((n) => /^9\d{3}_/.test(n));
-	assert.deepEqual(fork.map((n) => n.slice(0, 4)), ["9001", "9002", "9003", "9004"], `fork migrations: ${fork}`);
+	assert.deepEqual(fork.map((n) => n.slice(0, 4)), ["9001", "9002", "9003", "9004", "9005", "9006", "9007", "9009", "9010", "9011", "9012", "9013"], `fork migrations: ${fork}`);
 	const logs = appLogs();
 	assert.match(logs, /IMAP listening/);
 	assert.match(logs, /SMTP submission listening/);
