@@ -70,7 +70,7 @@ async function bundleI18n(outfile, extraLocale = false) {
 					: path === "./home-server-utils"
 							? 'export async function getHomeBranding() { return { appName: "Mailflare", hasCustomIcon: false, canCustomizeBranding: false }; }'
 							: path === "@/lib/cloudflare"
-								? "export function getEnv() { return { ASSETS: { fetch: globalThis.readTestAsset } }; }"
+								? "export function getEnv() { return { ASSETS: { fetch: globalThis.readTestAsset }, MAILFLARE_DEFAULT_LOCALE: globalThis.testDefaultLocale }; }"
 							: 'export function Providers({ children }) { return children; }' }));
 				builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
 			},
@@ -165,6 +165,18 @@ test("root layout passes the same cookie locale to HTML and provider on first re
 		assert.match(english, /<html lang="en"/);
 		assert.match(english, />Inbox<\/span>/);
 	}
+});
+
+test("MAILFLARE_DEFAULT_LOCALE applies until the user picks a language", async () => {
+	globalThis.testDefaultLocale = "pt-BR";
+	try {
+		const pt = await i18n.renderLayout(undefined);
+		assert.match(pt, /<html lang="pt-BR"/);
+		assert.match(pt, /<span>Entrada<\/span>/);
+		assert.match(await i18n.renderLayout("en"), /<html lang="en"/);
+		globalThis.testDefaultLocale = "bad";
+		assert.match(await i18n.renderLayout(undefined), /<html lang="en"/);
+	} finally { delete globalThis.testDefaultLocale; }
 });
 
 test("a locale registered once reaches resolution, translation, cookie, selector and SSR", async () => {

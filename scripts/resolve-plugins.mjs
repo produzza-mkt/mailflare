@@ -43,6 +43,13 @@ function publishAppIcons(catalog) {
 	rmSync(output, { recursive: true, force: true });
 	mkdirSync(output, { recursive: true });
 	for (const plugin of catalog.filter((candidate) => candidate.app)) {
+		// Fork: an image in branding/app-icons/<id>.png replaces the package's own.
+		const branded = join(root, "branding", "app-icons", `${plugin.id}.png`);
+		if (existsSync(branded)) {
+			copyFileSync(branded, join(output, `${plugin.id}.png`));
+			plugin.app = { ...plugin.app, icon: `/app-icons/${plugin.id}.png` };
+			continue;
+		}
 		const source = plugin.app.icon ?? "icon.png";
 		if (source.startsWith("https://")) continue;
 		const file = join(plugin.directory, source);

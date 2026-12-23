@@ -239,6 +239,7 @@ links issued before the upgrade stop working once. With tenancy off nothing chan
 | `OIDC_CLIENT_ID` | tenant | Single sign-on (OIDC) |
 | `OIDC_CLIENT_SECRET` | tenant | Single sign-on (OIDC) |
 | `MAILFLARE_IMPORT_API` | tenant | Operator import API |
+| `MAILFLARE_DEFAULT_LOCALE` | tenant | Language before the user picks one (`pt-BR`; default `en`) |
 | `COWORKINC_OIDC_ISSUER` | tenant | Single sign-on |
 | `COWORKINC_OIDC_CLIENT_ID` | tenant | Single sign-on |
 | `COWORKINC_OIDC_CLIENT_SECRET` | tenant | Single sign-on |

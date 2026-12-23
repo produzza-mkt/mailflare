@@ -1,11 +1,7 @@
 #!/bin/sh
-# Produzza: baixa os nossos plugins (repositórios privados) antes do fetch-plugins.mjs, que só conhece os do upstream.
+# Produzza: baixa os nossos plugins antes do fetch-plugins.mjs, que só conhece os do upstream.
 # A pasta fica com .git, e por isso o fetch-plugins.mjs a mantém como está. O commit é conferido: uma tag movida para o build.
-# Token em /run/secrets/github_token (segredo de build): vai só no cabeçalho do git, nunca na imagem nem na URL.
 set -eu
-[ -s /run/secrets/github_token ] || { echo "falta o segredo de build github_token" >&2; exit 1; }
-auth=$(printf 'x-access-token:%s' "$(tr -d '\r\n' < /run/secrets/github_token)" | base64 -w0)
-export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
 mkdir -p packages
 while read -r id tag commit; do
 	[ -n "$id" ] || continue

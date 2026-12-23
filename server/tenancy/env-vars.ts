@@ -114,6 +114,8 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	OIDC_CLIENT_SECRET: "tenant",
 	// Fork (docs/import-api.md): the operator import API is switched on per install, for the migration window only.
 	MAILFLARE_IMPORT_API: "tenant",
+	// Fork: language of whoever has not chosen one yet.
+	MAILFLARE_DEFAULT_LOCALE: "tenant",
 	COWORKINC_OIDC_ISSUER: "tenant",
 	COWORKINC_OIDC_CLIENT_ID: "tenant",
 	COWORKINC_OIDC_CLIENT_SECRET: "tenant",
