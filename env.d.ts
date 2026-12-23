@@ -20,6 +20,8 @@ interface CloudflareEnv {
 	AI_API_KEY?: string;
 	/** Encrypts saved MCP tokens (at least 16 characters). Without it they are stored in plain text after a warning. */
 	MCP_ENCRYPTION_KEY?: string;
+	/** "team" or "pro" keeps the install on that plan without a license key. Anything else is ignored. */
+	MAILFLARE_LICENSE_PLAN?: string;
 	/** The installation's encryption key (at least 16 characters): saved passwords of outside mail accounts; MCP falls back to it. */
 	MAILFLARE_ENCRYPTION_KEY?: string;
 	/** Encrypts secret plugin settings (at least 16 characters); falls back to MCP_ENCRYPTION_KEY. */
