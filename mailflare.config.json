@@ -3,6 +3,7 @@
 	"plugins": {
 		"app-imap": "1.0.0",
 		"app-import-api": "1.0.0",
+		"app-authentik": "1.0.0",
 		"email-client": "1.0.0",
 		"app-launcher": "1.0.2",
 		"app-booking": "1.0.2",

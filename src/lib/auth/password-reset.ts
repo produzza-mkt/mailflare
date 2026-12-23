@@ -2,7 +2,7 @@ import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { passwordResetTokens, users } from "@/db/schema";
 import { newId } from "@/lib/ids";
-import { hashPassword, PASSWORDLESS_PASSWORD_HASH } from "@/lib/auth/password";
+import { hashPassword, hasPasswordHash } from "@/lib/auth/password";
 import { deleteUserSessions, hashSessionToken } from "@/lib/auth/session";
 import { bumpSecurityVersion } from "@/lib/auth/webauthn/grants";
 import { getBranding } from "@/lib/branding/service";
@@ -96,7 +96,7 @@ export async function completePasswordReset(
 		.update(users)
 		.set({
 			passwordHash: hashPassword(newPassword),
-			...(row.passwordHash === PASSWORDLESS_PASSWORD_HASH ? { requireSecondFactor: sql`case when ${users.passkeyCount} > 0 then true else ${users.requireSecondFactor} end` } : {}),
+			...(!hasPasswordHash(row.passwordHash) ? { requireSecondFactor: sql`case when ${users.passkeyCount} > 0 then true else ${users.requireSecondFactor} end` } : {}),
 		})
 		.where(and(
 			eq(users.id, row.userId),

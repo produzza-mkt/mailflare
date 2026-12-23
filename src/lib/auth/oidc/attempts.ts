@@ -85,7 +85,7 @@ async function claimRow(
 
 export async function createAttempt(
 	env: CloudflareEnv,
-	input: { purpose: "login" | "link" | "setup"; userId?: string | null },
+	input: { purpose: "login" | "link" | "setup" | "step_up"; userId?: string | null },
 ): Promise<{ state: string; nonce: string; codeVerifier: string; binding: string }> {
 	const db = getDb(env);
 	const state = randomToken();
@@ -108,23 +108,26 @@ export async function createAttempt(
 export async function consumeAttempt(
 	env: CloudflareEnv,
 	input: { state: string; bindings: string[] },
-): Promise<{ purpose: "login" | "link" | "setup"; nonceHash: string; codeVerifier: string; userId: string | null; binding: string } | null> {
-	const claimed = await claimRow(env, { value: input.state, purposes: ["login", "link", "setup"], bindings: input.bindings });
+): Promise<{ purpose: "login" | "link" | "setup" | "step_up"; nonceHash: string; codeVerifier: string; userId: string | null; binding: string; createdAt: Date } | null> {
+	const claimed = await claimRow(env, { value: input.state, purposes: ["login", "link", "setup", "step_up"], bindings: input.bindings });
 	if (!claimed) return null;
 	const { row, binding } = claimed;
-	if ((row.purpose !== "login" && row.purpose !== "link" && row.purpose !== "setup") || !row.nonceHash || !row.codeVerifier) return null;
-	return { purpose: row.purpose, nonceHash: row.nonceHash, codeVerifier: row.codeVerifier, userId: row.userId, binding };
+	if ((row.purpose !== "login" && row.purpose !== "link" && row.purpose !== "setup" && row.purpose !== "step_up") || !row.nonceHash || !row.codeVerifier) return null;
+	return { purpose: row.purpose, nonceHash: row.nonceHash, codeVerifier: row.codeVerifier, userId: row.userId, binding, createdAt: row.createdAt };
 }
 
+/** What a ticket is good for: a session, or one re-authentication of the session that asked. Never the other. */
+type TicketPurpose = "ticket" | "step_up_ticket";
+
 /** A two-minute, single-use hand-off for the verified user; only its hash is stored. */
-export async function createTicket(env: CloudflareEnv, input: { userId: string; binding: string }): Promise<string> {
+export async function createTicket(env: CloudflareEnv, input: { userId: string; binding: string; purpose?: TicketPurpose }): Promise<string> {
 	const ticket = newId("oit");
 	await getDb(env)
 		.insert(oidcAttempts)
 		.values({
 			id: newId(),
 			stateHash: await sha256Hex(ticket),
-			purpose: "ticket",
+			purpose: input.purpose ?? "ticket",
 			userId: input.userId,
 			bindingHash: await sha256Hex(input.binding),
 			expiresAt: new Date(Date.now() + TICKET_MINUTES * 60 * 1000),
@@ -134,9 +137,9 @@ export async function createTicket(env: CloudflareEnv, input: { userId: string; 
 
 export async function consumeTicket(
 	env: CloudflareEnv,
-	input: { ticket: string; bindings: string[] },
+	input: { ticket: string; bindings: string[]; purpose?: TicketPurpose },
 ): Promise<{ userId: string; binding: string } | null> {
-	const claimed = await claimRow(env, { value: input.ticket, purposes: ["ticket"], bindings: input.bindings });
+	const claimed = await claimRow(env, { value: input.ticket, purposes: [input.purpose ?? "ticket"], bindings: input.bindings });
 	if (!claimed?.row.userId) return null;
 	return { userId: claimed.row.userId, binding: claimed.binding };
 }

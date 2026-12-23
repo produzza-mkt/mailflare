@@ -470,6 +470,16 @@ test("with the password sign-in on and no passkey, unlinking is allowed", async 
 	assert.deepEqual(identities(), []);
 });
 
+test("an account with neither a password nor a passkey cannot unlink, even with the password sign-in on", async () => {
+	setup({ linked: true, u1Hash: "!sso-only" });
+	const u1 = await user("u1");
+	const refused = await unlink({ Cookie: u1.cookie }, { stepUpToken: await grant("u1", u1.token, "oidc.unlink") });
+	assert.equal(refused.status, 409);
+	assert.equal((await refused.json()).code, "last_method");
+	assert.equal(identities().length, 1);
+	assert.equal(unspentGrants(), 1);
+});
+
 test("with COWORKINC_OIDC_ISSUER unset DELETE /api/settings/oidc answers 404 and the security status has oidc: null", async () => {
 	setup({ linked: true, env: { COWORKINC_OIDC_ISSUER: undefined } });
 	const u1 = await user("u1");

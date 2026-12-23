@@ -11,6 +11,7 @@ import { getOidcConfig } from "@/lib/auth/oidc/config";
 import { OidcError, buildAuthorizationUrl, getDiscovery, pkceChallenge } from "@/lib/auth/oidc/protocol";
 import { createAttempt, readOidcBindings, setOidcCookie } from "@/lib/auth/oidc/attempts";
 import { withOidcReason, type OidcReason } from "@/lib/auth/oidc/reasons";
+import { getLinkedIdentity } from "@/lib/auth/oidc/identities";
 import { LOGIN_FAILED, callbackUrl, appRedirect, notFound, redirectResponse } from "@/lib/auth/oidc/http";
 
 export const dynamic = "force-dynamic";
@@ -56,7 +57,7 @@ export async function GET(request: Request) {
 	}
 }
 
-/** Starts linking the signed-in account; the one-time step-up grant travels in the body and the IdP URL comes back as JSON. */
+/** Starts linking the signed-in account, or confirming it is still them (`step_up`); for a link the one-time step-up grant travels in the body and the IdP URL comes back as JSON. */
 export async function POST(request: Request) {
 	const env = getEnv();
 	const config = getOidcConfig(env);
@@ -76,10 +77,8 @@ export async function POST(request: Request) {
 	if (
 		!body ||
 		typeof body !== "object" ||
-		body.purpose !== "link" ||
-		typeof stepUpToken !== "string" ||
-		stepUpToken.length < 8 ||
-		stepUpToken.length > 200
+		(body.purpose !== "step_up" &&
+			(body.purpose !== "link" || typeof stepUpToken !== "string" || stepUpToken.length < 8 || stepUpToken.length > 200))
 	) {
 		return authError("invalid_request", 400);
 	}
@@ -90,6 +89,9 @@ export async function POST(request: Request) {
 	const sessionToken = getSessionTokenFromRequestHeaders(request);
 	if (!sessionToken || sessionToken !== sessionCookieToken(request)) return authError("session_expired", 401);
 
+	const stepUp = body.purpose === "step_up";
+	if (stepUp && !(await getLinkedIdentity(env, user.id, config.issuer))) return authError("verification_failed", 403);
+
 	try {
 		let discovery;
 		try {
@@ -99,14 +101,15 @@ export async function POST(request: Request) {
 			console.warn(`OIDC link refused: ${reasonOf(error)}`);
 			return authError("oidc_failed", 502);
 		}
-		const granted = await consumeStepUpGrant(env, { token: stepUpToken, userId: user.id, sessionToken, action: "oidc.link" });
+		const granted = stepUp || await consumeStepUpGrant(env, { token: stepUpToken as string, userId: user.id, sessionToken, action: "oidc.link" });
 		if (!granted) return authError("verification_required", 401);
-		const attempt = await createAttempt(env, { purpose: "link", userId: user.id });
+		const attempt = await createAttempt(env, { purpose: stepUp ? "step_up" : "link", userId: user.id });
 		const url = buildAuthorizationUrl(discovery, config, {
 			redirectUri: callbackUrl(env, request),
 			state: attempt.state,
 			nonce: attempt.nonce,
 			codeChallenge: await pkceChallenge(attempt.codeVerifier),
+			reauthenticate: stepUp,
 		});
 		const response = NextResponse.json({ ok: true, url });
 		response.headers.set("Cache-Control", "no-store");

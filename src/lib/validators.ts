@@ -208,6 +208,11 @@ export const passkeyStepUpSchema = z.object({
 	targetUserId: z.string().min(1).max(191).optional(),
 });
 
+/** The same proof with a ticket from the single sign-on provider in place of the password. */
+export const oidcStepUpSchema = passkeyStepUpSchema.omit({ password: true }).extend({
+	ticket: z.string().min(8).max(200),
+});
+
 export const passkeyStepUpOptionsSchema = z.object({
 	action: stepUpActionSchema,
 	targetUserId: z.string().min(1).max(191).optional(),

@@ -104,7 +104,7 @@ export function getDiscovery(config: OidcConfig, now = Date.now()): Promise<Oidc
 export function buildAuthorizationUrl(
 	discovery: OidcDiscovery,
 	config: OidcConfig,
-	input: { redirectUri: string; state: string; nonce: string; codeChallenge: string },
+	input: { redirectUri: string; state: string; nonce: string; codeChallenge: string; reauthenticate?: boolean },
 ): string {
 	const url = new URL(discovery.authorizationEndpoint);
 	url.searchParams.set("response_type", "code");
@@ -115,6 +115,11 @@ export function buildAuthorizationUrl(
 	url.searchParams.set("nonce", input.nonce);
 	url.searchParams.set("code_challenge", input.codeChallenge);
 	url.searchParams.set("code_challenge_method", "S256");
+	if (input.reauthenticate) {
+		// A request the provider may ignore: the caller must check `auth_time` in the answer.
+		url.searchParams.set("prompt", "login");
+		url.searchParams.set("max_age", "0");
+	}
 	return url.toString();
 }
 
@@ -159,7 +164,7 @@ export async function verifyIdToken(
 	config: OidcConfig,
 	idToken: string,
 	nonceHash: string,
-): Promise<{ issuer: string; subject: string }> {
+): Promise<{ issuer: string; subject: string; authTime?: number }> {
 	let payload;
 	try {
 		({ payload } = await jwtVerify(idToken, discovery.jwks, {
@@ -180,5 +185,5 @@ export async function verifyIdToken(
 	for (const [name, expected] of Object.entries(config.requiredClaims)) {
 		if (!Object.hasOwn(payload, name) || payload[name] !== expected) throw new OidcError("claims");
 	}
-	return { issuer: config.issuer, subject };
+	return { issuer: config.issuer, subject, ...(typeof payload.auth_time === "number" ? { authTime: payload.auth_time } : {}) };
 }

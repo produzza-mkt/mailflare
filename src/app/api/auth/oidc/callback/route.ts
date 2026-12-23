@@ -11,6 +11,7 @@ import { OidcError, exchangeCode, getDiscovery, verifyIdToken } from "@/lib/auth
 import { consumeAttempt, createTicket, readOidcBindings, removeOidcBinding } from "@/lib/auth/oidc/attempts";
 import { finishSetup } from "@/lib/auth/oidc/setup";
 import { findIdentity, linkIdentity, touchIdentity } from "@/lib/auth/oidc/identities";
+import { checkReauthentication, stepUpDone, stepUpFailed, type StepUpRefusal } from "@/lib/auth/oidc/step-up";
 import { withOidcReason } from "@/lib/auth/oidc/reasons";
 import { LINK_DONE, LINK_FAILED, LOGIN_FAILED, appRedirect, callbackUrl, notFound } from "@/lib/auth/oidc/http";
 
@@ -18,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 const STATE_MAX = 200;
 
-type Refusal = OidcError["reason"] | "unlinked" | "disabled" | "session" | "conflict" | "idp_error" | "rate_limited" | "internal";
+type Refusal = OidcError["reason"] | "unlinked" | "disabled" | "session" | "conflict" | "idp_error" | "rate_limited" | "internal" | StepUpRefusal;
 
 class Refused extends Error {
 	constructor(readonly reason: Refusal) {
@@ -55,7 +56,7 @@ export async function GET(request: Request) {
 			redirectUri: callbackUrl(env, request),
 			codeVerifier: attempt.codeVerifier,
 		});
-		const { issuer, subject } = await verifyIdToken(discovery, config, idToken, attempt.nonceHash);
+		const { issuer, subject, authTime } = await verifyIdToken(discovery, config, idToken, attempt.nonceHash);
 
 		if (attempt.purpose === "login") {
 			const identity = await findIdentity(env, issuer, subject);
@@ -85,6 +86,13 @@ export async function GET(request: Request) {
 		cookieHeaders.delete("Authorization");
 		const user = await getCurrentUser(env, new Request(request.url, { headers: cookieHeaders }));
 		if (!user || !attempt.userId || user.id !== attempt.userId) throw new Refused("session");
+		if (attempt.purpose === "step_up") {
+			const refusal = await checkReauthentication(env, { userId: user.id, issuer, subject, authTime, startedAt: attempt.createdAt });
+			if (refusal) throw new Refused(refusal);
+			const ticket = await createTicket(env, { userId: user.id, binding: attempt.binding, purpose: "step_up_ticket" });
+			// The cookie stays: the ticket is bound to it.
+			return appRedirect(env, request, stepUpDone(ticket, state));
+		}
 		if ((await linkIdentity(env, { userId: user.id, issuer, subject })) === "conflict") throw new Refused("conflict");
 		await bumpSecurityVersion(getDb(env), user.id);
 		await recordAuthActivity(env, { action: "auth.oidc_linked", userId: user.id, request });
@@ -96,6 +104,7 @@ export async function GET(request: Request) {
 		console.warn(`OIDC sign-in refused: ${reason}`);
 		const headers = new Headers();
 		removeOidcBinding(headers, request, attempt.binding);
+		if (attempt.purpose === "step_up") return appRedirect(env, request, stepUpFailed(reason, state), headers);
 		return appRedirect(env, request, withOidcReason(attempt.purpose === "link" ? LINK_FAILED : LOGIN_FAILED, reason), headers);
 	}
 }

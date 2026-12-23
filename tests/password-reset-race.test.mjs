@@ -9,7 +9,7 @@ const fixture = await loadFixture({
 		"@/db": "export function getDb(){return globalThis.resetRace.db}",
 		"@/lib/ids": "export function newId(prefix){return prefix+'-id'}",
 		"@/lib/auth/session": "export async function hashSessionToken(token){return 'hash-'+token} export async function deleteUserSessions(){globalThis.resetRace.sessions++}",
-		"@/lib/auth/password": "export const PASSWORDLESS_PASSWORD_HASH='!passkey-only'; export function hasPasswordHash(value){return !!value && value!=='!passkey-only'} export function hashPassword(value){return 'hashed-'+value}",
+		"@/lib/auth/password": "export const PASSWORDLESS_PASSWORD_HASH='!passkey-only'; export function hasPasswordHash(value){return !!value && value.startsWith('$2')} export function hashPassword(value){return 'hashed-'+value}",
 		"@/lib/auth/webauthn/grants": "export async function bumpSecurityVersion(){}",
 		"@/lib/branding/service": "export async function getBranding(){return {appName:'Test'}}",
 		"@/lib/email/system-mail": "export async function sendSystemEmail(){return true}",
@@ -25,9 +25,9 @@ after(() => { sqlite?.close(); delete globalThis.resetRace; fixture.dispose(); }
 function setup({ concurrent = "", used = false } = {}) {
 	sqlite?.close();
 	sqlite = installSqlite("resetRace", {
-		schema: `CREATE TABLE users (id TEXT PRIMARY KEY, password_hash TEXT NOT NULL, security_version INTEGER NOT NULL DEFAULT 0, totp_enabled INTEGER NOT NULL DEFAULT 0, require_second_factor INTEGER NOT NULL DEFAULT 0);
+		schema: `CREATE TABLE users (id TEXT PRIMARY KEY, password_hash TEXT NOT NULL, security_version INTEGER NOT NULL DEFAULT 0, totp_enabled INTEGER NOT NULL DEFAULT 0, require_second_factor INTEGER NOT NULL DEFAULT 0, passkey_count INTEGER NOT NULL DEFAULT 0);
 			CREATE TABLE password_reset_tokens (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL, used_at INTEGER);
-			INSERT INTO users VALUES ('user','$2b$12$old',3,0,1);
+			INSERT INTO users VALUES ('user','$2b$12$old',3,0,1,0);
 			INSERT INTO password_reset_tokens VALUES ('token','user','hash-token',${Math.floor(Date.now() / 1000) + 600},${used ? 1 : "NULL"});`,
 		beforeQuery: concurrentPasswordWrite(concurrent),
 		extra: { sessions: 0, audits: 0 },
@@ -55,6 +55,13 @@ test("a concurrent move to passkey-only cannot be reverted by a reset", async ()
 	assert.equal(user.password_hash, "!passkey-only");
 	assert.ok(sqlite.prepare("SELECT used_at FROM password_reset_tokens").get().used_at);
 	assert.equal(globalThis.resetRace.sessions, 0);
+});
+
+for (const marker of ["!passkey-only", "!sso-only"]) test(`a first password for an account with a passkey and no password (${marker}) also takes the passkey`, async () => {
+	setup();
+	sqlite.exec(`UPDATE users SET password_hash='${marker}', require_second_factor=0, passkey_count=1`);
+	assert.deepEqual(await reset(), { ok: true });
+	assert.equal(sqlite.prepare("SELECT require_second_factor AS r FROM users").get().r, 1);
 });
 
 test("a concurrent security-version bump rejects the stale reset snapshot", async () => {

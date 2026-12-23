@@ -12,6 +12,8 @@ export const OIDC_REASONS = [
 	"rate_limited",
 	"state",
 	"internal",
+	"stale_login",
+	"other_identity",
 ] as const;
 
 export type OidcReason = (typeof OIDC_REASONS)[number];
