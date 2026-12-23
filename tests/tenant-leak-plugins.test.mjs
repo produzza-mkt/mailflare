@@ -36,6 +36,7 @@ describe("tenant leak: import API and Authentik plugins", { skip: skipReason, ti
 		// Off before the job's first round, so that round already has something to do in A and nothing in B.
 		idp.a.active = false;
 		world = await bootWorld({
+			loopbackPorts: [idp.a, idp.b].map((one) => Number(new URL(one.url).port)),
 			configure: (cli) => {
 				for (const [key, id] of [["a", "alpha"], ["b", "beta"]]) {
 					cli(["config", "set", id, "MAILFLARE_IMPORT_API=1", `COWORKINC_OIDC_ISSUER=${ISSUER}`, `COWORKINC_OIDC_CLIENT_ID=client-${id}`, `COWORKINC_OIDC_CLIENT_SECRET=secret-${id}`, `AUTHENTIK_URL=${idp[key].url}`, `AUTHENTIK_API_TOKEN=token-${id}`]);

@@ -39,8 +39,11 @@ function dockerVolume(dataDir) {
 	}
 	return dockerVolumes.get(dataDir);
 }
-/** Inside the container, a loopback sink of the host is reached through host.docker.internal. */
-const toContainerArg = (arg) => (dockerImage ? arg.replace(/smtp:\/\/127\.0\.0\.1:/g, "smtp://host.docker.internal:") : arg);
+/**
+ * Inside the container, a loopback sink of the host is reached through host.docker.internal. AUTHENTIK_URL stays as it
+ * is, because the plugin takes plain http only on loopback: see `loopbackPorts` in bootWorld.
+ */
+const toContainerArg = (arg) => (dockerImage && !arg.startsWith("AUTHENTIK_URL=") ? arg.replace(/(smtp|http):\/\/127\.0\.0\.1:/g, "$1://host.docker.internal:") : arg);
 
 export const skipReason = !["1", "true", "yes"].includes((process.env.MAILFLARE_TENANT_LEAK ?? "").toLowerCase())
 	? "opt-in: MAILFLARE_TENANT_LEAK=1 node --test tests/tenant-leak-*.test.mjs (boots the built server three times)"
@@ -288,6 +291,12 @@ async function bootContainer({ dataDir, env, ports, certDir, tenancy, nodeArgs }
 		child: { exitCode: null, kill() {} },
 		log,
 		since: (mark) => log().slice(mark),
+		/** Makes 127.0.0.1:<port> inside the container reach the same port of the host. */
+		forwardLoopback(port) {
+			const code = `require("net").createServer((c)=>{const h=require("net").connect(${port},"host.docker.internal");c.pipe(h).pipe(c);c.on("error",()=>h.destroy());h.on("error",()=>c.destroy())}).listen(${port},"127.0.0.1")`;
+			const res = run(["exec", "-d", name, "node", "-e", code]);
+			if (res.status !== 0) throw new Error(`port forward failed: ${res.stderr}`);
+		},
 		async stop() {
 			if (stopped) return;
 			stopped = true;
@@ -503,7 +512,7 @@ async function seedTenant(server, tenant, { setupToken }) {
  * The whole world: a server, tenants A and B seeded with colliding data, and three messages in each tenant
  * (delivered over inbound SMTP, same subjects, so IMAP UIDs 1..3 exist in both).
  */
-export async function bootWorld({ extraEnv = {}, configure } = {}) {
+export async function bootWorld({ extraEnv = {}, configure, loopbackPorts = [] } = {}) {
 	const base = mkdtempSync(join(process.env.TENANT_LEAK_TMP ?? tmpdir(), "mailflare-tenant-leak-"));
 	const dataDir = join(base, "data");
 	mkdirSync(dataDir, { recursive: true });
@@ -515,6 +524,7 @@ export async function bootWorld({ extraEnv = {}, configure } = {}) {
 	}
 	if (configure) configure((args) => cli(dataDir, args));
 	const server = await bootServer({ dataDir, extraEnv });
+	for (const port of loopbackPorts) server.forwardLoopback?.(port);
 	const world = { server, base, dataDir, port: server.ports.http, cli: (args) => cli(dataDir, args) };
 	try {
 		world.a = await seedTenant(server, TENANTS.a, { setupToken: tokens.a });
