@@ -20,6 +20,9 @@ COPY src/lib/plugins/migration-sql.mjs ./src/lib/plugins/migration-sql.mjs
 # A mirror for plugin repositories (default: github.com), for builds that cannot reach GitHub.
 ARG MAILFLARE_PLUGIN_REPOSITORY_BASE
 ENV MAILFLARE_PLUGIN_REPOSITORY_BASE=$MAILFLARE_PLUGIN_REPOSITORY_BASE
+# Produzza: our own plugins are private repositories (docker build --secret id=github_token).
+COPY scripts/fetch-own-plugins.sh ./scripts/
+RUN --mount=type=secret,id=github_token sh scripts/fetch-own-plugins.sh
 RUN node scripts/fetch-plugins.mjs
 
 FROM deps AS build
