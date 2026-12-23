@@ -1,6 +1,8 @@
 {
 	"entry": "app-launcher",
 	"plugins": {
+		"app-imap": "1.0.0",
+		"app-import-api": "1.0.0",
 		"email-client": "1.0.0",
 		"app-launcher": "1.0.0",
 		"app-booking": "1.0.0",
@@ -9,8 +11,6 @@
 		"app-contacts": "1.0.0",
 		"app-drive": "1.0.0",
 		"app-email": "1.0.0",
-		"app-imap": "1.0.0",
-		"app-import-api": "1.0.0",
 		"calls-cloudflare": "1.0.0",
 		"db-d1": "1.0.0",
 		"db-libsql": "1.0.0",
