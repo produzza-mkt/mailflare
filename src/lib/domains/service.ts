@@ -24,6 +24,7 @@ import { findSendingSubdomain } from "@/lib/domains/sending-status";
 import { preflightDomain } from "@/lib/domains/preflight";
 import { assertNoRelatedDomain } from "@/lib/domains/adopt-zone";
 import { normalizeHostname } from "@/lib/domains/utils";
+import { claimMailDomain, releaseMailDomain } from "@/lib/tenancy";
 import { hasCloudflareCredentials } from "@/lib/runtime";
 import { createAuditLog } from "@/lib/mailboxes/audit";
 import { assertDomainRemovable, assertMxChangeAllowed, ForceDeleteConfirmError, forceCleanupMtaSts, type ForceCleanup, republishMtaStsAfterMxChange } from "@/lib/deliverability/mta-sts-guard";
@@ -60,6 +61,8 @@ export async function addDomainForUser(
 	if (claimedHostname && claimedHostname.userId !== userId) {
 		throw new Error("Domain is already registered");
 	}
+	// Multi-tenancy: only a domain the operator assigned to this tenant (no-op otherwise).
+	claimMailDomain(normalizedHostname);
 	// A re-add provisions the zone again (MX records, Email Routing, receiving provider), so it is an MX change like any other.
 	if (claimedHostname) await assertMxChangeAllowed(env, claimedHostname);
 	else await assertNoRelatedDomain(db, userId, normalizedHostname);
@@ -264,6 +267,7 @@ export async function removeDomainForUser(
 	}
 
 	await db.delete(domains).where(eq(domains.id, domainId));
+	releaseMailDomain(domain.hostname);
 	return cleanup;
 }
 

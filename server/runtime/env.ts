@@ -10,24 +10,30 @@ import { RealtimeHubRegistry } from "./realtime";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite-database";
 import type { NodeRuntime } from "./types";
 
-function optional(name: string): string | undefined {
-	const value = process.env[name]?.trim();
-	return value || undefined;
-}
+export type NodeRuntimeOptions = {
+	/** Where the variables below are read from: `process.env`, or one tenant's own values (server/tenancy). */
+	source?: Record<string, string | undefined>;
+	/** The data directory, in place of the DATA_DIR variable. */
+	dataDir?: string;
+	/** More values for the env object, for names this file does not list (the variables of plugins, per tenant). */
+	extra?: Record<string, string>;
+};
 
 /**
  * Assemble a `CloudflareEnv` for the Node runtime from environment variables
  * and local resources. Everything the app reaches through `getEnv()` is here,
  * so application code does not know which platform it runs on.
  */
-export function createNodeRuntime(): NodeRuntime {
-	const dataDir = resolve(optional("DATA_DIR") ?? "./data");
+export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime {
+	const source = options.source ?? process.env;
+	const optional = (name: string): string | undefined => source[name]?.trim() || undefined;
+	const dataDir = options.dataDir ?? resolve(optional("DATA_DIR") ?? "./data");
 	mkdirSync(join(dataDir, "blobs"), { recursive: true });
 
 	// DATABASE_URL moves the data to PostgreSQL, MySQL or libSQL; otherwise it lives in a local SQLite file.
 	const database = getDatabaseConfig({}).driver === "d1" ? openSqliteDatabase(join(dataDir, "mailflare.sqlite")) : undefined;
 	const bucket = openFileBucket(join(dataDir, "blobs"));
-	const mailer = openMailer(mailerConfigFromEnv());
+	const mailer = openMailer(mailerConfigFromEnv(source));
 	// Jobs survive a restart in a file of their own, apart from the app database.
 	const queueStore = openQueueStore(dataDir, { secretKey: optional("MCP_ENCRYPTION_KEY") });
 	const inboundQueue = openQueue("mailflare-inbound", queueStore);
@@ -37,6 +43,7 @@ export function createNodeRuntime(): NodeRuntime {
 	const publicDir = resolve(optional("PUBLIC_DIR") ?? "./public");
 
 	const env = {
+		...options.extra,
 		DB: database,
 		BUCKET: bucket,
 		EMAIL: mailer,
@@ -130,6 +137,7 @@ export function createNodeRuntime(): NodeRuntime {
 		inboundQueue: inboundQueue as unknown as InProcessQueue,
 		outboundQueue: outboundQueue as unknown as InProcessQueue,
 		agentQueue: agentQueue as unknown as InProcessQueue,
+		queueStore,
 		realtime,
 	};
 }

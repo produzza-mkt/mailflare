@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
+import { refuseInTenancy } from "@/lib/tenancy";
 import { saveAutoUpdateSettings } from "@/lib/update/auto-update";
 import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
 import { authorizeAdminRequest } from "./utils";
 
 export async function PATCH(request: Request) {
+	const refused = refuseInTenancy();
+	if (refused) return refused;
 	const authorization = await authorizeAdminRequest(request);
 	if ("error" in authorization) return authorization.error;
 	if (!hasValidSessionMutationOrigin(request)) {

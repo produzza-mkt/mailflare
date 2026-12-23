@@ -10,6 +10,7 @@ import { domains } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { verifySmtpAuthentication } from "./smtp-auth";
 import type { Mailer } from "./mailer";
+import type { InboundTenantResolver } from "../tenancy/mail-scope";
 
 const MAX_CLIENTS = 100;
 const MAX_CONNECTIONS_PER_IP = 10;
@@ -24,15 +25,37 @@ const UNTRUSTED_HEADERS = ["authentication-results", "received-spf", "arc-authen
  * One inbound connection per message; each envelope recipient is handed to
  * the same intake the Cloudflare handler uses. A recipient a reject rule
  * blocks gets a 550 at RCPT TO, so the sender sees the routing rule's reason.
+ *
+ * With multi-tenancy on, `tenantFor` routes each recipient by its domain: the recipient's checks, intake and forwards
+ * run in that tenant's context with its env and mailer. One transaction carries recipients of one tenant only: DATA
+ * has a single reply for all of them, so a second tenant's refusal (550) or failure (451) would be reported for the
+ * first tenant's stored copy too, and the sender's retry would store it twice. Recipients of another tenant get
+ * `452 4.5.3` at RCPT, which every MTA treats as "send these again in another transaction" (RFC 5321 4.5.3.1.10).
  */
+const UNKNOWN_TENANT = Symbol("unknown tenant");
+const UNAVAILABLE_TENANT = Symbol("unavailable tenant");
+/** A recipient of another tenant than the one this transaction already has recipients of. */
+const OTHER_TENANT = Symbol("other tenant");
+type RecipientVerdict = string | null | typeof UNKNOWN_TENANT | typeof UNAVAILABLE_TENANT | typeof OTHER_TENANT;
+
 export function startSmtpListener(
 	env: CloudflareEnv,
-	mailer: Mailer,
-	options: { port: number; host?: string; maxSize: number; hostname?: string; tls: { keyPath: string; certPath: string } | null },
+	mailer: Mailer | null,
+	options: { port: number; host?: string; maxSize: number; hostname?: string; tls: { keyPath: string; certPath: string } | null; tenantFor?: InboundTenantResolver },
 ) {
+	/** Runs one recipient's work with the env and mailer it belongs to; UNKNOWN_TENANT when its domain belongs to no tenant, UNAVAILABLE_TENANT when its tenant cannot take mail now. */
+	const forRecipient = async <T>(address: string, work: (env: CloudflareEnv, mailer: Mailer) => Promise<T>): Promise<T | typeof UNKNOWN_TENANT | typeof UNAVAILABLE_TENANT> => {
+		if (!options.tenantFor) return work(env, mailer!);
+		const scope = await options.tenantFor(address);
+		if (scope === "unknown") return UNKNOWN_TENANT;
+		if (scope === "unavailable") return UNAVAILABLE_TENANT;
+		return scope.run(() => work(scope.env, scope.mailer));
+	};
 	// STARTTLS is only offered with a real certificate; smtp-server's built-in
 	// one has a public private key, and advertising it would mislead senders.
 	const connectionsByIp = new Map<string, number>();
+	/** Multi-tenancy: the tenant of the first recipient accepted in a transaction (smtp-server starts a new envelope object per transaction). */
+	const transactionTenant = new WeakMap<object, string>();
 	// Only sessions that were admitted are counted, so rejected ones cannot decrement on close.
 	const admittedSessions = new Set<string>();
 	const server = new SMTPServer({
@@ -63,8 +86,27 @@ export function startSmtpListener(
 				return;
 			}
 			const from = session.envelope.mailFrom ? session.envelope.mailFrom.address : "";
-			recipientRejectReason(env, from, address.address).then(
-				(reason) => callback(reason ? Object.assign(new Error(reason), { responseCode: 550 }) : undefined),
+			const envelope = session.envelope as object;
+			let tenantKey: string | null = null;
+			const check: Promise<RecipientVerdict> = options.tenantFor
+				? options.tenantFor(address.address).then<RecipientVerdict>((scope) => {
+					if (scope === "unknown") return UNKNOWN_TENANT;
+					if (scope === "unavailable") return UNAVAILABLE_TENANT;
+					const pinned = transactionTenant.get(envelope);
+					if (pinned !== undefined && pinned !== scope.key) return OTHER_TENANT;
+					tenantKey = scope.key;
+					return scope.run(() => recipientRejectReason(scope.env, from, address.address));
+				})
+				: recipientRejectReason(env, from, address.address);
+			check.then(
+				(reason) => {
+					if (reason === OTHER_TENANT) return callback(Object.assign(new Error("4.5.3 Too many recipients for this transaction, send the others separately"), { responseCode: 452 }));
+					if (!reason && tenantKey !== null && !transactionTenant.has(envelope)) transactionTenant.set(envelope, tenantKey);
+					if (reason === UNAVAILABLE_TENANT) return callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
+					// An unknown domain in tenancy mode is refused exactly like one this install does not have.
+					if (reason === UNKNOWN_TENANT) return callback(Object.assign(new Error("Relay access denied"), { responseCode: 550 }));
+					callback(reason ? Object.assign(new Error(reason), { responseCode: 550 }) : undefined);
+				},
 				(error) => {
 					console.error("SMTP recipient lookup failed", error);
 					callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
@@ -120,20 +162,20 @@ export function startSmtpListener(
 				const stored = stripProviderTrace(raw);
 				let rejectReason: string | null = null;
 				for (const recipient of session.envelope.rcptTo) {
-					const result = await intakeIncomingMail(
-						env,
+					const result = await forRecipient(recipient.address, (recipientEnv, recipientMailer) => intakeIncomingMail(
+						recipientEnv,
 						{ from, to: recipient.address, raw: toArrayBuffer(stored), headers, senderIp, verdicts },
 						{
 							reject: (reason) => {
 								rejectReason = reason;
 							},
-							forward: async (destination, extra) => mailer.sendRaw(from, destination, prependHeaders(raw, extra)),
+							forward: async (destination, extra) => recipientMailer.sendRaw(from, destination, prependHeaders(raw, extra)),
 						},
-					).catch((error) => {
+					)).catch((error) => {
 						console.error(`SMTP intake failed for ${recipient.address}`, error);
 						return null;
 					});
-					if (!result) {
+					if (!result || result === UNKNOWN_TENANT || result === UNAVAILABLE_TENANT) {
 						callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
 						return;
 					}

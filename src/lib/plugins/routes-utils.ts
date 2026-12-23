@@ -1,4 +1,5 @@
 import type { PluginRoute } from "@mailflare/plugin-sdk";
+import { TenantMap } from "@/lib/tenancy";
 
 export type RouteMatch = { route: PluginRoute; params: Record<string, string> };
 
@@ -28,7 +29,7 @@ const MAX_TRACKED_KEYS = 10_000;
 
 /** A fixed-window counter held per process or isolate: enough to blunt floods on public plugin routes. */
 export function createRateLimiter(now: () => number = Date.now) {
-	const windows = new Map<string, { start: number; count: number }>();
+	const windows = new TenantMap<string, { start: number; count: number }>();
 	return (key: string, limit: number): boolean => {
 		const time = now();
 		const entry = windows.get(key);

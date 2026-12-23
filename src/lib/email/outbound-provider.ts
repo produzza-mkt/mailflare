@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { domains } from "@/db/schema";
 import { getEmailAddress } from "@/lib/email/address";
+import { tenantOwnsMailDomain } from "@/lib/tenancy";
 import { findMailConnector, mailConnector, MissingConnectorError } from "@/lib/mail-connectors/registry";
 import type { OutboundProviderConfig, OutboundProviderMessage } from "@/lib/email/outbound-provider-types";
 
@@ -17,6 +18,7 @@ export async function getOutboundProviderConfig(env: CloudflareEnv, fromAddress:
 	if (!domain || domain.provider === "none") {
 		throw new Error(`Sending is not set up for ${hostname ?? "this domain"}. Choose a sending provider on the Domains page.`);
 	}
+	if (hostname && !tenantOwnsMailDomain(hostname)) throw new Error(`Sending is not set up for ${hostname}: the domain is not assigned to this install.`);
 	const { connector, host } = mailConnector(env, domain.provider);
 	return { provider: domain.provider, config: await connector.configure(host) };
 }

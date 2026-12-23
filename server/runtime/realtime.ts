@@ -13,9 +13,20 @@ export class RealtimeHubRegistry {
 	private readonly sockets = new Map<string, Set<WebSocket>>();
 	private readonly sessionIds = new WeakMap<WebSocket, string>();
 	private env: CloudflareEnv | null = null;
+	private run: <T>(fn: () => T) => T = (fn) => fn();
 
 	bindEnv(env: CloudflareEnv) {
 		this.env = env;
+	}
+
+	/** Multi-tenancy: socket events fire outside any request, so what they start is run through the tenant's context. */
+	bindRunner(run: <T>(fn: () => T) => T) {
+		this.run = run;
+	}
+
+	/** Closes every open socket (a tenant that was suspended, deleted or reopened). */
+	closeAll(code: number, reason: string) {
+		for (const set of [...this.sockets.values()]) for (const socket of [...set]) socket.close(code, reason);
 	}
 
 	attach(userId: string, socket: WebSocket, sessionId: string) {
@@ -29,14 +40,14 @@ export class RealtimeHubRegistry {
 				socket.send("pong");
 				return;
 			}
-			void (async () => {
+			void this.run(async () => {
 				const ping = parseRevisionPing(message);
 				if (!ping || !this.env) return;
 				if ((await this.liveSockets(userId, [socket])).length === 0) return;
 				const revision = await getUserMailRevision(this.env, userId);
 				const notification: RevisionNotification = { type: "revision", revision, changed: ping.revision !== null && ping.revision !== revision };
 				socket.send(JSON.stringify(notification));
-			})().catch(() => socket.close(1011, "Revision lookup failed"));
+			}).catch(() => socket.close(1011, "Revision lookup failed"));
 		});
 		// ws emits "error" for malformed frames; without a listener it is thrown.
 		socket.on("error", () => socket.terminate());
