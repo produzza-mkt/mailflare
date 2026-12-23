@@ -154,12 +154,15 @@ async function main() {
 
 	const shutdown = () => {
 		stopScheduler();
-		void stopPluginListeners();
-		runtime.inboundQueue.stop();
-		runtime.outboundQueue.stop();
-		runtime.agentQueue.stop();
-		server.close(() => process.exit(0));
-		setTimeout(() => process.exit(0), 5000).unref();
+		// Jobs already running get to finish; the others stay in queue.sqlite for the next start.
+		void Promise.allSettled([
+			stopPluginListeners(),
+			runtime.inboundQueue.stop(),
+			runtime.outboundQueue.stop(),
+			runtime.agentQueue.stop(),
+			new Promise((resolve) => server.close(resolve)),
+		]).then(() => process.exit(0));
+		setTimeout(() => process.exit(0), 8000).unref();
 	};
 	process.on("SIGTERM", shutdown);
 	process.on("SIGINT", shutdown);

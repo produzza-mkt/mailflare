@@ -5,7 +5,7 @@ import { withStorage } from "@/lib/storage";
 import { openFileBucket } from "./file-bucket";
 import { mailerConfigFromEnv, openMailer, type Mailer } from "./mailer";
 import { openAssets, openRateLimiter } from "./misc";
-import { openQueue, type InProcessQueue } from "./queue";
+import { openQueue, openQueueStore, type InProcessQueue } from "./queue";
 import { RealtimeHubRegistry } from "./realtime";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite-database";
 import type { NodeRuntime } from "./types";
@@ -28,9 +28,11 @@ export function createNodeRuntime(): NodeRuntime {
 	const database = getDatabaseConfig({}).driver === "d1" ? openSqliteDatabase(join(dataDir, "mailflare.sqlite")) : undefined;
 	const bucket = openFileBucket(join(dataDir, "blobs"));
 	const mailer = openMailer(mailerConfigFromEnv());
-	const inboundQueue = openQueue("mailflare-inbound");
-	const outboundQueue = openQueue("mailflare-outbound");
-	const agentQueue = openQueue("mailflare-agent");
+	// Jobs survive a restart in a file of their own, apart from the app database.
+	const queueStore = openQueueStore(dataDir, { secretKey: optional("MCP_ENCRYPTION_KEY") });
+	const inboundQueue = openQueue("mailflare-inbound", queueStore);
+	const outboundQueue = openQueue("mailflare-outbound", queueStore);
+	const agentQueue = openQueue("mailflare-agent", queueStore);
 	const realtime = new RealtimeHubRegistry();
 	const publicDir = resolve(optional("PUBLIC_DIR") ?? "./public");
 

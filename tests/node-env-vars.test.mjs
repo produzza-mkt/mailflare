@@ -38,6 +38,7 @@ test("the Node runtime env carries the documented variables, including the signe
 	const runtime = app.createNodeRuntime();
 	t.after(() => {
 		for (const queue of [runtime.inboundQueue, runtime.outboundQueue, runtime.agentQueue]) queue.stop();
+		runtime.inboundQueue.store.close();
 		runtime.database?.db.close();
 		for (const key of Object.keys(forwarded)) delete process.env[key];
 		Object.assign(process.env, saved);
