@@ -1,3 +1,5 @@
+"use client";
+
 import { useSyncExternalStore } from "react";
 
 // A modal that owns a full-size layer (the settings modal) registers it here. Any dialog opened
