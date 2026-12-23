@@ -125,7 +125,7 @@ test("an extension can migrate its own tables from a numbered file without a cor
 		assert.deepEqual(shape(sqlite, tables), []);
 		sqlite.prepare("UPDATE plugin_states SET enabled = 1 WHERE plugin_id = ?").run(id);
 		assert.deepEqual(await lib.applyPluginMigrations(db, "sqlite", options), [`plugin:${id}/0001_notes`]);
-		assert.equal(shape(sqlite, tables)[0].name, tables[0]);
+		assert.match(shape(sqlite, tables)[0], /^table extension_notes: /);
 		assert.deepEqual(await lib.applyPluginMigrations(db, "sqlite", options), []);
 	} finally {
 		sqlite.close();
