@@ -18,7 +18,7 @@ import { processPluginJob } from "@/lib/plugins/host";
 import { applyPluginMigrations } from "@/lib/plugins/migrations";
 import { isImportJobMessage, isInboundQueueMessage, isPluginJobMessage, isWebhookRetryMessage } from "../worker-utils";
 import { createNodeRuntime } from "./runtime/env";
-import { resolveMaxHeaderSize } from "./runtime/http-options";
+import { KEEP_ALIVE_TIMEOUT_MS, resolveMaxHeaderSize } from "./runtime/http-options";
 import { isRealtimeOriginAllowed } from "./runtime/realtime-origin";
 import { serveFetch } from "./runtime/fetch-adapter";
 import { installPublicFetch } from "./runtime/public-fetch";
@@ -138,6 +138,7 @@ async function main() {
 		if (tenancy) void tenancy.http(request, response, (opened) => serve(request, response, opened.runtime.env));
 		else serve(request, response, env);
 	});
+	server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
 
 	const wss = new WebSocketServer({ noServer: true });
 	const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer, env: CloudflareEnv, realtime: NodeRuntime["realtime"]) => {
