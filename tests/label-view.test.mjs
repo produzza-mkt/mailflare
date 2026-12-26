@@ -74,8 +74,12 @@ test("mail filed in a folder by IMAP shows under that label, and removing the la
 	const context = { params: Promise.resolve({ messageId: "other" }) };
 	const before = await m.labels(request("/api/messages/other/labels"), context);
 	assert.equal((await before.json()).labels.some((label) => label.id === "Y"), true);
+	const changes = () => db.prepare("SELECT count(*) AS n FROM jmap_changes WHERE object_id = 'other'").get().n;
+	const changesBefore = changes();
 	const removed = await m.setLabel(request("/api/messages/other/labels", { method: "PUT", body: { labelId: "Y", applied: false } }), context);
 	assert.equal((await removed.json()).labels.some((label) => label.id === "Y"), false);
+	// IMAP and JMAP clients learn about the move from the change log.
+	assert.ok(changes() > changesBefore);
 	assert.deepEqual(await ids(listUrl("Y")), ["filed"]);
 	assert.equal((await ids(inbox)).includes("other"), true);
 });
