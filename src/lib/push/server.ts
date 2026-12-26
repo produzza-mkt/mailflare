@@ -237,7 +237,8 @@ async function sendSubscriptionPush(
 			"Content-Encoding": "aes128gcm",
 			"Content-Type": "application/octet-stream",
 			TTL: "86400",
-			Urgency: "normal",
+			// Android holds "normal" pushes back while the screen is off.
+			Urgency: "high",
 		},
 		body: toArrayBuffer(body),
 	});
