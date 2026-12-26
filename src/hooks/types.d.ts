@@ -120,6 +120,8 @@ export type MailboxCount = {
 	total: number;
 	unread: number;
 	inbox: number;
+	/** Unread in this mailbox's Inbox; `unread` spans every folder, trash included. */
+	inboxUnread: number;
 };
 
 export type MessageCounts = {

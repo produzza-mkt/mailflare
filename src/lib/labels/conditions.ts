@@ -1,4 +1,4 @@
-import { inArray, sql } from "drizzle-orm";
+import { and, inArray, notInArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { conversationLabels, folders, messages } from "@/db/schema";
 
@@ -20,6 +20,16 @@ export function labelledMessages(columns: SQL, labelFilter?: SQL, union: SQL = s
 const conversationHasLabel = (labelFilter: SQL): SQL => inArray(messages.id, sql`(${labelledMessages(sql`${messages.id}`, labelFilter)})`);
 
 export const hasLabelId = (labelId: string) => conversationHasLabel(sql`${conversationLabels.folderId} = ${labelId}`);
+
+/**
+ * What a label shows: all mail that carries it, wherever it is filed, except what was thrown out or never sent. The
+ * list, the reader's arrows and the sidebar badge share this, so the badge never counts mail the list hides.
+ */
+export const LABEL_HIDDEN_STATUSES = ["trash", "spam", "draft", "template"];
+
+export const inLabelView = () => notInArray(messages.status, LABEL_HIDDEN_STATUSES);
+
+export const labelViewCondition = (labelId: string): SQL => and(hasLabelId(labelId), inLabelView())!;
 
 /** `label:name` in search: names match without regard to case. */
 export const hasLabelNamed = (name: string) =>
