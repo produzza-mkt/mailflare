@@ -1,11 +1,11 @@
-import { and, asc, count, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { conversationLabels, folders, messages } from "@/db/schema";
 import { isMissingTableError } from "@/lib/database-errors";
 import { newId } from "@/lib/ids";
 import { selectInBatches } from "@/lib/db-params";
-import { labelledMessages } from "./conditions";
+import { inLabelView, labelledMessages } from "./conditions";
 import type { NoteConversation } from "@/lib/notes/types";
 import type { LabelChip } from "./types";
 
@@ -102,32 +102,23 @@ export async function labelsForRows(
 	return result;
 }
 
-/** Unread and total inbox messages carrying each label, for the sidebar badges. */
-export async function countInboxLabels(db: AppDatabase, scope: SQL): Promise<Record<string, { total: number; unread: number }>> {
+/** Unread and total messages each label lists, for the sidebar badges. */
+export async function countLabels(db: AppDatabase, scope: SQL): Promise<Record<string, { total: number; unread: number }>> {
 	const counts: Record<string, { total: number; unread: number }> = {};
 	try {
 		// UNION drops a message matched both by its thread id and by its own id.
 		const pairs = labelledMessages(sql`${conversationLabels.folderId} AS label_id, ${messages.id} AS message_id`, undefined, sql`UNION`);
 		const rows = await db
-			.select({ folderId: sql<string>`labelled.label_id`, read: messages.read, total: count() })
+			.select({ folderId: sql<string>`labelled.label_id`, unread: sql<number>`sum(case when ${messages.direction} = 'inbound' and not ${messages.read} then 1 else 0 end)`, total: count() })
 			.from(sql`(${pairs}) AS labelled`)
 			.crossJoin(messages)
 			.where(and(
 				eq(messages.id, sql`labelled.message_id`),
 				scope,
-				eq(messages.direction, "inbound"),
-				eq(messages.status, "received"),
-				isNull(messages.folderId),
-				or(isNull(messages.snoozedUntil), lte(messages.snoozedUntil, new Date())),
+				inLabelView(),
 			))
-			.groupBy(sql`labelled.label_id`, messages.read);
-		for (const row of rows) {
-			const entry = counts[row.folderId] ?? { total: 0, unread: 0 };
-			const weight = Number(row.total) || 0;
-			entry.total += weight;
-			if (!row.read) entry.unread += weight;
-			counts[row.folderId] = entry;
-		}
+			.groupBy(sql`labelled.label_id`);
+		for (const row of rows) counts[row.folderId] = { total: Number(row.total) || 0, unread: Number(row.unread) || 0 };
 	} catch (error) {
 		if (isMissingTableError(error)) return counts;
 		throw error;

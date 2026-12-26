@@ -301,7 +301,7 @@ export async function sendPushContent(
 	const notificationPayload = JSON.stringify({
 		...content,
 		icon: "/icon-192.png",
-		badge: "/icon-96.png",
+		badge: "/badge-96.png",
 	});
 
 	await Promise.allSettled(
