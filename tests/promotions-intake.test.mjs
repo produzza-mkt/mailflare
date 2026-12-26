@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createECDH, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
@@ -61,7 +62,7 @@ async function fixture(t) {
 	// Realtime hub stand-in: every body POSTed to a user's hub, in order.
 	const sent = [];
 	env.REALTIME = { getByName: (user) => ({ fetch: async (_url, init) => { sent.push({ user, body: JSON.parse(init.body) }); return new Response(null, { status: 204 }); } }) };
-	return { deliver, raw: database.db, sent };
+	return { deliver, env, raw: database.db, sent };
 }
 
 test("intake stores the category and sender address of bulk mail", async (t) => {
@@ -132,4 +133,26 @@ test("the message.inbound webhook carries the category", async (t) => {
 	await deliver("Friend <f@x.test>");
 	const payloads = raw.prepare("SELECT payload FROM webhook_deliveries ORDER BY rowid").all().map((row) => JSON.parse(row.payload).data);
 	assert.deepEqual(payloads.map((data) => data.category), ["promotions", null]);
+});
+
+test("a promotion never becomes a push, in any mode; other mail is sent at once to the subscribed device", async (t) => {
+	const { deliver, raw, env } = await fixture(t);
+	const quiet = console.info; console.info = () => {};
+	const realFetch = globalThis.fetch;
+	const pushed = [];
+	globalThis.fetch = async (url, init) => { if (String(url).includes("fcm.")) pushed.push({ url: String(url), urgency: new Headers(init.headers).get("urgency") }); return new Response(null, { status: 201 }); };
+	t.after(() => { console.info = quiet; globalThis.fetch = realFetch; });
+	const keyPair = () => { const pair = createECDH("prime256v1"); pair.generateKeys(); return pair; };
+	const vapid = keyPair();
+	Object.assign(env, { VAPID_PUBLIC_KEY: vapid.getPublicKey("base64url"), VAPID_PRIVATE_KEY: vapid.getPrivateKey("base64url"), VAPID_SUBJECT: "https://one.test" });
+	const later = Math.floor(Date.now() / 1000) + 3600;
+	raw.exec(`INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES ('phone', 'admin', 'hash', ${later}, 1)`);
+	raw.prepare("INSERT INTO push_subscriptions (id, user_id, session_id, endpoint, p256dh, auth, created_at, updated_at) VALUES ('s', 'admin', 'phone', 'https://fcm.googleapis.com/fcm/send/x', ?, ?, 1, 1)")
+		.run(keyPair().getPublicKey("base64url"), randomBytes(16).toString("base64url"));
+	await deliver("News <n@acme.com>", PROMO);
+	raw.exec("INSERT INTO mailbox_promotion_settings (mailbox_id, mode, updated_at) VALUES ('box', 'show', 1)");
+	await deliver("News <n@acme.com>", PROMO);
+	assert.deepEqual(pushed, []);
+	await deliver("Friend <f@x.test>");
+	assert.deepEqual(pushed, [{ url: "https://fcm.googleapis.com/fcm/send/x", urgency: "high" }]);
 });
