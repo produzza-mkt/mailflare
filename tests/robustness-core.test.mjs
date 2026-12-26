@@ -6,6 +6,7 @@ import { memoryBucket } from "./helpers/memory-bucket.mjs";
 const { app, newDatabase } = await loadApp("robustness-core", `
 	export { issueRecoveryCodes, consumeRecoveryCode } from "./src/lib/auth/recovery-codes.ts";
 	export { confirmMfaEnrollment } from "./src/lib/auth/mfa.ts";
+	export { deadLetterInboundMail } from "./src/lib/email/dead-letter.ts";
 	export { getSuppressionMode } from "./src/lib/deliverability/suppression.ts";
 	export { exportDatabaseRecords, restoreDatabaseRecords } from "./src/lib/backups/export.ts";
 	export { dispatchWebhooks, processWebhookRetry, runDelivery } from "./src/lib/email/webhooks.ts";
@@ -115,4 +116,12 @@ test("without the queue the webhook is posted at once", async (t) => {
 	await app.dispatchWebhooks(env, "u", "message.inbound", { messageId: "m" });
 	assert.equal(posted.length, 1);
 	assert.equal(delivery().status, "delivered");
+});
+
+test("mail set aside keeps its bytes under dead/", async () => {
+	const bucket = memoryBucket();
+	await bucket.put("inbound/2026/a.eml", new TextEncoder().encode("Subject: Oi\r\n\r\nTexto"));
+	const key = await app.deadLetterInboundMail({ BUCKET: bucket }, { rawR2Key: "inbound/2026/a.eml", from: "a@x.test", to: "b@y.test" }, new Error("database is locked"));
+	assert.match(key, /^dead\//);
+	assert.equal(new TextDecoder().decode(await (await bucket.get(key)).arrayBuffer()), "Subject: Oi\r\n\r\nTexto");
 });
