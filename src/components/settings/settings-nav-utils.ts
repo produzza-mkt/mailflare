@@ -32,7 +32,7 @@ export const settingsNavSections: SettingsNavSection[] = [
 			},
 			{
 				href: "/settings/credentials",
-				searchPrefixes: ["settingsPage.security.", "settings.password.", "signIn.", "passkey.", "twoStep.", "mfa.", "devices.", "apiKeys.", "appPasswords.", "settingsPage.appPasswords.", "emailClients.", "mcp."],
+				searchPrefixes: ["settingsPage.security.", "settings.password.", "signIn.", "passkey.", "twoStep.", "mfa.", "devices.", "phoneLink.", "apiKeys.", "appPasswords.", "settingsPage.appPasswords.", "emailClients.", "mcp."],
 				labelKey: "settings.nav.credentials",
 				children: [
 					{ id: "password", labelKey: "settings.nav.password" },
