@@ -69,7 +69,7 @@ export function collectionProperties(area: Area, ctx: DavContext): Property[] {
 	const calendar = area === "calendars";
 	const props: Property[] = [
 		{ ns: NS.dav, name: "resourcetype", value: () => collection(calendar ? el(NS.caldav, "calendar") : el(NS.carddav, "addressbook")) },
-		{ ns: NS.dav, name: "displayname", value: async () => el(NS.dav, "displayname", escapeXml((await settings())?.displayName || (calendar ? "Mailflare" : "Contacts"))) },
+		{ ns: NS.dav, name: "displayname", value: async () => el(NS.dav, "displayname", escapeXml((await settings())?.displayName || (calendar ? "Calendar" : "Contacts"))) },
 		{ ns: NS.dav, name: "owner", value: () => el(NS.dav, "owner", href(principal)) },
 		{ ns: NS.dav, name: "current-user-principal", value: () => el(NS.dav, "current-user-principal", href(principal)) },
 		{ ns: NS.dav, name: "current-user-privilege-set", value: privilegeSet },

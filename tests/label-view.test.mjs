@@ -6,6 +6,7 @@ const m = await loadRoutes("label-view", `
 	export { GET as list } from "./packages/plugin-app-email/src/routes/messages/route.ts";
 	export { GET as counts } from "./packages/plugin-app-email/src/routes/messages/counts/route.ts";
 	export { GET as navigation } from "./packages/plugin-app-email/src/routes/messages/navigation/route.ts";
+	export { GET as labels, PUT as setLabel } from "./packages/plugin-app-email/src/routes/messages/[messageId]/labels/route.ts";
 	export { getMessageQueryParams } from "./src/hooks/utils.ts";
 	export { getListMembershipContext, messageMatchesFolder } from "./src/lib/messages/list-membership.ts";
 	export { buildFolderTree, folderTreeUnread, folderTreeHas } from "./src/lib/folders/tree.ts";
@@ -49,6 +50,38 @@ test("a label lists everything that carries it except spam and trash, and the ba
 	}
 	assert.equal(counts.customFolders.X.unread, 4);
 	assert.equal(counts.customFolders.Y.unread, 1);
+});
+
+// IMAP, JMAP and the move action write only messages.folder_id, with no label row.
+test("mail filed in a folder by IMAP shows under that label, and removing the label returns it to the Inbox", async (t) => {
+	await fixture(t);
+	const db = globalThis.__mailflareNodeEnv.DB.db;
+	db.exec(`UPDATE messages SET folder_id = 'Y', thread_id = 'th' WHERE id = 'other'; UPDATE messages SET thread_id = 'th' WHERE id = 'inbox'`);
+	const ids = async (url) => (await call(m.list, request(url))).body.messages.map((row) => row.id).sort();
+	const inbox = `/api/messages?${m.getMessageQueryParams("inbox", "a", {})}`;
+	const countY = async () => (await call(m.counts, request("/api/messages/counts?mailboxId=a"))).body.counts.customFolders.Y;
+
+	assert.deepEqual(await ids(listUrl("Y")), ["filed", "other"]);
+	assert.equal((await countY()).total, 2);
+	assert.equal((await countY()).unread, 2);
+	assert.deepEqual(await ids("/api/messages?mailboxId=a&q=label:reports"), ["filed", "other"]);
+	// Only the moved message is filed: the rest of its thread stays in the Inbox.
+	assert.equal((await ids(inbox)).includes("other"), false);
+	assert.equal((await ids(inbox)).includes("inbox"), true);
+	const { body } = await call(m.list, request(listUrl("Y")));
+	assert.deepEqual(body.messages.find((row) => row.id === "other").labels.map((label) => label.id), ["Y"]);
+
+	const context = { params: Promise.resolve({ messageId: "other" }) };
+	const before = await m.labels(request("/api/messages/other/labels"), context);
+	assert.equal((await before.json()).labels.some((label) => label.id === "Y"), true);
+	const changes = () => db.prepare("SELECT count(*) AS n FROM jmap_changes WHERE object_id = 'other'").get().n;
+	const changesBefore = changes();
+	const removed = await m.setLabel(request("/api/messages/other/labels", { method: "PUT", body: { labelId: "Y", applied: false } }), context);
+	assert.equal((await removed.json()).labels.some((label) => label.id === "Y"), false);
+	// IMAP and JMAP clients learn about the move from the change log.
+	assert.ok(changes() > changesBefore);
+	assert.deepEqual(await ids(listUrl("Y")), ["filed"]);
+	assert.equal((await ids(inbox)).includes("other"), true);
 });
 
 test("the read filter of a label never lists a conversation that still has unread mail", async (t) => {

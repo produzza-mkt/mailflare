@@ -120,7 +120,7 @@ test("the calendar collection carries the properties clients ask for", async (t)
 	assert.equal(response.status, 207);
 	const text = await response.text();
 	assert.match(text, /<D:resourcetype><D:collection\/><C:calendar\/><\/D:resourcetype>/);
-	assert.match(text, /<D:displayname>Mailflare<\/D:displayname>/);
+	assert.match(text, /<D:displayname>Calendar<\/D:displayname>/);
 	assert.match(text, /<C:supported-calendar-component-set><C:comp name="VEVENT"\/><\/C:supported-calendar-component-set>/);
 	assert.match(text, /<C:max-resource-size>1048576<\/C:max-resource-size>/);
 	assert.match(text, /<C:min-date-time>19000101T000000Z<\/C:min-date-time><C:max-date-time>22000101T000000Z<\/C:max-date-time>/);
