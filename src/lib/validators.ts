@@ -165,6 +165,7 @@ export const stepUpActionSchema = z.enum([
 	"routing.forward",
 	"webhook.change",
 	"app_password.create",
+	"phone_link.create",
 	"api_key.create",
 	"mcp_key.approve_own_sends",
 	"oidc.link",
@@ -182,6 +183,11 @@ export const appPasswordCreateSchema = z.object({
 	mailboxIds: z.array(z.string().min(1).max(191)).max(30),
 	stepUpToken: z.string().min(8).max(200).optional(),
 });
+
+export const phoneLinkCreateSchema = z.object({ stepUpToken: z.string().min(8).max(200).optional() });
+
+/** Without `confirm` the link is only looked at, so the page can name the account before signing in. */
+export const phoneLinkRedeemSchema = z.object({ token: z.string().min(8).max(200), confirm: z.boolean().optional().default(false) });
 
 export const passkeyRegistrationSchema = passkeyCeremonySchema.extend({
 	name: z.string().trim().max(100).optional().default(""),
