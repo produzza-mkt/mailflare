@@ -160,6 +160,7 @@ links issued before the upgrade stop working once. With tenancy off nothing chan
 | `SMTP_MAX_SIZE` | process | Process, network and listeners |
 | `SMTP_TLS_KEY` | process | Process, network and listeners |
 | `SMTP_TLS_CERT` | process | Process, network and listeners |
+| `SMTP_TLS_HOSTS_DIR` | process | Process, network and listeners |
 | `SMTP_TLS_REJECT_UNAUTHORIZED` | process | Process, network and listeners |
 | `IMAP_ENABLED` | process | Process, network and listeners |
 | `IMAP_PORT` | process | Process, network and listeners |
@@ -332,8 +333,9 @@ Tenants share one process, so some limits and resources are shared:
   inbound SMTP's client limit count connections across all tenants. One tenant's clients can use up the caps for
   everyone. The submission hourly limits are per tenant.
 - **Shared gates.** IMAP append/parse concurrency gates and the SMTP size limit are process-wide.
-- **Mail host name and TLS certificate.** `MAIL_HOSTNAME` and the SMTP/IMAP certificate are shared. Every tenant's
-  mail clients connect to the same host name, and per-tenant certificates are not supported.
+- **Mail host name.** `MAIL_HOSTNAME` (the greeting and the default certificate) is shared. With the IMAP plugin,
+  `SMTP_TLS_HOSTS_DIR` adds one certificate per host name, so each tenant's mail apps can use their own
+  `mail.<domain>` for IMAP and submission. Inbound SMTP (port 25) still has the single certificate.
 - **IP reputation.** All tenants send and receive from the same IP. One tenant's spam affects deliverability for all.
 - **Build-time values.** `NEXT_PUBLIC_*` values (Turnstile site key, VAPID public key for the browser, uploads and
   realtime flags) are baked into the image.
