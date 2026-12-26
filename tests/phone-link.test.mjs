@@ -21,7 +21,7 @@ const fixtures = await Promise.all([
 	load("challenge", "src/lib/auth/login-challenge.ts"),
 	load("session", "src/lib/auth/session.ts"),
 ]);
-const [create, redeemRoute, { createStepUpGrant }, challenge, { hashSessionToken }] = await Promise.all(fixtures.map((fixture) => fixture.import()));
+const [create, redeemRoute, { createStepUpGrant }, challenge, { deleteUserSessions, hashSessionToken }] = await Promise.all(fixtures.map((fixture) => fixture.import()));
 let sqlite;
 after(() => { sqlite?.close(); delete globalThis.phoneLink; for (const fixture of fixtures) fixture.dispose(); });
 
@@ -90,11 +90,38 @@ test("a second-factor challenge is never a phone link, nor the other way round",
 	assert.equal(await challenge.getLoginChallengeUserId({}, mfa), "u1");
 	const phone = (await link()).hash.slice(1);
 	assert.equal(await challenge.getLoginChallengeUserId({}, phone), null);
+	assert.equal(await challenge.getLoginChallengeUserId({}, `phone:${phone}`), null);
 	assert.deepEqual(globalThis.phoneLink.logins, []);
+});
+
+test("a new code, signing out the others and a password change each end the code shown before", async () => {
+	await setup();
+	const first = (await link()).hash.slice(1);
+	const second = (await link()).hash.slice(1);
+	assert.equal((await redeem({ token: first })).status, 401);
+	assert.equal((await call(create.DELETE, "DELETE")).status, 200);
+	assert.equal((await redeem({ token: second, confirm: true })).status, 401);
+	const third = (await link()).hash.slice(1);
+	await deleteUserSessions({}, "u1", "session-1");
+	assert.equal((await redeem({ token: third, confirm: true })).status, 401);
+	assert.deepEqual(globalThis.phoneLink.logins, []);
+});
+
+test("without APP_URL no code is made and the proof is kept", async () => {
+	await setup();
+	const stepUpToken = await grant();
+	globalThis.phoneLink.env.APP_URL = "";
+	assert.equal((await call(create.POST, "POST", { stepUpToken })).status, 409);
+	globalThis.phoneLink.env.APP_URL = "https://mail.test";
+	assert.equal((await call(create.POST, "POST", { stepUpToken })).status, 200);
 });
 
 test("signing out other devices keeps this session and other people's", async () => {
 	await setup();
+	for (const [id, kind] of [["key-app", "app"], ["key-device", "device"]]) {
+		sqlite.prepare("INSERT INTO api_keys (id, user_id, kind, name, prefix, key_hash, scopes, created_at) VALUES (?, 'u1', ?, 'k', ?, 'h', '[]', 1)").run(id, kind, id);
+	}
 	assert.equal((await call(create.DELETE, "DELETE")).status, 200);
+	assert.deepEqual(sqlite.prepare("SELECT id FROM api_keys").all().map((row) => row.id), ["key-app"]);
 	assert.deepEqual(sqlite.prepare("SELECT id FROM sessions ORDER BY id").all().map((row) => row.id), ["session-1", "session-3"]);
 });

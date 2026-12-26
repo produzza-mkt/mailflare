@@ -13,7 +13,7 @@ const CHALLENGE_MINUTES = 5;
 export type ChallengePurpose = "mfa" | "phone";
 
 function hashChallenge(token: string, purpose: ChallengePurpose): Promise<string> {
-	return hashSessionToken(purpose === "mfa" ? token : `${purpose}:${token}`);
+	return hashSessionToken(`${purpose}:${token}`);
 }
 
 /** Issued once the password is right (the second factor completes it), or to sign a phone in from an open session. */

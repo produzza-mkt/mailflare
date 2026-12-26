@@ -1,3 +1,4 @@
+import { setClientSessionToken } from "@/lib/auth/client";
 import { requestError } from "@/lib/http/client-error";
 
 /** Chromium's install offer. It is not in the DOM typings. */
@@ -19,7 +20,9 @@ export async function redeemPhoneLink(token: string, confirm: boolean): Promise<
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ token, confirm }),
 	});
-	const data = (await res.json().catch(() => ({}))) as { email?: string; error?: string; code?: string };
+	const data = (await res.json().catch(() => ({}))) as { email?: string; token?: string; error?: string; code?: string };
 	if (!res.ok) throw requestError(data, "Sign-in failed");
+	// The stored token wins over the cookie, so another account already on this phone would stay in charge without this.
+	if (data.token) setClientSessionToken(data.token);
 	return data;
 }

@@ -26,6 +26,9 @@ test("the code shown in Settings signs a phone in once, and the other devices ca
 
 	const phone = await browser.newContext({ ...devices["Pixel 7"], baseURL });
 	const screen = await phone.newPage();
+	// Another account was already on this phone: its stored token must not outlive the new sign-in.
+	await screen.goto("/login");
+	await screen.evaluate(() => localStorage.setItem("mailflare-session-token", "old-account"));
 	await screen.goto(url);
 	await expect(screen.getByText(EMAIL)).toBeVisible();
 	expect(screen.url()).toBe(`${baseURL}/phone`);
@@ -35,6 +38,9 @@ test("the code shown in Settings signs a phone in once, and the other devices ca
 	await expect(screen.getByRole("button", { name: "Open the email" })).toBeVisible();
 	if (process.env.PHONE_SHOTS) await screen.screenshot({ path: `${process.env.PHONE_SHOTS}/pronto.png` });
 	expect((await phone.request.get("/api/auth/me")).status()).toBe(200);
+	const stored = await screen.evaluate(() => localStorage.getItem("mailflare-session-token"));
+	expect(stored).toBeTruthy();
+	expect(stored).not.toBe("old-account");
 
 	const other = await browser.newContext({ baseURL });
 	const late = await other.newPage();
