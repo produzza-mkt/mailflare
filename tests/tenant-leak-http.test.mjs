@@ -325,7 +325,7 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 				const res = await http(port(), { host: B.host, path: "/api/auth/me", headers: { Cookie: `ep_session=${A.admin.token}`, ...headers } });
 				assert.equal(res.status, 401, JSON.stringify(headers));
 				const branding = await http(port(), { host: B.host, path: "/api/branding", headers });
-				assert.equal(branding.json().appName, "Mailflare", `B's branding with ${JSON.stringify(headers)}`);
+				assert.equal(branding.json().appName, "Mail", `B's branding with ${JSON.stringify(headers)}`);
 			}
 		});
 
@@ -420,7 +420,7 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 			const brandA = (await http(port(), { host: A.host, path: "/api/branding" })).json();
 			const brandB = (await http(port(), { host: B.host, path: "/api/branding" })).json();
 			assert.notEqual(brandA.appName, undefined);
-			assert.equal(brandB.appName, "Mailflare");
+			assert.equal(brandB.appName, "Mail");
 			const sessionA = (await http(port(), { host: A.host, path: "/.well-known/jmap", headers: basic(`admin@${A.domain}`, A.appPassword) })).json();
 			const sessionB = (await http(port(), { host: B.host, path: "/.well-known/jmap", headers: basic(`admin@${B.domain}`, B.appPassword) })).json();
 			assert.equal(sessionA.username, `admin@${A.domain}`);
