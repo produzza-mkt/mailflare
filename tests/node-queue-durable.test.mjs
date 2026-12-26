@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -267,4 +267,32 @@ test("a consumer that sends synchronously does not get a due job twice", async (
 	await until(() => rows(dir).length === 0);
 	await queue.stop();
 	assert.deepEqual([...seen].sort(), ["a", "b", "c", "child"]);
+});
+
+test("a backoff is computed per attempt, and an interrupted attempt waits for its turn after a restart", async (t) => {
+	quiet(t);
+	const dir = dataDir(t);
+	let now = 1_000_000;
+	const delays = [];
+	const options = { maxRetries: 12, retryDelayMs: (attempt) => { delays.push(attempt); return attempt * 60_000; } };
+	const first = openQueue("q", store(t, dir, { now: () => now }), options);
+	let calls = 0;
+	first.setConsumer(async () => { calls += 1; throw new Error("database is locked"); });
+	await first.send({ id: "mail" });
+	await until(() => calls === 1 && rows(dir)[0].run_at === now + 60_000);
+	assert.equal(rows(dir)[0].state, "pending");
+	await first.stop();
+
+	now += 60_000;
+	const second = openQueue("q", store(t, dir, { now: () => now }), options);
+	second.setConsumer(() => new Promise(() => undefined));
+	await until(() => rows(dir)[0].attempts === 2);
+	// The process dies here: the row already holds the time of the next try.
+	assert.equal(rows(dir)[0].run_at, now + 120_000);
+	assert.ok(delays.includes(1) && delays.includes(2));
+});
+
+test("the self-hosted inbound queue uses the inbound backoff", async () => {
+	const source = readFileSync(join(root, "server/runtime/env.ts"), "utf8");
+	assert.match(source, /openQueue\("mailflare-inbound", queueStore, \{ maxRetries: INBOUND_MAX_RETRIES, retryDelayMs:/);
 });

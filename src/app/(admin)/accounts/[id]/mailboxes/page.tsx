@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import type { ManagedAccount, ManagedDomain, ManagedMailbox } from "../types";
-import { PageHeader, SkeletonRows } from "@/design-system";
+import { confirmDestructive, PageHeader, SkeletonRows } from "@/design-system";
 import {
   addManagedMailbox,
   fetchManagedAccount,
@@ -75,10 +75,12 @@ export default function AccountMailboxesPage() {
     }
   }
 
-  async function removeMailbox(mailboxId: string) {
+  async function removeMailbox(mailbox: ManagedMailbox) {
+    const address = `${mailbox.localPart}@${mailbox.hostname}`;
+    if (!(await confirmDestructive({ message: t("mailbox.deleteConfirm", { address }), confirmLabel: t("mailbox.delete") }))) return;
     setMessage(null);
     try {
-      await removeManagedMailbox(mailboxId);
+      await removeManagedMailbox(mailbox.id);
       await load();
     } catch (error) {
       setMessage(
@@ -117,7 +119,7 @@ export default function AccountMailboxesPage() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                onClick={() => void removeMailbox(mailbox.id)}
+                onClick={() => void removeMailbox(mailbox)}
                 aria-label={t("account.mailboxes.removeInbox")}
               >
                 <Trash2 className="h-4 w-4 text-red-600" />

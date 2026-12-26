@@ -18,6 +18,11 @@ export const WEBHOOK_EVENT_TYPES: WebhookEventType[] = [
 export type WebhookRetryMessage = {
 	kind: "webhook.retry";
 	deliveryId: string;
+	/**
+	 * Attempts already made when this one was queued. A delivery that moved on since (delivered, or retried by hand)
+	 * has another count, and the message is dropped. Absent on messages queued by older versions.
+	 */
+	attempts?: number;
 };
 
 export type WebhookDeliveryStatus = "pending" | "delivered" | "failed" | "retrying" | "exhausted";
@@ -48,6 +53,10 @@ async function isActiveOwner(db: AppDatabase, userId: string): Promise<boolean> 
 	return !!user && !user.disabled && !user.deletedAt;
 }
 
+/**
+ * Records a delivery per webhook and leaves the request to the queue: a slow endpoint must not hold back the mail that
+ * triggered it. Posted right here only when the queue does not take it.
+ */
 export async function dispatchWebhooks(
 	env: CloudflareEnv,
 	userId: string,
@@ -65,7 +74,7 @@ export async function dispatchWebhooks(
 		try {
 			const body = JSON.stringify({ type: eventType, data: payload });
 			const delivery = await createDelivery(db, hook.id, eventType, body);
-			await attemptDelivery(env, db, hook, delivery);
+			if (!(await enqueueDelivery(env, delivery.id, 0))) await attemptDelivery(env, db, hook, delivery);
 		} catch (error) {
 			console.error(`Webhook dispatch failed for ${hook.id}`, error);
 		}
@@ -152,27 +161,30 @@ async function attemptDelivery(
 		.where(eq(webhookDeliveries.id, delivery.id));
 
 	if (canRetry) {
-		await scheduleRetry(env, delivery.id, getRetryDelaySeconds(attempts));
+		await enqueueDelivery(env, delivery.id, attempts, getRetryDelaySeconds(attempts));
 	}
 
 	return status;
 }
 
-async function scheduleRetry(env: CloudflareEnv, deliveryId: string, delaySeconds: number): Promise<void> {
-	const message: WebhookRetryMessage = { kind: "webhook.retry", deliveryId };
+/** Whether the queue took the attempt. */
+async function enqueueDelivery(env: CloudflareEnv, deliveryId: string, attempts: number, delaySeconds?: number): Promise<boolean> {
+	const message: WebhookRetryMessage = { kind: "webhook.retry", deliveryId, attempts };
 	try {
-		await env.OUTBOUND_QUEUE.send(message, { delaySeconds });
+		await env.OUTBOUND_QUEUE.send(message, delaySeconds ? { delaySeconds } : undefined);
+		return true;
 	} catch (error) {
-		console.error(`Failed to schedule webhook retry for ${deliveryId}`, error);
+		console.error(`Failed to queue webhook delivery ${deliveryId}`, error);
+		return false;
 	}
 }
 
-/** Queue consumer entry point for scheduled retries. */
+/** Queue consumer entry point for first attempts and scheduled retries. */
 export async function processWebhookRetry(
 	env: CloudflareEnv,
 	message: WebhookRetryMessage,
 ): Promise<void> {
-	await runDelivery(env, message.deliveryId, { scheduled: true });
+	await runDelivery(env, message.deliveryId, { scheduled: true, attempts: message.attempts });
 }
 
 /**
@@ -182,7 +194,7 @@ export async function processWebhookRetry(
 export async function runDelivery(
 	env: CloudflareEnv,
 	deliveryId: string,
-	options?: { userId?: string; scheduled?: boolean },
+	options?: { userId?: string; scheduled?: boolean; attempts?: number },
 ): Promise<{ status: WebhookDeliveryStatus } | null> {
 	const db = getDb(env);
 	const [delivery] = await db
@@ -195,6 +207,12 @@ export async function runDelivery(
 	const [hook] = await db.select().from(webhooks).where(eq(webhooks.id, delivery.webhookId)).limit(1);
 	if (!hook) return null;
 	if (options?.userId && hook.userId !== options.userId) return null;
+	// The queue delivers at least once, and a manual retry may have run since this message was queued: only a delivery
+	// still waiting for this very attempt is posted. The retry button posts whatever the state.
+	if (options?.scheduled) {
+		const waiting = delivery.status === "pending" || delivery.status === "retrying";
+		if (!waiting || (options.attempts !== undefined && options.attempts !== delivery.attempts)) return { status: delivery.status as WebhookDeliveryStatus };
+	}
 	// Retries queued before the webhook was switched off must not keep posting to it.
 	// A manual retry is still allowed; it is the operator asking for it.
 	const ownerActive = await isActiveOwner(db, hook.userId);

@@ -6,6 +6,7 @@ import next from "next";
 import { WebSocketServer } from "ws";
 import { getUserAndSessionId } from "@/lib/auth/session";
 import { getSessionTokenFromRequest } from "@/lib/realtime/utils";
+import { deadLetterInboundMail } from "@/lib/email/dead-letter";
 import { processInboundMessage } from "@/lib/email/inbound";
 import { processAgentDraftJob } from "@/lib/agent/jobs/utils";
 import { processOutboundQueue, type OutboundQueueMessage } from "@/lib/email/send";
@@ -37,6 +38,13 @@ function attachConsumers(runtime: NodeRuntime) {
 	const { env } = runtime;
 	runtime.inboundQueue.setConsumer(async (body) => {
 		if (isInboundQueueMessage(body)) await processInboundMessage(env, body);
+	}, {
+		// Out of retries: the raw mail is copied to dead/, where the sweeper of unreferenced mail does not reach.
+		onExhausted: async (body, error) => {
+			if (!isInboundQueueMessage(body)) return;
+			const deadKey = await deadLetterInboundMail(env, body, error);
+			console.error("Inbound mail set aside after its last retry", { rawR2Key: body.rawR2Key, deadKey });
+		},
 	});
 	runtime.outboundQueue.setConsumer(async (body) => {
 		if (isWebhookRetryMessage(body)) await processWebhookRetry(env, body as WebhookRetryMessage);

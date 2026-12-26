@@ -10,7 +10,7 @@ import Database from "better-sqlite3";
  * `send()` writes the job before it resolves. A row stays `pending` until its
  * consumer resolves and is then deleted, so delivery is at-least-once: a job in
  * flight when the process stops or crashes is delivered again on the next boot.
- * The retry policy matches wrangler.jsonc (three retries, ten seconds apart);
+ * The default retry policy is three retries, ten seconds apart; the inbound queue passes its own backoff (see env.ts).
  * `attempts` and `run_at` are on disk, so delays and retry counts survive a
  * restart. An attempt is counted when delivery starts, so a job that kills the
  * process every time still runs out of attempts instead of crash-looping.
@@ -23,6 +23,9 @@ import Database from "better-sqlite3";
 export type QueueConsumer = (body: unknown) => Promise<void>;
 /** Called once when a job is moved to `failed`, e.g. to keep inbound raw mail out of the sweeper's reach. */
 export type QueueExhaustedHandler = (body: unknown, error: unknown) => Promise<void>;
+
+/** `retryDelayMs` is fixed, or a backoff computed from the attempt that failed (1 for the first). */
+export type QueueOptions = { maxRetries?: number; retryDelayMs?: number | ((attempt: number) => number) };
 
 type Row = { id: number; body: string; attempts: number };
 
@@ -146,14 +149,14 @@ export class InProcessQueue {
 	private consumer: QueueConsumer | null = null;
 	private onExhausted: QueueExhaustedHandler | null = null;
 	private readonly maxRetries: number;
-	private readonly retryDelayMs: number;
+	private readonly retryDelayMs: number | ((attempt: number) => number);
 	private readonly inFlight = new Map<number, Promise<void>>();
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private stopped = false;
 	private pumping = false;
 	private pumpAgain = false;
 
-	constructor(readonly name: string, private readonly store: QueueStore, options?: { maxRetries?: number; retryDelayMs?: number }) {
+	constructor(readonly name: string, private readonly store: QueueStore, options?: QueueOptions) {
 		this.maxRetries = options?.maxRetries ?? 3;
 		this.retryDelayMs = options?.retryDelayMs ?? 10_000;
 		this.pruneFailed();
@@ -253,7 +256,10 @@ export class InProcessQueue {
 		}
 		// Every allowed delivery was started and none finished: the process died during each.
 		const interrupted = row.attempts > this.maxRetries;
-		if (!interrupted) this.store.db.prepare("UPDATE jobs SET attempts = attempts + 1 WHERE id = ?").run(row.id);
+		// With a backoff, the next try is booked before this one runs: a job that kills the process waits its turn
+		// after the reboot instead of using up its many attempts in a crash loop.
+		const nextRun = typeof this.retryDelayMs === "function" ? this.retryAt(row.attempts + 1) : null;
+		if (!interrupted) this.store.db.prepare("UPDATE jobs SET attempts = attempts + 1, run_at = COALESCE(?, run_at) WHERE id = ?").run(nextRun, row.id);
 		const run = interrupted
 			? this.fail(row.id, body, new Error(`Delivery interrupted ${row.attempts} times (process stopped or crashed)`))
 			: unreadable
@@ -266,13 +272,17 @@ export class InProcessQueue {
 		this.inFlight.set(row.id, delivery);
 	}
 
+	private retryAt(attempt: number): number {
+		return this.store.now() + (typeof this.retryDelayMs === "function" ? this.retryDelayMs(attempt) : this.retryDelayMs);
+	}
+
 	private async deliver(id: number, body: unknown, attempts: number) {
 		try {
 			await this.consumer!(body);
 			this.store.db.prepare("DELETE FROM jobs WHERE id = ?").run(id);
 		} catch (error) {
 			console.error(`Queue ${this.name}: job ${id} failed (attempt ${attempts})`, redactError(error, body));
-			if (attempts <= this.maxRetries) this.store.db.prepare("UPDATE jobs SET run_at = ? WHERE id = ?").run(this.store.now() + this.retryDelayMs, id);
+			if (attempts <= this.maxRetries) this.store.db.prepare("UPDATE jobs SET run_at = ? WHERE id = ?").run(this.retryAt(attempts), id);
 			else await this.fail(id, body, error);
 		}
 	}
@@ -300,6 +310,6 @@ export function openQueueStore(dataDir: string, options?: QueueStoreOptions): Qu
 	return new QueueStore(join(dataDir, "queue.sqlite"), options);
 }
 
-export function openQueue<T>(name: string, store: QueueStore, options?: { maxRetries?: number; retryDelayMs?: number }): Queue<T> & InProcessQueue {
+export function openQueue<T>(name: string, store: QueueStore, options?: QueueOptions): Queue<T> & InProcessQueue {
 	return new InProcessQueue(name, store, options) as unknown as Queue<T> & InProcessQueue;
 }
