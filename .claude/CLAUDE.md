@@ -2,6 +2,13 @@
 
 The root `CLAUDE.md` is the full upstream guide, excluded from auto-loading for token cost. For a topic, run `grep -n '^##' CLAUDE.md` and read only the relevant section with offset/limit. Do not edit it (upstream sync conflicts).
 
+## This fork
+- `main` is what we ship: upstream (`coworkinc/mailflare`) plus our changes on top. Keep the diff against upstream minimal; prefer one of our plugins over a core change.
+- Take upstream with `git merge upstream/main` on a `sync/upstream-<version>` branch, then a PR merged with a merge commit. Never squash, rebase or force-push `main`.
+- On conflict start from upstream's code and reapply only our change; drop ours if upstream already fixed it. Recheck `overrides` in `package.json`.
+- Never use "Sync fork" with discarded commits, nor the "Dashboard Update" workflow: both replace our code.
+- `npm install` removes the plugin links; run `node scripts/fetch-plugins.mjs` afterwards.
+
 ## Commands
 - `npm run dev` Vite + vinext in local workerd; `npm run build` full Worker build; `npm run preview` build + local preview.
 - `npm run dev:node` / `build:node` / `start:node` run the self-hosted Node/Docker runtime; `build:next` and `build:vercel` build the Next and Vercel targets.
