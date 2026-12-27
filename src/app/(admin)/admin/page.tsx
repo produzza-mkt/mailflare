@@ -4,9 +4,10 @@ import Link from "next/link";
 import { BadgeDollarSign, Bot, Globe2, KeyRound, Mail, Palette, Users } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
 import type { TranslationKey } from "@/lib/i18n/types";
-import { AdminUpdateCard } from "@/components/admin-update-card";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { AdminUpdateBanner } from "@/components/admin-update-banner";
+import { Card, CardHeader } from "@/components/ui/card";
 import { useCurrentUser } from "@/hooks/use-current-user";
+import { PageHeader, Skeleton } from "@/design-system";
 
 type AdminSection = {
 	href: string;
@@ -92,38 +93,30 @@ export default function AdminSettingsPage() {
 
 	return (
 		<div>
-			<div className="mb-8">
-				<h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("admin.title")}</h1>
-				<p className="mt-2 text-sm text-neutral-500">
-					{t("admin.description")}
-				</p>
-			</div>
+			<PageHeader title={t("admin.title")} description={t("admin.description")} />
 			<div className="grid lg:grid-cols-2 gap-4">
+				{user?.isPrimaryAdmin && <AdminUpdateBanner />}
+				{!user && <Skeleton className="h-28 w-full rounded-3xl" />}
 				{sections.filter(canSee).map((section) => {
 					const Icon = section.icon;
 
 					return (
 						<Link key={section.href} href={section.href}>
 							<Card className="h-full rounded-3xl border-0 bg-white p-6 transition-colors hover:bg-blue-50/60">
-								<CardHeader className="flex-row items-center gap-4 space-y-0 py-0">
-									<div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-blue-700">
+								<CardHeader className="flex-row items-start gap-4 space-y-0 py-0">
+									<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700">
 										<Icon className="h-5 w-5" />
 									</div>
-									<h2 className="text-base font-semibold leading-none">{t(section.titleKey)}</h2>
+									<div className="min-w-0 flex-1 space-y-1">
+										<h2 className="text-base font-semibold text-fg">{t(section.titleKey)}</h2>
+										<p className="text-sm text-fg-muted">{t(section.descriptionKey)}</p>
+									</div>
 								</CardHeader>
-								<CardContent className="pt-4">
-									<p className="text-sm text-neutral-500">{t(section.descriptionKey)}</p>
-								</CardContent>
 							</Card>
 						</Link>
 					);
 				})}
 			</div>
-			{user?.isPrimaryAdmin && (
-				<div className="mt-8">
-					<AdminUpdateCard />
-				</div>
-			)}
 		</div>
 	);
 }

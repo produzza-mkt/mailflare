@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import toast from "react-hot-toast";
 import { useLanguage } from "@/components/language-provider";
 import { Switch } from "@/components/ui/switch";
-import { PageHeader, Section, SectionGroup, SettingRow } from "@/design-system";
+import { PageHeader, Section, SectionGroup, SettingRow, Skeleton } from "@/design-system";
+import type { GeneralSettings } from "./types";
 import { DEFAULT_SHARED_LINK_DAYS } from "@/lib/email/shared-file-notice";
 import { UnitInput } from "./unit-input";
 import { loadGeneralSettings, saveGeneralSettings } from "./utils";
@@ -23,7 +24,9 @@ export default function GeneralSettingsPage() {
 	const [limitText, setLimitText] = useState("10");
 	const [davEnabled, setDavEnabled] = useState(false);
 	const [davContactsEnabled, setDavContactsEnabled] = useState(false);
+	const [sendAsEnabled, setSendAsEnabled] = useState(false);
 	const [loaded, setLoaded] = useState(false);
+	const [loadFailed, setLoadFailed] = useState(false);
 	const savedKey = useRef("");
 	const saveChain = useRef<Promise<void>>(Promise.resolve());
 	const lastToast = useRef("");
@@ -49,8 +52,9 @@ export default function GeneralSettingsPage() {
 			if (settings.driveStorageLimitGb !== null) setLimitText(String(settings.driveStorageLimitGb));
 			setDavEnabled(settings.davEnabled);
 			setDavContactsEnabled(settings.davContactsEnabled);
+			setSendAsEnabled(settings.sendAs.enabled);
 			setLoaded(true);
-		}).catch((error) => { if (active) toast.error(error instanceof Error ? error.message : t("general.loadFailed")); });
+		}).catch((error) => { if (!active) return; setLoadFailed(true); toast.error(error instanceof Error ? error.message : t("general.loadFailed")); });
 		return () => { active = false; };
 	}, [t]);
 
@@ -96,26 +100,47 @@ export default function GeneralSettingsPage() {
 		});
 	}
 
+	/** Send as saves on its own, apart from the numbers above, and puts the switch back when the server refuses. */
+	function persistSendAs(changes: Pick<GeneralSettings, "sendAsEnabled">, undo: () => void) {
+		saveChain.current = saveChain.current.then(() => saveGeneralSettings(changes)).then(() => {
+			toast.dismiss(lastToast.current);
+			lastToast.current = toast.success(t("general.saved"));
+		}).catch((error) => {
+			undo();
+			toast.dismiss(lastToast.current);
+			lastToast.current = toast.error(error instanceof Error ? error.message : t("general.saveFailed"));
+		});
+	}
+
+	// A control shows a placeholder until its saved value arrives.
+	const pending = !loaded && !loadFailed;
+	const value = (control: ReactNode) => (pending ? <Skeleton className="h-8 w-24" /> : control);
+
 	return <div className="space-y-8">
-		<PageHeader title={t("general.title")} />
+		<PageHeader title={t("general.title")} description={t("general.pageDescription")} />
 		<SectionGroup>
 				<Section title={t("general.attachments")} description={t("general.attachmentsDescribe")}>
 					<div className="divide-y divide-line-subtle">
-						<SettingRow label={t("general.maxAttachments")} htmlFor="attachment-limit" description={t("general.appliesToMax")}><UnitInput id="attachment-limit" unit={t("general.unitMb")} min="1" max={ceilingMb} step="1" value={maxText} onChange={(event) => setMaxText(event.target.value)} onBlur={() => persist({ outboundAttachmentMaxMb: fillEmpty(maxText, setMaxText) })} disabled={!loaded} required /></SettingRow>
-						<SettingRow label={t("general.directAttach")} htmlFor="direct-attach-limit" description={t("general.directAttachHint")}><UnitInput id="direct-attach-limit" unit={t("general.unitMb")} warning={directMb > SAFE_DIRECT_ATTACH_MB ? t("general.directAttachWarning") : undefined} min="1" max="25" step="1" value={directText} onChange={(event) => setDirectText(event.target.value)} onBlur={() => persist({ outboundDirectAttachMb: fillEmpty(directText, setDirectText) })} disabled={!loaded} required /></SettingRow>
-						<SettingRow label={t("general.linksExpire")} htmlFor="shared-link-days" description={t("general.linksExpireHint")}>{neverExpire ? <Switch id="shared-link-days" checked={false} onCheckedChange={() => { setNeverExpire(false); setLinkDaysText(String(DEFAULT_SHARED_LINK_DAYS)); persist({ sharedFilesLinkDays: DEFAULT_SHARED_LINK_DAYS }); }} disabled={!loaded} /> : <UnitInput id="shared-link-days" unit={t("general.unitDays")} min="0" max="365" step="1" value={linkDaysText} onChange={(event) => setLinkDaysText(event.target.value)} onBlur={() => { const days = fillEmpty(linkDaysText, setLinkDaysText); if (days === 0) setNeverExpire(true); persist({ sharedFilesLinkDays: days }); }} disabled={!loaded} required />}</SettingRow>
+						<SettingRow label={t("general.maxAttachments")} htmlFor="attachment-limit" description={t("general.appliesToMax")}>{value(<UnitInput id="attachment-limit" unit={t("general.unitMb")} min="1" max={ceilingMb} step="1" value={maxText} onChange={(event) => setMaxText(event.target.value)} onBlur={() => persist({ outboundAttachmentMaxMb: fillEmpty(maxText, setMaxText) })} disabled={!loaded} required />)}</SettingRow>
+						<SettingRow label={t("general.directAttach")} htmlFor="direct-attach-limit" description={t("general.directAttachHint")}>{value(<UnitInput id="direct-attach-limit" unit={t("general.unitMb")} warning={directMb > SAFE_DIRECT_ATTACH_MB ? t("general.directAttachWarning") : undefined} min="1" max="25" step="1" value={directText} onChange={(event) => setDirectText(event.target.value)} onBlur={() => persist({ outboundDirectAttachMb: fillEmpty(directText, setDirectText) })} disabled={!loaded} required />)}</SettingRow>
+						<SettingRow label={t("general.linksExpire")} htmlFor="shared-link-days" description={t("general.linksExpireHint")}>{value(neverExpire ? <Switch id="shared-link-days" checked={false} onCheckedChange={() => { setNeverExpire(false); setLinkDaysText(String(DEFAULT_SHARED_LINK_DAYS)); persist({ sharedFilesLinkDays: DEFAULT_SHARED_LINK_DAYS }); }} disabled={!loaded} /> : <UnitInput id="shared-link-days" unit={t("general.unitDays")} min="0" max="365" step="1" value={linkDaysText} onChange={(event) => setLinkDaysText(event.target.value)} onBlur={() => { const days = fillEmpty(linkDaysText, setLinkDaysText); if (days === 0) setNeverExpire(true); persist({ sharedFilesLinkDays: days }); }} disabled={!loaded} required />)}</SettingRow>
 					</div>
 				</Section>
 				<Section title={t("general.drive")} description={t("general.driveHint")}>
 					<div className="divide-y divide-line-subtle">
-						<SettingRow label={t("general.driveUnlimited")} htmlFor="drive-unlimited"><Switch id="drive-unlimited" checked={unlimited} onCheckedChange={(checked) => { setUnlimited(checked); persist({ driveStorageLimitGb: checked ? null : limitGb }); }} disabled={!loaded} /></SettingRow>
-						{!unlimited && <SettingRow label={t("general.driveLimit")} htmlFor="drive-limit"><UnitInput id="drive-limit" unit={t("general.unitGb")} min="0.01" max="1000000" step="any" value={limitText} onChange={(event) => setLimitText(event.target.value)} onBlur={() => persist({ driveStorageLimitGb: fillEmpty(limitText, setLimitText) })} disabled={!loaded} required /></SettingRow>}
+						<SettingRow label={t("general.driveUnlimited")} htmlFor="drive-unlimited">{value(<Switch id="drive-unlimited" checked={unlimited} onCheckedChange={(checked) => { setUnlimited(checked); persist({ driveStorageLimitGb: checked ? null : limitGb }); }} disabled={!loaded} />)}</SettingRow>
+						{!unlimited && <SettingRow label={t("general.driveLimit")} htmlFor="drive-limit">{value(<UnitInput id="drive-limit" unit={t("general.unitGb")} min="0.01" max="1000000" step="any" value={limitText} onChange={(event) => setLimitText(event.target.value)} onBlur={() => persist({ driveStorageLimitGb: fillEmpty(limitText, setLimitText) })} disabled={!loaded} required />)}</SettingRow>}
+					</div>
+				</Section>
+				<Section title={t("general.sendAs")} description={t("general.sendAsHint")}>
+					<div className="divide-y divide-line-subtle">
+						<SettingRow label={t("general.sendAsEnabled")} htmlFor="send-as-enabled">{value(<Switch id="send-as-enabled" checked={sendAsEnabled} onCheckedChange={(checked) => { setSendAsEnabled(checked); persistSendAs({ sendAsEnabled: checked }, () => setSendAsEnabled(!checked)); }} disabled={!loaded} />)}</SettingRow>
 					</div>
 				</Section>
 				<Section title={t("general.dav")} description={t("general.davHint")}>
 					<div className="divide-y divide-line-subtle">
-						<SettingRow label={t("general.davEnabled")} htmlFor="dav-enabled"><Switch id="dav-enabled" checked={davEnabled} onCheckedChange={(checked) => { setDavEnabled(checked); persist({ davEnabled: checked }); }} disabled={!loaded} /></SettingRow>
-						<SettingRow label={t("general.davContactsEnabled")} htmlFor="dav-contacts-enabled"><Switch id="dav-contacts-enabled" checked={davContactsEnabled} onCheckedChange={(checked) => { setDavContactsEnabled(checked); persist({ davContactsEnabled: checked }); }} disabled={!loaded} /></SettingRow>
+						<SettingRow label={t("general.davEnabled")} htmlFor="dav-enabled">{value(<Switch id="dav-enabled" checked={davEnabled} onCheckedChange={(checked) => { setDavEnabled(checked); persist({ davEnabled: checked }); }} disabled={!loaded} />)}</SettingRow>
+						<SettingRow label={t("general.davContactsEnabled")} htmlFor="dav-contacts-enabled">{value(<Switch id="dav-contacts-enabled" checked={davContactsEnabled} onCheckedChange={(checked) => { setDavContactsEnabled(checked); persist({ davContactsEnabled: checked }); }} disabled={!loaded} />)}</SettingRow>
 					</div>
 				</Section>
 		</SectionGroup>

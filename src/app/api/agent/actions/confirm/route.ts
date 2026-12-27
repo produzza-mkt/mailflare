@@ -14,6 +14,6 @@ export async function POST(request: Request) {
 	if (!hasValidSessionMutationOrigin(request)) return Response.json({ error: "Invalid origin" }, { status: 403 });
 	const parsed = schema.safeParse(await request.json().catch(() => null));
 	if (!parsed.success) return Response.json({ error: "Invalid request" }, { status: 400 });
-	try { return Response.json(await confirmAgentAction(env, user, parsed.data.toolMessageId, { mcpServers: parsed.data.mcpServers, always: parsed.data.always, deny: parsed.data.deny, link: parsed.data.link })); }
+	try { return Response.json(await confirmAgentAction(env, user, parsed.data.toolMessageId, { mcpServers: parsed.data.mcpServers, always: parsed.data.always, deny: parsed.data.deny, link: parsed.data.link, requestUrl: request.url })); }
 	catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Could not approve action" }, { status: 409 }); }
 }

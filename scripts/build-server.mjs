@@ -22,3 +22,18 @@ await build({
 	define: { "process.env.MAILFLARE_RUNTIME": '"node"' },
 	logLevel: "info",
 });
+
+// The operator's tool for multi-tenancy (docs/multi-tenancy.md): node dist/tenancy-cli.mjs.
+await build({
+	entryPoints: ["server/tenancy/cli.ts"],
+	outfile: "dist/tenancy-cli.mjs",
+	bundle: true,
+	platform: "node",
+	format: "esm",
+	target: "node22",
+	tsconfig: "tsconfig.json",
+	external: ["better-sqlite3"],
+	alias: { "cloudflare:workers": "./server/runtime/cloudflare-workers.ts" },
+	banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+	logLevel: "info",
+});

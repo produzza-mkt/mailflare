@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
+import { decodeSessionCookie } from "@/lib/auth/session-cookie-utils";
 import { mailboxAccess, mailboxes } from "@/db/schema";
 import { isTeamMailboxSharingEnabled } from "@/lib/mailboxes/access-utils";
 import { getUserMailRevision } from "./revision";
@@ -15,7 +16,7 @@ export function getSessionTokenFromRequest(request: Request): string | undefined
 		const [name, ...valueParts] = part.trim().split("=");
 		if (name === "ep_session") {
 			const value = valueParts.join("=");
-			return value ? decodeURIComponent(value) : undefined;
+			return decodeSessionCookie(value);
 		}
 	}
 
@@ -63,7 +64,8 @@ export async function notifyUsersOfNewMessage(
 				body: JSON.stringify(payload),
 			});
 		}),
-		...(payload.type === "agent_draft" ? [] : [sendPushNotifications(env, userIds, payload), sendNativePush(env, userIds, payload)]),
+		// A promotion shows up in an open app, but never rings a phone, whatever the mailbox's promotions mode.
+		...(payload.type === "agent_draft" || payload.category === "promotions" ? [] : [sendPushNotifications(env, userIds, payload), sendNativePush(env, userIds, payload)]),
 	]);
 	for (const result of results) {
 		if (result.status === "rejected") console.error("New-message notification failed", result.reason);

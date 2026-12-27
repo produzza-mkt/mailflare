@@ -51,7 +51,7 @@ test("the card uses the Mailflare design tokens as inline hex, not per-type colo
 	assert.match(html, /color:#1d4ed8/);
 	assert.match(html, /border-radius:12px/);
 	assert.match(html, /border-radius:16px/);
-	assert.match(html, /Geist,/);
+	assert.match(html, /system-ui,/);
 	assert.doesNotMatch(html, /#111827|#f3f4f6|#e5e7eb|#dc2626|#7c3aed|#15803d|#ea580c|#0891b2/i);
 	assert.match(html, /aria-label="Download file: Q3 &lt;report&gt;\.pdf \(31\.4 MB\)"/);
 });

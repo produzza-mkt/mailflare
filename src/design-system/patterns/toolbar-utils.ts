@@ -42,3 +42,14 @@ export function getVisibleActionCount({
 	}
 	return count;
 }
+
+export function getVisibleGroupCount(availableWidth: number, groupWidths: number[]) {
+	let used = 0;
+	let count = 0;
+	for (const width of groupWidths) {
+		used += width;
+		if (used > availableWidth) break;
+		count += 1;
+	}
+	return count;
+}

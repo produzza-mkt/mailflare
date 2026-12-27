@@ -136,8 +136,8 @@ function toBuffer(content: ArrayBuffer | ArrayBufferView | string): Buffer {
 }
 
 /** SMTP_URL wins; otherwise Cloudflare Email Sending when the account id and token are both set. */
-export function mailerConfigFromEnv(): MailerConfig {
-	const read = (name: string) => process.env[name]?.trim() || undefined;
+export function mailerConfigFromEnv(source: Record<string, string | undefined> = process.env): MailerConfig {
+	const read = (name: string) => source[name]?.trim() || undefined;
 	const smtp = read("SMTP_URL");
 	if (smtp) return { kind: "smtp", url: smtp };
 	const accountId = read("CF_ACCOUNT_ID");

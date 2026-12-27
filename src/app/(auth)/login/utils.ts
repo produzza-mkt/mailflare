@@ -38,6 +38,17 @@ export async function submitMfaCode(challengeToken: string, code: string): Promi
 	return { ok: res.ok, data: (await persistAuthSession(res)) as LoginResult };
 }
 
+/** Redeems the one-time ticket the single sign-on callback left in the URL fragment. */
+export async function submitOidcTicket(ticket: string): Promise<{ ok: boolean; data: LoginResult }> {
+	const res = await fetch("/api/auth/oidc/complete", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		signal: AbortSignal.timeout(20_000),
+		body: JSON.stringify({ ticket }),
+	});
+	return { ok: res.ok, data: (await persistAuthSession(res)) as LoginResult };
+}
+
 export async function requestPasskeyLoginOptions(): Promise<PasskeyOptions> {
 	const res = await fetch("/api/auth/passkey/options", {
 		method: "POST",

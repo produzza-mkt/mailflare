@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
-import { AlertCircle, BellRing, ChevronUp, Eye, EyeOff, FileText, Link2, Loader2, Maximize2, Minimize2, Minus, Paperclip, Pencil, Trash2, X } from "@/components/icons";
+import { AlertCircle, BellRing, ChevronUp, FileText, Link2, Loader2, Maximize2, Minimize2, Minus, Paperclip, Pencil, Trash2, X } from "@/components/icons";
 import { useRouter } from "next/navigation";
 import { useLanguage } from "@/components/language-provider";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,8 @@ import { SendReview } from "@/components/agent/send-review";
 import type { ReviewSnapshot } from "@/components/agent/send-review-types";
 import { useIsMobile } from "@/components/sidebar-mobile-utils";
 import { useSheetViewport } from "./use-sheet-viewport";
-import { useTrackOpens } from "./use-track-opens";
+import { ComposePluginToolbar } from "@/plugins/compose-toolbar";
+import type { ComposePluginOptions } from "@/plugins/types";
 import { FollowUpMenu } from "@/components/follow-ups/follow-up-menu";
 import { followUpOptionKey } from "@/components/follow-ups/follow-up-client-utils";
 import { formatScheduledSendTime } from "@/components/messages/scheduled-send-utils";
@@ -70,7 +71,8 @@ export function ComposeForm({
 	const { showNotice, openDraftComposer, isCurrentNotice } = useCompose();
 	const { selectedMailbox: activeMailbox, setSelectedMailbox, mailboxes: mailboxOptions } = useSelectedMailbox();
 	const mailboxes = useMailboxSenderOptions(mailboxOptions, mailboxOptions.length > 0);
-	const selectedMailbox = mailboxes.find((mailbox) => mailbox.id === activeMailbox?.id) ?? activeMailbox;
+	// With all inboxes shown there is no active one: write from the primary inbox.
+	const selectedMailbox = mailboxes.find((mailbox) => mailbox.id === activeMailbox?.id) ?? activeMailbox ?? mailboxes.find((mailbox) => mailbox.isPrimary) ?? mailboxes[0] ?? null;
 	const [draftId, setDraftId] = useState<string | null>(null);
 	const [saveFailed, setSaveFailed] = useState(false);
 	const [agentRevision, setAgentRevision] = useState<number | null>(null);
@@ -102,7 +104,7 @@ export function ComposeForm({
 	const [loadingDraft, setLoadingDraft] = useState(false);
 	const [deletingDraft, setDeletingDraft] = useState(false);
 	const [scheduledAt, setScheduledAt] = useState<Date | null>(null);
-	const [trackOpens, setTrackOpens] = useTrackOpens();
+	const [pluginOptions, setPluginOptions] = useState<ComposePluginOptions>({});
 	const [followUpDays, setFollowUpDays] = useState<number | null>(null);
 	const [loadedDraftMailboxId, setLoadedDraftMailboxId] = useState<string | null>(null);
 	const [loadedDraftFrom, setLoadedDraftFrom] = useState<string | null>(null);
@@ -160,8 +162,8 @@ export function ComposeForm({
 	const previousSignature = useRef("");
 
 	useEffect(() => {
-		if (!selectedMailbox && mailboxes.length === 1) setSelectedMailbox(mailboxes[0]);
-	}, [mailboxes, selectedMailbox, setSelectedMailbox]);
+		if (!activeMailbox && mailboxes.length === 1) setSelectedMailbox(mailboxes[0]);
+	}, [mailboxes, activeMailbox, setSelectedMailbox]);
 
 	useEffect(() => {
 		let active = true;
@@ -320,6 +322,32 @@ export function ComposeForm({
 		window.addEventListener(AUTH_SESSION_CHANGED_EVENT, dropUnsavedWork);
 		return () => window.removeEventListener(AUTH_SESSION_CHANGED_EVENT, dropUnsavedWork);
 	}, []);
+
+	async function uploadAttachmentsToDraft(targetDraftId: string, files: ComposeAttachment[]) {
+		const pending = files.filter((attachment) => !uploadedFiles.current.has(attachment.file) && !rejectedFiles.current.has(attachment.file));
+		setUploadErrors((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !pending.some((attachment) => attachment.id === id))));
+		try {
+			for (const attachment of pending) {
+				setUploadProgress((current) => ({ ...current, [attachment.id]: 0 }));
+				// The stored type is what the file really is, not what its name claims.
+				const detected = detectedTypes[attachment.id] ?? await sniffMimeType(attachment.file);
+				const upload = detected === attachment.file.type ? attachment.file : new File([attachment.file], attachment.file.name, { type: detected });
+				const stored = await uploadDraftAttachmentFiles(targetDraftId, [upload], attachmentPolicy.multipartThresholdBytes, (_file, percent) => setUploadProgress((current) => ({ ...current, [attachment.id]: percent })));
+				uploadedFiles.current.add(attachment.file);
+				setStoredAttachments((current) => [...current, ...stored]);
+				setAttachments((current) => current.filter((item) => item.file !== attachment.file));
+				setUploadProgress(({ [attachment.id]: _done, ...rest }) => rest);
+			}
+		} catch (error) {
+			const message = error instanceof Error ? error.message : t("compose.error.draftAttachments");
+			setUploadErrors((current) => ({ ...current, ...Object.fromEntries(pending.filter((attachment) => !uploadedFiles.current.has(attachment.file)).map((attachment) => [attachment.id, message])) }));
+			setUploadProgress((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !pending.some((attachment) => attachment.id === id))));
+			for (const attachment of pending) {
+				if (!uploadedFiles.current.has(attachment.file)) rejectedFiles.current.add(attachment.file);
+			}
+			throw error;
+		}
+	}
 
 	useEffect(() => {
 		pendingSave.current = null;
@@ -483,7 +511,7 @@ export function ComposeForm({
 				draftId: currentDraftId,
 				scheduledAt,
 				undoSend: true,
-				trackOpens,
+				pluginOptions,
 				followUpDays,
 			}));
 			res = await authFetch("/api/send", { method: "POST", ...prepared });
@@ -496,6 +524,10 @@ export function ComposeForm({
 		setLoading(false);
 
 		if (!res.ok) {
+			if (res.status >= 500) {
+				clearMessageDetailCache();
+				window.dispatchEvent(new Event("mailflare:messages-changed"));
+			}
 			// A suppressed recipient is the one send error with its own translated sentence.
 			const message = data.code === "SUPPRESSED_RECIPIENT" && data.addresses?.length
 				? t("compose.error.suppressed", { addresses: data.addresses.join(", ") })
@@ -604,6 +636,10 @@ export function ComposeForm({
 						// Delivered: refresh the lists even if a newer toast has taken over.
 						showSentNotice(messageId, subjectLabel, noticeId);
 						return;
+					}
+					if (status === "failed") {
+						clearMessageDetailCache();
+						window.dispatchEvent(new Event("mailflare:messages-changed"));
 					}
 					if (!isCurrentNotice(noticeId)) return;
 					if (status === "failed") showNotice(t("compose.error.sendFailed"), { tone: "error" });
@@ -742,32 +778,6 @@ export function ComposeForm({
 			return;
 		}
 		setStoredAttachments((current) => current.filter((item) => item.id !== attachmentId));
-	}
-
-	async function uploadAttachmentsToDraft(targetDraftId: string, files: ComposeAttachment[]) {
-		const pending = files.filter((attachment) => !uploadedFiles.current.has(attachment.file) && !rejectedFiles.current.has(attachment.file));
-		setUploadErrors((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !pending.some((attachment) => attachment.id === id))));
-		try {
-			for (const attachment of pending) {
-				setUploadProgress((current) => ({ ...current, [attachment.id]: 0 }));
-				// The stored type is what the file really is, not what its name claims.
-				const detected = detectedTypes[attachment.id] ?? await sniffMimeType(attachment.file);
-				const upload = detected === attachment.file.type ? attachment.file : new File([attachment.file], attachment.file.name, { type: detected });
-				const stored = await uploadDraftAttachmentFiles(targetDraftId, [upload], attachmentPolicy.multipartThresholdBytes, (_file, percent) => setUploadProgress((current) => ({ ...current, [attachment.id]: percent })));
-				uploadedFiles.current.add(attachment.file);
-				setStoredAttachments((current) => [...current, ...stored]);
-				setAttachments((current) => current.filter((item) => item.file !== attachment.file));
-				setUploadProgress(({ [attachment.id]: _done, ...rest }) => rest);
-			}
-		} catch (error) {
-			const message = error instanceof Error ? error.message : t("compose.error.draftAttachments");
-			setUploadErrors((current) => ({ ...current, ...Object.fromEntries(pending.filter((attachment) => !uploadedFiles.current.has(attachment.file)).map((attachment) => [attachment.id, message])) }));
-			setUploadProgress((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !pending.some((attachment) => attachment.id === id))));
-			for (const attachment of pending) {
-				if (!uploadedFiles.current.has(attachment.file)) rejectedFiles.current.add(attachment.file);
-			}
-			throw error;
-		}
 	}
 
 	function addAttachments(files: FileList | null) {
@@ -1111,21 +1121,7 @@ export function ComposeForm({
 									<Paperclip className="h-4 w-4" />
 								</button>
 							</Tooltip>
-							<Tooltip label={trackOpens ? t("compose.trackOpensOn") : t("compose.trackOpensOff")}>
-								<button
-									type="button"
-									aria-label={t("compose.trackOpens")}
-									aria-pressed={trackOpens}
-									onClick={() => setTrackOpens(!trackOpens)}
-									disabled={loading || loadingDraft}
-									className={cn(
-										"rounded-md p-1.5 hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 max-md:px-2",
-										trackOpens ? "text-blue-600 hover:text-blue-700" : "text-neutral-500 hover:text-neutral-900",
-									)}
-								>
-									{trackOpens ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-								</button>
-							</Tooltip>
+							<ComposePluginToolbar options={pluginOptions} onChange={setPluginOptions} disabled={loading || loadingDraft} />
 							<Tooltip label={followUpDays ? t("followUp.remindOn", { when: t(followUpOptionKey(followUpDays)) }) : t("followUp.remindMe")}>
 								<FollowUpMenu
 									disabled={loading || loadingDraft}

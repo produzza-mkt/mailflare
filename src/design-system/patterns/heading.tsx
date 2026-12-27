@@ -1,18 +1,24 @@
 import { cn } from "@/lib/utils";
 import { InfoHint } from "./info-hint";
+import { PagePrimaryAction } from "./page-primary-action";
 import type { PageHeaderProps, PanelSectionProps, SectionGroupProps, SectionHeadingProps, SectionProps } from "./types";
 
 /**
- * Page title (`h1`) with an optional description.
+ * Page title (`h1`) with an optional description and actions at the right. Carries the space above and below every
+ * page header.
  *
  * @example
- * <PageHeader title={t("activity.title")} description={t("activity.description")} />
+ * <PageHeader title={t("activity.title")} description={t("activity.description")} actions={<Button>Add</Button>} />
  */
-export function PageHeader({ title, description, className }: PageHeaderProps) {
+export function PageHeader({ title, description, actions, primaryAction, className }: PageHeaderProps) {
 	return (
-		<div className={className}>
-			<h1 className="text-2xl md:text-3xl font-medium text-fg">{title}</h1>
-			{description && <p className="mt-1 text-sm text-fg-muted">{description}</p>}
+		<div className={cn("relative mb-8 mt-6 flex flex-wrap items-start justify-between gap-4", className)}>
+			<div className="min-w-0">
+				<h1 className="text-2xl md:text-3xl font-medium text-fg">{title}</h1>
+				{description && <div className="mt-1 text-sm text-fg-muted">{description}</div>}
+			</div>
+			{actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+			{primaryAction && <PagePrimaryAction>{primaryAction}</PagePrimaryAction>}
 		</div>
 	);
 }

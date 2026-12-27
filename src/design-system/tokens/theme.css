@@ -18,6 +18,10 @@
 }
 
 @theme inline {
+	/* Small labels in dense interfaces. */
+	--text-2xs: 0.625rem;
+	--text-2xs--line-height: 1.25;
+
 	/* Theme previews: fixed, so the light picture stays light in dark mode and the other way round. */
 	--color-preview-light-frame: #ececec;
 	--color-preview-light: #fff;
@@ -58,6 +62,7 @@
 	--color-accent-strong: var(--color-blue-700);
 	--color-accent-tint: var(--color-blue-50);
 	--color-accent-selected: var(--color-blue-100);
+	--color-accent-selected-fg: var(--color-blue-950);
 	--color-focus: var(--color-blue-600);
 
 	/* Status */
@@ -72,4 +77,26 @@
 	--color-success-accent: var(--color-green-600);
 	--color-success-tint: var(--color-green-50);
 	--color-success-line: var(--color-green-100);
+
+	/* Spreadsheet swatches. Each named hue has a readable ink and a quieter fill. */
+	--color-sheet-graphite: light-dark(#374151, #cbd5e1);
+	--color-sheet-graphite-fill: light-dark(#cbd5e1, #334155);
+	--color-sheet-silver: light-dark(#64748b, #e2e8f0);
+	--color-sheet-silver-fill: light-dark(#e2e8f0, #475569);
+	--color-sheet-coral: light-dark(#9f1239, #fda4af);
+	--color-sheet-coral-fill: light-dark(#fecdd3, #58122f);
+	--color-sheet-orange: light-dark(#9a3412, #fdba74);
+	--color-sheet-orange-fill: light-dark(#fed7aa, #542309);
+	--color-sheet-lime: light-dark(#3f6212, #bef264);
+	--color-sheet-lime-fill: light-dark(#d9f99d, #2d3a13);
+	--color-sheet-teal: light-dark(#115e59, #5eead4);
+	--color-sheet-teal-fill: light-dark(#99f6e4, #133e3b);
+	--color-sheet-cyan: light-dark(#155e75, #67e8f9);
+	--color-sheet-cyan-fill: light-dark(#a5f3fc, #163848);
+	--color-sheet-indigo: light-dark(#3730a3, #a5b4fc);
+	--color-sheet-indigo-fill: light-dark(#c7d2fe, #2f3062);
+	--color-sheet-violet: light-dark(#5b21b6, #c4b5fd);
+	--color-sheet-violet-fill: light-dark(#ddd6fe, #39245e);
+	--color-sheet-rose: light-dark(#9d174d, #f9a8d4);
+	--color-sheet-rose-fill: light-dark(#fbcfe8, #542440);
 }

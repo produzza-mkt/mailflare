@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { useSecurityStatus } from "@/components/settings/security-status-store";
 import { StepUpDialog } from "@/components/settings/step-up-dialog";
 import type { ManagedAccount } from "./types";
+import { PageHeader, Skeleton } from "@/design-system";
 import {
 	fetchManagedAccount,
 	getManagedAccountAvatarUrl,
@@ -77,14 +78,32 @@ export default function AccountDetailsPage() {
 		}
 	}
 
-	if (!account) return <p className="text-sm text-neutral-500">{message ?? t("account.loadingAccount")}</p>;
+	if (!account) {
+		return (
+			<div className="space-y-6">
+				<PageHeader title={t("account.detailsTitle")} description={t("account.detailsDescription")} />
+				{message ? <p className="text-sm text-neutral-500">{message}</p> : (
+					<section className="space-y-5 rounded-3xl bg-white p-6">
+						<Skeleton className="h-16 w-16 rounded-full" />
+						{(["auth.email", "common.name"] as const).map((label) => (
+							<div key={label} className="space-y-2">
+								<p className="text-sm font-medium">{t(label)}</p>
+								<Skeleton className="h-10 w-full" />
+							</div>
+						))}
+						<div className="flex items-center justify-between gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
+							<p className="text-sm font-semibold text-neutral-900">{t("account.enabled")}</p>
+							<Skeleton className="h-6 w-10 rounded-full" />
+						</div>
+					</section>
+				)}
+			</div>
+		);
+	}
 
 	return (
 		<div className="space-y-6">
-			<div>
-				<h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("account.detailsTitle")}</h1>
-				<p className="mt-2 text-sm text-neutral-500">{t("account.detailsDescription")}</p>
-			</div>
+			<PageHeader title={t("account.detailsTitle")} description={t("account.detailsDescription")} />
 			<section className="space-y-5 rounded-3xl bg-white p-6">
 				{!account.editable && (
 					<p className="rounded-2xl bg-neutral-50 p-4 text-sm text-neutral-500">

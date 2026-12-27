@@ -1,6 +1,5 @@
 "use client";
 
-import { mobilePrimaryActionClass } from "@/components/page-header-utils";
 import { confirmDestructive, confirmDialog } from "@/components/ui/confirm-dialog";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,6 +33,7 @@ import { useSecurityStatus } from "@/components/settings/security-status-store";
 import { StepUpDialog } from "@/components/settings/step-up-dialog";
 import { ClientRequestError } from "@/lib/http/client-error";
 import { Checkbox } from "@/components/ui/checkbox";
+import { PageHeader } from "@/design-system";
 
 export default function WebhooksPage() {
 	const { t } = useLanguage();
@@ -121,23 +121,14 @@ export default function WebhooksPage() {
 
 	return (
 		<div className="space-y-6">
-			<div className="flex flex-wrap items-end justify-between gap-4">
-				<div>
-					<h1 className="text-2xl font-semibold">{t("webhooks.title")}</h1>
-					<p className="mt-1 text-sm text-neutral-500">
-						{t("webhooks.description")}
-					</p>
-				</div>
-				<Button
-					className={mobilePrimaryActionClass}
+			<PageHeader title={t("webhooks.title")} description={t("webhooks.description")} primaryAction={<><Button
 					onClick={() => {
 						setError(null);
 						setDialogOpen(true);
 					}}
 				>
 					<Plus className="h-4 w-4" /> {t("webhooks.add")}
-				</Button>
-			</div>
+				</Button></>} />
 
 			{secret && (
 				<Card>

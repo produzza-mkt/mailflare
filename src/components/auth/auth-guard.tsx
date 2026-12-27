@@ -7,7 +7,7 @@ import type { AuthGuardProps } from "./auth-guard-types";
 import { LoadingTransition } from "@/components/loading-transition";
 import { saveUserTimeZonePreference } from "@/lib/time/client";
 
-export function AuthGuard({ children, mode = "protected", requireMailbox, requireRole, requirePrimary, requireFeature, allowAuthenticated }: AuthGuardProps) {
+export function AuthGuard({ children, mode = "protected", requireMailbox, requireRole, requirePrimary, requireFeature, allowAuthenticated, waitForData }: AuthGuardProps) {
 	const pathname = usePathname();
 	const router = useRouter();
 	const [authorized, setAuthorized] = useState(mode === "public");
@@ -37,7 +37,7 @@ export function AuthGuard({ children, mode = "protected", requireMailbox, requir
 				const data = response;
 				if (data.user?.id) saveUserTimeZonePreference(data.user.id, data.user.timeZone ?? null);
 				if (mode === "public") {
-					if (!allowAuthenticated) router.replace("/inbox");
+					if (!allowAuthenticated) router.replace("/");
 					return;
 				}
 
@@ -47,12 +47,12 @@ export function AuthGuard({ children, mode = "protected", requireMailbox, requir
 				}
 
 				if (pathname === "/setup" && data.isSetup === true) {
-					router.replace("/inbox");
+					router.replace("/");
 					return;
 				}
 
 				if (requireRole && data.user?.role !== requireRole) {
-					router.replace("/inbox");
+					router.replace("/");
 					return;
 				}
 
@@ -63,7 +63,7 @@ export function AuthGuard({ children, mode = "protected", requireMailbox, requir
 
 				if ((requireFeature === "calendar" && data.user?.calendarEnabled === false)
 					|| (requireFeature === "drive" && data.user?.driveEnabled === false)) {
-					router.replace("/inbox");
+					router.replace("/");
 					return;
 				}
 
@@ -89,5 +89,5 @@ export function AuthGuard({ children, mode = "protected", requireMailbox, requir
 	}, []);
 
 	if (mode === "public") return <>{children}</>;
-	return <LoadingTransition ready={authorized}>{children}</LoadingTransition>;
+	return <LoadingTransition ready={authorized} waitForData={waitForData}>{children}</LoadingTransition>;
 }

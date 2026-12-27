@@ -13,6 +13,8 @@ Deploy Mailflare to Cloudflare Workers, then connect your domain. For other plat
 
 `CF_TOKEN` is a scoped Cloudflare API token that Mailflare uses while it runs.
 
+Quickest way: [create the token with the permissions already filled in](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%225df633d6b41c42bcaf5b4a62b9d14b64%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dc44f27f48ab405392a5f69fe822bd01%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22e4589eb09e63436686cd64252a3aebeb%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22c4df38be41c247b3b4b7702e76eadae0%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%2279b3ec0d10ce4148a8f8bdc0cc5f97f2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%223030687196b94b638145a3953da2b699%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%224755a26eedb94da69e1066d98aa820be%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22c8fed203ed3043cba015a93ad1616f1f%22%2C%22type%22%3A%22read%22%7D%5D&name=mailflare-runtime), then pick the domains it covers. Or follow the manual steps:
+
 1. In Cloudflare, open **Manage Account → Account API Tokens** and create a token.
 2. In the policy, select **Specified Domains** and pick every domain you plan to connect.
 3. Add these permissions:
@@ -25,7 +27,8 @@ Deploy Mailflare to Cloudflare Workers, then connect your domain. For other plat
    | Email & Messaging → Email Routing Rules | Edit |
 
 4. To send mail through Cloudflare, add a second policy for **Entire Account** with **Email & Messaging → Email Sending: Edit**.
-5. To send through Cloudflare, open **Compute → Email Service → Email Sending**, buy a Paid Workers plan if you have none, then select **On-board domain** and follow the prompts.
+5. To use [video calls](calls-cloudflare.md), add **Account → Cloudflare Realtime: Edit** to the same token (as an account policy). The prefilled link above does not include it.
+6. To send through Cloudflare, open **Compute → Email Service → Email Sending**, buy a Paid Workers plan if you have none, then select **On-board domain** and follow the prompts.
 
 TODO: The README also lists "DNS Settings: Edit" and "Email Routing Addresses: Edit". Are they required?
 
@@ -35,7 +38,7 @@ Copy the token secret only. Do not add `Bearer` and do not use the token ID. The
 
 1. Click the button and sign in if asked.
 
-   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hieunc229/mailflare)
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/coworkinc/mailflare)
 
 2. Choose the account that owns your domain.
 3. Set the app name to exactly `mailflare`. **Do not rename it.**
@@ -82,7 +85,7 @@ Paste the prompt below into an agent with terminal access. Give it your account 
 See Cloudflare's [token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) and [Workers roles](https://developers.cloudflare.com/workers/authorization/workers/).
 
 ```text
-Install Mailflare from https://github.com/hieunc229/mailflare in my Cloudflare account.
+Install Mailflare from https://github.com/coworkinc/mailflare in my Cloudflare account.
 Ask me for my Cloudflare account ID, a scoped deployment API token, and a separate
 runtime CF_TOKEN through a secret input. Never print, commit, or place either token
 in a command argument or a tracked file. Use the deployment token only for Wrangler
@@ -128,6 +131,10 @@ Push sends new-mail notifications while the browser is closed.
 3. Set `VAPID_PUBLIC_KEY` and `VAPID_SUBJECT` as Worker variables. The subject is a `mailto:` address or your public HTTPS URL.
 
 Keep the same keys across deployments, or existing browser subscriptions stop working.
+
+## Single sign-on
+
+Optional sign-in through your own OpenID Connect provider. Set the `COWORKINC_OIDC_*` variables; see [single sign-on](single-sign-on.md).
 
 ## Database backups
 

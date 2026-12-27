@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BRANDING_ICON_ACCEPT, saveBranding } from "./utils";
+import { PageHeader } from "@/design-system";
 
 export default function BrandingPage() {
 	const { t } = useLanguage();
@@ -37,10 +38,7 @@ export default function BrandingPage() {
 	if (!branding.canCustomizeBranding) {
 		return (
 			<div className="space-y-6">
-				<div>
-					<h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("branding.title")}</h1>
-					<p className="mt-2 text-sm text-neutral-500">{t("branding.proOnly")}</p>
-				</div>
+				<PageHeader title={t("branding.title")} description={t("branding.proOnly")} />
 				<Card className="rounded-3xl border-0 bg-white p-6">
 					<CardHeader className="py-0">
 						<CardTitle className="flex items-center gap-2"><LockKeyhole className="h-5 w-5" />{t("branding.licenseRequired")}</CardTitle>
@@ -88,10 +86,7 @@ export default function BrandingPage() {
 
 	return (
 		<div className="space-y-6">
-			<div>
-				<h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("branding.title")}</h1>
-				<p className="mt-2 text-sm text-neutral-500">{t("branding.description")}</p>
-			</div>
+			<PageHeader title={t("branding.title")} description={t("branding.description")} />
 			<Card className="rounded-3xl border-0 bg-white p-6">
 				<CardHeader className="py-0">
 					<CardTitle className="flex items-center gap-2"><Palette className="h-5 w-5" />{t("branding.identity")}</CardTitle>

@@ -91,13 +91,18 @@ export const domains = sqliteTable(
 			.default("pending"),
 		routingStatus: text("routing_status"),
 		sendingSubdomainTag: text("sending_subdomain_tag"),
-		sendingProvider: text("sending_provider", { enum: ["none", "cloudflare", "resend", "ses"] }).notNull().default("none"),
-		receivingProvider: text("receiving_provider", { enum: ["none", "cloudflare", "resend", "ses"] }).notNull().default("cloudflare"),
+		// The enum list keeps the column shape; any provider id a connector plugin registers may be stored (see src/lib/mail-connectors/providers.ts).
+		sendingProvider: text("sending_provider", { enum: ["none", "cloudflare", "resend", "ses", "smtp"] }).$type<string>().notNull().default("none"),
+		receivingProvider: text("receiving_provider", { enum: ["none", "cloudflare", "resend", "ses", "imap"] }).$type<string>().notNull().default("cloudflare"),
 		sendingRequested: bool("sending_requested").notNull().default(false),
 		sendingEnabled: bool("sending_enabled").notNull().default(false),
 		routingEnabled: bool("routing_enabled").notNull().default(false),
 		/** The operator skipped adding/checking DNS; set until they confirm the records exist. */
 		dnsSkipped: bool("dns_skipped").notNull().default(false),
+		/** An admin chose to ignore an incomplete DNS/verification state: the inbox reminder stays quiet for this domain. */
+		dnsCheckIgnored: bool("dns_check_ignored").notNull().default(false),
+		/** Added by a user's "Send as" address on a domain this installation only sends for: no mailboxes, no receiving. */
+		sendAs: bool("send_as").notNull().default(false),
 		createdAt: timestamp("created_at")
 			.notNull()
 			.$defaultFn(() => new Date()),
@@ -168,6 +173,43 @@ export const mailboxAliases = sqliteTable(
 	(t) => [
 		uniqueIndex("mailbox_aliases_address_idx").on(t.domainId, t.localPart),
 		index("mailbox_aliases_mailbox_idx").on(t.mailboxId),
+	],
+);
+
+/**
+ * An address outside the mailboxes that a user may send from. `code` proves the inbox, `dns` a domain set up for the
+ * admin's send-as provider, `smtp` a login on the address's own mail server (its password is sealed, never stored plain).
+ */
+export const sendAsAddresses = sqliteTable(
+	"send_as_addresses",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		address: text("address").notNull(),
+		name: text("name"),
+		replyTo: text("reply_to"),
+		/** `none` until the user picks how to verify the address. */
+		method: text("method", { enum: ["none", "code", "dns", "smtp"] }).notNull().default("none"),
+		status: text("status", { enum: ["pending", "verified"] }).notNull().default("pending"),
+		codeHash: text("code_hash"),
+		codeExpiresAt: timestamp("code_expires_at"),
+		codeAttempts: integer("code_attempts").notNull().default(0),
+		smtpHost: text("smtp_host"),
+		smtpPort: integer("smtp_port"),
+		smtpSecurity: text("smtp_security", { enum: ["tls", "starttls"] }),
+		smtpUsername: text("smtp_username"),
+		smtpPassword: text("smtp_password"),
+		domainId: text("domain_id").references(() => domains.id, { onDelete: "set null" }),
+		verifiedAt: timestamp("verified_at"),
+		createdAt: timestamp("created_at")
+			.notNull()
+			.$defaultFn(() => new Date()),
+	},
+	(t) => [
+		uniqueIndex("send_as_addresses_user_address_idx").on(t.userId, t.address),
+		index("send_as_addresses_domain_idx").on(t.domainId),
 	],
 );
 
@@ -717,7 +759,7 @@ export const emailSuppressions = sqliteTable(
 		domainId: text("domain_id").notNull().references(() => domains.id, { onDelete: "cascade" }),
 		email: text("email").notNull(),
 		reason: text("reason", { enum: ["hard_bounce", "complaint", "manual"] }).notNull(),
-		source: text("source", { enum: ["resend", "ses", "dsn", "admin"] }).notNull(),
+		source: text("source", { enum: ["resend", "ses", "dsn", "admin"] }).$type<string>().notNull(),
 		detail: text("detail"),
 		/** Only confirmed entries are enforced. A single returned message (DSN) can be forged by a co-recipient, so it is stored unconfirmed. */
 		confirmed: bool("confirmed").notNull().default(true),
@@ -1272,6 +1314,96 @@ export const bookingConfirmationTemplates = sqliteTable("booking_confirmation_te
 	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
 });
 
+/**
+ * A booking a guest made on a public page, kept by Booking itself so it works without Calendar. One row per host
+ * (`group_id` ties the rows of one booking together). Taking a time is one conditional insert over these rows, so
+ * two guests cannot both win; a cancelled row no longer blocks. The event link is cleared if the event is deleted,
+ * the name is kept so the list still reads.
+ */
+export const bookings = sqliteTable(
+	"bookings",
+	{
+		id: text("id").primaryKey(),
+		groupId: text("group_id").notNull(),
+		eventId: text("event_id").references(() => bookingEvents.id, { onDelete: "set null" }),
+		eventName: text("event_name").notNull().default(""),
+		hostId: text("host_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+		startsAt: timestamp("starts_at").notNull(),
+		endsAt: timestamp("ends_at").notNull(),
+		guestName: text("guest_name").notNull(),
+		guestEmail: text("guest_email").notNull(),
+		otherGuests: text("other_guests").notNull().default("[]"),
+		notes: text("notes").notNull().default(""),
+		status: text("status", { enum: ["confirmed", "cancelled"] }).notNull().default("confirmed"),
+		createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+	},
+	(t) => [index("bookings_host_time_idx").on(t.hostId, t.startsAt), index("bookings_group_idx").on(t.groupId)],
+);
+
+/** Outside accounts (Gmail, any IMAP/SMTP) shown as mailboxes. Owned by the email-client app. */
+export const emailClientAccounts = sqliteTable(
+	"email_client_accounts",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+		mailboxId: text("mailbox_id").notNull().references(() => mailboxes.id, { onDelete: "cascade" }),
+		email: text("email").notNull(),
+		provider: text("provider").notNull(),
+		username: text("username").notNull(),
+		/** AES-256-GCM, see the app's `server/secrets.ts`. */
+		secret: text("secret").notNull(),
+		imapHost: text("imap_host").notNull(),
+		imapPort: integer("imap_port").notNull(),
+		imapSecurity: text("imap_security", { enum: ["tls", "starttls"] }).notNull(),
+		smtpHost: text("smtp_host").notNull(),
+		smtpPort: integer("smtp_port").notNull(),
+		smtpSecurity: text("smtp_security", { enum: ["tls", "starttls"] }).notNull(),
+		intervalMinutes: integer("interval_minutes").notNull().default(5),
+		lastSyncedAt: timestamp("last_synced_at"),
+		lastViewedAt: timestamp("last_viewed_at"),
+		lastError: text("last_error"),
+		lockedUntil: timestamp("locked_until"),
+		createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+	},
+	(t) => [uniqueIndex("email_client_accounts_mailbox_idx").on(t.mailboxId), index("email_client_accounts_user_idx").on(t.userId)],
+);
+
+export const emailClientFolders = sqliteTable(
+	"email_client_folders",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id").notNull().references(() => emailClientAccounts.id, { onDelete: "cascade" }),
+		path: text("path").notNull(),
+		role: text("role").notNull(),
+		/** The local label standing for a folder the user made on the server. */
+		folderId: text("folder_id"),
+		uidValidity: integer("uid_validity").notNull().default(0),
+		newestUid: integer("newest_uid").notNull().default(0),
+		oldestUid: integer("oldest_uid").notNull().default(0),
+		started: bool("started").notNull().default(false),
+	},
+	(t) => [uniqueIndex("email_client_folders_path_idx").on(t.accountId, t.path)],
+);
+
+/** Where each local message sits on the server, and what both sides last agreed on. No foreign key to `messages` on purpose. */
+export const emailClientMessages = sqliteTable(
+	"email_client_messages",
+	{
+		messageId: text("message_id").primaryKey(),
+		accountId: text("account_id").notNull().references(() => emailClientAccounts.id, { onDelete: "cascade" }),
+		folderPath: text("folder_path").notNull(),
+		uid: integer("uid").notNull(),
+		read: bool("read").notNull().default(false),
+		starred: bool("starred").notNull().default(false),
+		status: text("status").notNull(),
+		folderId: text("folder_id"),
+		bodyLoaded: bool("body_loaded").notNull().default(false),
+		/** The user deleted it for good here; the server copy is removed at the next sync. */
+		deleted: bool("deleted").notNull().default(false),
+	},
+	(t) => [index("email_client_messages_uid_idx").on(t.accountId, t.folderPath, t.uid)],
+);
+
 export const routingRules = sqliteTable(
 	"routing_rules",
 	{
@@ -1541,6 +1673,47 @@ export const webauthnChallenges = sqliteTable(
 );
 
 /**
+ * One OIDC sign-in, link or hand-off ticket in flight. Single-use, bound to a browser cookie; for a ticket,
+ * `state_hash` holds the SHA-256 of the ticket and the nonce and verifier are null.
+ */
+export const oidcAttempts = sqliteTable(
+	"oidc_attempts",
+	{
+		id: text("id").primaryKey(),
+		stateHash: text("state_hash").notNull().unique(),
+		purpose: text("purpose", { enum: ["login", "link", "ticket", "setup", "setup_link", "step_up", "step_up_ticket"] }).notNull(),
+		nonceHash: text("nonce_hash"),
+		codeVerifier: text("code_verifier"),
+		userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+		bindingHash: text("binding_hash").notNull(),
+		expiresAt: timestamp("expires_at").notNull(),
+		usedAt: timestamp("used_at"),
+		createdAt: timestamp("created_at")
+			.notNull()
+			.$defaultFn(() => new Date()),
+	},
+	(t) => [index("oidc_attempts_user_idx").on(t.userId), index("oidc_attempts_expires_idx").on(t.expiresAt)],
+);
+
+/** An account's link to one identity at an OIDC issuer; a login finds the user by (issuer, subject) only. */
+export const userIdentities = sqliteTable(
+	"user_identities",
+	{
+		id: text("id").primaryKey(),
+		issuer: text("issuer").notNull(),
+		subject: text("subject").notNull(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		createdAt: timestamp("created_at")
+			.notNull()
+			.$defaultFn(() => new Date()),
+		lastLoginAt: timestamp("last_login_at"),
+	},
+	(t) => [uniqueIndex("user_identities_subject_idx").on(t.issuer, t.subject), uniqueIndex("user_identities_user_issuer_idx").on(t.userId, t.issuer)],
+);
+
+/**
  * A short-lived, single-use permission to enrol a passkey. Created for the
  * first-run passkey account, a recovery-code flow, or an administrator who
  * sends a recovery link. Never a session: it may only reach enrolment routes.
@@ -1638,7 +1811,7 @@ export const appSettings = sqliteTable("app_settings", {
 	/** Per-user Drive storage cap in bytes; null means unlimited. */
 	driveStorageLimitBytes: integer("drive_storage_limit_bytes"),
 	resendApiKey: text("resend_api_key"),
-	/** JSON: AWS access key, secret and region (see src/lib/aws/config.ts). */
+	/** JSON: AWS access key, secret and region (see packages/plugin-email-ses/src/config.ts). */
 	awsConfig: text("aws_config"),
 	/** JSON: the shared SES inbound resources Mailflare created (bucket, topic, rule set, webhook token). */
 	sesReceiving: text("ses_receiving"),
@@ -1661,7 +1834,7 @@ export const appSettings = sqliteTable("app_settings", {
 	/** Run the update workflow and apply pending migrations automatically (cron). Off by default. */
 	autoUpdate: bool("auto_update").notNull().default(false),
 	/** Release version the cron last dispatched, so it does not dispatch the same one every five minutes. */
-	/** "release": update on a new package.json version; "commit": update on any new upstream commit. */
+	/** "release": update when the source repository publishes a new release; "commit": update on any new upstream commit. */
 	autoUpdateChannel: text("auto_update_channel", { enum: ["release", "commit"] }).notNull().default("release"),
 	autoUpdateDispatchedVersion: text("auto_update_dispatched_version"),
 	/** Largest encoded message (MB) sent with its files attached; bigger files go as download cards. */
@@ -1676,12 +1849,14 @@ export const appSettings = sqliteTable("app_settings", {
 	davEnabled: bool("dav_enabled").notNull().default(false),
 	/** CardDAV (contacts sync) endpoints answer only when an administrator turns this on; migration 0115 copies `dav_enabled` into it. */
 	davContactsEnabled: bool("dav_contacts_enabled").notNull().default(false),
+	/** Users may add outside addresses to send from (Settings > Inbox > Send as). */
+	sendAsEnabled: bool("send_as_enabled").notNull().default(false),
 	/** "off" ignores bounce and complaint events, "record" stores them, "enforce" also refuses to send to those recipients. */
 	suppressionMode: text("suppression_mode", { enum: ["off", "record", "enforce"] }).notNull().default("off"),
 	/** Resend webhook for email.bounced and email.complained; separate from the receiving webhook above. */
 	resendEventsWebhookId: text("resend_events_webhook_id"),
 	resendEventsWebhookSecret: text("resend_events_webhook_secret"),
-	/** JSON: the SNS topic, URL token and SES identities that feed bounces and complaints (see src/lib/deliverability/ses-feed.ts). */
+	/** JSON: the SNS topic, URL token and SES identities that feed bounces and complaints (see packages/plugin-email-ses/src/feed.ts). */
 	sesFeedback: text("ses_feedback"),
 	updatedAt: timestamp("updated_at")
 		.notNull()
@@ -1693,7 +1868,7 @@ export const licenseSettings = sqliteTable("license_settings", {
 	instanceId: text("instance_id").notNull().unique(),
 	instanceUrl: text("instance_url"),
 	licenseKeyHash: text("license_key_hash"),
-	plan: text("plan", { enum: ["community", "pro", "team"] }).notNull().default("community"),
+	plan: text("plan", { enum: ["community", "pro", "team", "business"] }).notNull().default("community"),
 	state: text("state", { enum: ["inactive", "active", "invalid", "expired", "deactivated"] })
 		.notNull()
 		.default("inactive"),
@@ -1926,6 +2101,60 @@ export const importJobs = sqliteTable("import_jobs", {
 	finishedAt: timestamp("finished_at"),
 }, (t) => [index("import_jobs_user_idx").on(t.userId, t.createdAt), index("import_jobs_status_idx").on(t.status, t.updatedAt)]);
 
+/** Runtime state of a plugin: whether it runs, and the admin's explicit wish to have it in or out of the build. */
+export const pluginStates = sqliteTable("plugin_states", {
+	pluginId: text("plugin_id").primaryKey(),
+	enabled: bool("enabled").notNull().default(true),
+	/** The version whose install hook last ran. */
+	installedVersion: text("installed_version"),
+	choice: text("choice", { enum: ["install", "remove"] }),
+	choiceBy: text("choice_by"),
+	choiceSurface: text("choice_surface"),
+	choiceAt: timestamp("choice_at"),
+	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+});
+
+/** Generic storage for plugins that do not need their own tables. `id` is `<plugin>/<collection>/<record>`. */
+export const pluginRecords = sqliteTable("plugin_records", {
+	id: text("id").primaryKey(),
+	pluginId: text("plugin_id").notNull(),
+	collection: text("collection").notNull(),
+	recordId: text("record_id").notNull(),
+	data: text("data").notNull(),
+	indexKey: text("index_key"),
+	sortValue: integer("sort_value"),
+	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+}, (t) => [
+	index("plugin_records_key_idx").on(t.pluginId, t.collection, t.indexKey, t.sortValue),
+	index("plugin_records_sort_idx").on(t.pluginId, t.collection, t.sortValue),
+]);
+
+/**
+ * A video room made for a calendar event by the Calls app. `request_id` is chosen by the caller and survives
+ * retries, so asking again after a time-out finds this row instead of making a second room. `event_id` is not a
+ * foreign key: the room stays readable (and can be cancelled again) if its event is gone.
+ */
+export const meetingLinks = sqliteTable("meeting_links", {
+	id: text("id").primaryKey(),
+	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	eventId: text("event_id").notNull(),
+	requestId: text("request_id").notNull(),
+	provider: text("provider").notNull(),
+	providerRoomId: text("provider_room_id"),
+	joinUrl: text("join_url"),
+	status: text("status", { enum: ["pending", "ready", "failed", "cancelled"] }).notNull().default("pending"),
+	error: text("error"),
+	/** The event's invitations wait for the room: set when creating it failed, cleared once they went out. */
+	invitesHeld: bool("invites_held").notNull().default(false),
+	startsAt: timestamp("starts_at").notNull(),
+	endsAt: timestamp("ends_at").notNull(),
+	createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+	updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+}, (t) => [
+	uniqueIndex("meeting_links_request_idx").on(t.userId, t.requestId),
+	index("meeting_links_event_idx").on(t.eventId),
+]);
+
 export const schema = {
 	users,
 	domains,
@@ -1970,9 +2199,17 @@ export const schema = {
 	agentConversations,
 	agentChatMessages,
 	mcpCredentials,
+	emailClientAccounts,
+	emailClientFolders,
+	emailClientMessages,
+	pluginStates,
+	pluginRecords,
+	meetingLinks,
 	agentJobs,
 	agentDraftMetadata,
 	agentSendApprovals,
 	mcpKeyMailboxes,
 	importJobs,
+	oidcAttempts,
+	userIdentities,
 };

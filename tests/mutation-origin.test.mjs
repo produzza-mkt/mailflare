@@ -1,3 +1,4 @@
+import { pluginDirectories } from "../scripts/plugin-dirs.mjs";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -89,13 +90,17 @@ const EXEMPT = {
 	"accounts/[id]/mailbox-access/route.ts": "stub that answers 410 and does nothing",
 	"auth/device/route.ts": "mobile sign-in by credentials in the body; DELETE authenticates with a device key",
 	"mobile/push/route.ts": "device key bearer token",
+	"jmap/route.ts": "JMAP API: API-key bearer or app password with the jmap scope; never the session cookie",
+	"well-known/jmap/route.ts": "JMAP discovery: same bearer authentication as /jmap",
 	"inbound/route.ts": "signed webhook from the relay Worker (INBOUND_WEBHOOK_SECRET)",
+	"inbound/[provider]/route.ts": "Provider webhook; the connector verifies its own signature",
 	"inbound/resend/route.ts": "Svix-signed provider webhook",
 	"inbound/upload/route.ts": "signed request from the relay Worker (INBOUND_WEBHOOK_SECRET), Vercel only",
 	"internal/not-found/route.ts": "answers 404 and does nothing",
 	"internal/queue/[name]/route.ts": "QStash-signed queue delivery, Vercel only",
 	"queues/route.ts": "Vercel Queues delivery to a private function, Vercel only",
 	"inbound/ses/route.ts": "SNS endpoint guarded by a secret URL token",
+	"provider-events/[provider]/route.ts": "Provider event webhook; the connector verifies its own signature",
 	"provider-events/resend/route.ts": "Svix-signed provider webhook (bounce and complaint events)",
 	"provider-events/ses/route.ts": "SNS endpoint guarded by a secret URL token and the SNS signature",
 	"public/booking/[eventId]/route.ts": "public booking form, designed to be posted from external pages",
@@ -104,6 +109,9 @@ const EXEMPT = {
 	"auth/password-reset/request/route.ts": "pre-session, Turnstile protected",
 	"auth/password-reset/confirm/route.ts": "pre-session, proves a single-use emailed token",
 	"auth/mfa/verify/route.ts": "pre-session, proves a login challenge token",
+	"auth/phone-link/redeem/route.ts": "pre-session, redeems a single-use code created by a signed-in session after step-up; refuses a foreign-site request itself",
+	"auth/oidc/setup/start/route.ts": "pre-session, a setup link's token in the body proves which account it is for; refuses a foreign-site request itself and sets only the ep_oidc binding cookie",
+	"auth/oidc/complete/route.ts": "pre-session, redeems a single-use sign-in ticket bound to the browser that started the attempt (ep_oidc cookie); refuses a foreign-site request itself",
 	"auth/passkey/mfa/options/route.ts": "pre-session login challenge",
 	"auth/passkey/mfa/verify/route.ts": "pre-session login challenge",
 	"auth/passkey/options/route.ts": "pre-session passkey sign-in",
@@ -136,7 +144,10 @@ function mutationExports(source) {
 	}
 	return found;
 }
+const SDK_HOST = "@mailflare/plugin-sdk/host/";
 const resolveImport = (file, specifier) => {
+	// An app reaches system code through the SDK host facade, which re-exports the module at the same path under src/.
+	if (specifier.startsWith(SDK_HOST)) specifier = `@/${specifier.slice(SDK_HOST.length)}`;
 	const base = specifier.startsWith("@/") ? join(root, "src", specifier.slice(2)) : specifier.startsWith(".") ? resolve(dirname(file), specifier) : null;
 	return base && [`${base}.ts`, join(base, "index.ts")].find((candidate) => existsSync(candidate));
 };
@@ -160,7 +171,10 @@ function handlerSource(file, seen = new Set()) {
 	}
 	return all;
 }
-const handlers = [...walk(api)].map((file) => ({ file, relative: file.slice(api.length + 1).replaceAll("\\", "/") }))
+// Routes an app owns live in its package; the files left in src/app/api only hand over to them.
+const packageRoutes = [...pluginDirectories(root)].filter(([id, directory]) => id.startsWith("app-") && existsSync(join(directory, "src", "routes")))
+	.flatMap(([, directory]) => { const base = join(directory, "src", "routes"); return [...walk(base)].map((file) => ({ file, relative: file.slice(base.length + 1).replaceAll("\\", "/") })); });
+const handlers = [...[...walk(api)].filter((file) => !/appRoute\(|dispatchAppRoute\(/.test(readFileSync(file, "utf8"))).map((file) => ({ file, relative: file.slice(api.length + 1).replaceAll("\\", "/") })), ...packageRoutes]
 	.map((entry) => ({ ...entry, methods: [...mutationExports(readFileSync(entry.file, "utf8"))] }))
 	.filter((entry) => entry.methods.length);
 

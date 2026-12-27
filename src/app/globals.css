@@ -2,6 +2,8 @@
 @import "../design-system/tokens/theme.css";
 
 /* Documentation holds example class strings; they must not generate CSS. */
+/* Downloaded plugins: gitignored, so Tailwind would not find their classes on its own. */
+@source "../../packages";
 @source not "../../docs";
 @source not "../design-system/DESIGN_SYSTEM.md";
 
@@ -18,25 +20,28 @@
 	--primary-foreground: #ffffff;
 }
 
+@theme {
+	--font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+}
+
 @theme inline {
 	--color-background: var(--background);
 	--color-foreground: var(--foreground);
-	--font-sans: var(--font-geist-sans);
-	--no-font-mono: var(--font-geist-mono);
+	--no-font-mono: 'Courier New', Courier, monospace;
 }
 
 body {
 	background: var(--background);
 	color: var(--foreground);
-	font-family: var(--font-geist-sans), system-ui, sans-serif;
+	font-family: var(--font-sans);
 }
 
 pre {
-	font-family: var(--font-geist-sans), system-ui, sans-serif;
+	font-family: var(--font-sans);
 }
 
 .text {
-	font-family: var(--font-geist-sans), system-ui, sans-serif;
+	font-family: var(--font-sans);
 }
 
 @keyframes dialog-overlay-show {
@@ -565,7 +570,7 @@ button {
 }
 
 [data-settings-content] [data-setting-row] {
-	align-items: center;
+	align-items: start;
 	@apply border-t border-line;
 	padding-block: 1.25rem;
 }
@@ -600,9 +605,51 @@ button {
 	}
 }
 
+/* The first setting of a section has no divider above it; later groups inside it keep theirs. */
+[data-settings-content] [data-section-body] > [data-setting-row]:first-child,
+[data-settings-content] [data-section-body] > :first-child > [data-setting-row]:first-child,
+[data-settings-content] [data-section-body] > :first-child > :first-child > [data-setting-row]:first-child,
+[data-settings-content] [data-section-body] > :first-child > :first-child > :first-child > [data-setting-row]:first-child,
+[data-settings-content] [data-section-body] > :first-child > :first-child > :first-child > :first-child > [data-setting-row]:first-child,
+[data-settings-content] [data-section-body] > :first-child > :first-child > :first-child > :first-child > :first-child > [data-setting-row]:first-child {
+	border-top-width: 0;
+	padding-top: 0;
+}
+
+/* The last setting of a section has no space below it; the container's own padding is enough. */
+[data-settings-content] [data-section-body] > [data-setting-row]:last-child,
+[data-settings-content] [data-section-body] > :last-child > [data-setting-row]:last-child {
+	padding-bottom: 0;
+}
+
 /* No divider or gap between a page heading and the first setting under it. */
 [data-settings-content] .settings-heading + * > [data-setting-row]:first-child,
 [data-settings-content] .settings-heading + * > :first-child > [data-setting-row]:first-child {
 	border-top-width: 0;
 	padding-top: 0;
+}
+
+/* The launcher's grid of apps grows into place as one piece. */
+@keyframes launcher-grid-enter {
+	from { opacity: 0; transform: scale(0.92); }
+	to { opacity: 1; transform: scale(1); }
+}
+.launcher-grid { animation: launcher-grid-enter 320ms ease-out 100ms backwards; }
+
+/* The message box rises in last, after the top bar and the icons have started. */
+@keyframes launcher-box-enter {
+	from { opacity: 0; transform: translateY(24px); }
+	to { opacity: 1; transform: translateY(0); }
+}
+.launcher-box { animation: launcher-box-enter 360ms ease-out 300ms backwards; }
+
+/* Behind the splash the entrances hold their first frame. */
+[data-content-hidden] .launcher-grid,
+[data-content-hidden] .launcher-box,
+[data-content-hidden] .agent-nav-left,
+[data-content-hidden] .agent-nav-right { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+	.launcher-grid,
+	.launcher-box { animation: none; }
 }

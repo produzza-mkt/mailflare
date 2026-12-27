@@ -18,10 +18,24 @@ function Window({ tone, layout }: { tone: keyof typeof TONES; layout: NonNullabl
 	const color = TONES[tone];
 	const line = cn("h-0.5 rounded-full", color.line);
 	const accent = cn("h-0.5 rounded-full", color.accent);
+	/** A drawn email list: hairlines between empty rows. */
+	const rows = (count: number, className: string) => (
+		<span className={cn("flex flex-col divide-y px-1", tone === "auto" && "divide-line", className)}>
+			{Array.from({ length: count }, (_, row) => <span key={row} className="flex-1" />)}
+		</span>
+	);
+	/** A drawn open email, the same in every layout that shows one. */
+	const content = (className: string) => (
+		<span className={cn("flex flex-1 flex-col gap-0.5 p-1", tone === "auto" && "border-line-strong", className)}>
+			<span className={cn(accent, "w-1/2")} />
+			<span className={line} />
+			<span className={cn(line, "w-2/3")} />
+		</span>
+	);
 	return (
 		<span className={cn("flex h-full w-full p-2", color.frame)}>
 			<span className={cn("flex flex-1 overflow-hidden rounded-sm shadow-sm", color.page)}>
-				<span className={cn("w-3 shrink-0", color.side)} />
+				{layout === "message" && <span className={cn("w-3 shrink-0", color.side)} />}
 				{layout === "message" && (
 					<span className="flex flex-1 flex-col gap-1 p-1.5">
 						<span className={cn(accent, "w-1/2 self-end")} />
@@ -34,30 +48,17 @@ function Window({ tone, layout }: { tone: keyof typeof TONES; layout: NonNullabl
 				)}
 				{layout === "columns" && (
 					<>
-						<span className="flex w-2/5 flex-col gap-1.5 p-1.5">
-							<span className={accent} />
-							<span className={line} />
-							<span className={line} />
-							<span className={line} />
-							<span className={line} />
-						</span>
-						<span className={cn("flex flex-1 flex-col gap-1 border-l p-1.5", tone === "auto" && "border-line")}>
-							<span className={cn(line, "w-1/2")} />
-							<span className={line} />
-							<span className={line} />
-							<span className={cn(line, "w-2/3")} />
-						</span>
+						{rows(6, "w-1/4 px-0.5")}
+						{content("border-l")}
 					</>
 				)}
-				{layout === "rows" && (
-					<span className="flex flex-1 flex-col gap-1.5 p-1.5">
-						<span className={accent} />
-						<span className={line} />
-						<span className={line} />
-						<span className={line} />
-						<span className={line} />
+				{layout === "split" && (
+					<span className="flex flex-1 flex-col">
+						{rows(2, "h-5/11")}
+						{content("border-t")}
 					</span>
 				)}
+				{layout === "rows" && rows(5, "flex-1")}
 			</span>
 		</span>
 	);

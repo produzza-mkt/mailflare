@@ -3,30 +3,34 @@
 import { Plus, Trash2 } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/design-system";
+import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import type { AccountAliasesProps } from "./types";
 
-export function AccountAliases({ domains, domainId, username, useAllDomains, onUseAllDomainsChange, aliases, onAliasesChange }: AccountAliasesProps) {
+export function AccountAliases({ domains, domainId, username, useAllDomains, onUseAllDomainsChange, aliases, onAliasesChange, showAliases = true }: AccountAliasesProps) {
 	const { t } = useLanguage();
 	const availableDomains = domains.filter((domain) => domain.status === "active");
+	const addAlias = () => onAliasesChange([
+		...aliases,
+		{ id: crypto.randomUUID(), localPart: username.trim(), domainId: (availableDomains.find((domain) => domain.id !== domainId) ?? availableDomains[0]).id },
+	]);
 	return (
 		<div className="space-y-4 border-t border-neutral-100 pt-4">
-			<label className="flex items-start gap-3 rounded-xl bg-neutral-50 p-4">
-				<Checkbox checked={useAllDomains} onChange={(event) => onUseAllDomainsChange(event.target.checked)} />
-				<span>
-					<span className="block text-sm font-medium">{t("aliases.useAll")}</span>
-					<span className="mt-1 block text-sm text-neutral-500">
-						{t("aliases.useAllHint")}
-					</span>
-				</span>
-			</label>
-			<div className="space-y-3">
-				<div>
-					<p className="text-sm font-medium">{t("aliases.additional")} <span className="font-normal text-neutral-500">{t("aliases.optional")}</span></p>
-					<p className="mt-1 text-sm text-neutral-500">{t("aliases.hint")}</p>
+			<div className="flex items-center justify-between gap-3">
+				<div className="min-w-0">
+					<Label htmlFor="account-use-all-domains" className="block text-sm font-medium">{t("aliases.useAll")}</Label>
+					<p className="mt-0.5 text-xs text-neutral-500">{t("aliases.useAllHint")}</p>
 				</div>
+				<Switch id="account-use-all-domains" size="sm" checked={useAllDomains} onCheckedChange={onUseAllDomainsChange} aria-label={t("aliases.useAll")} />
+			</div>
+			{!showAliases ? null : aliases.length === 0 ? (
+				<Button type="button" variant="ghost" size="sm" className="-ml-2 justify-start text-blue-600 hover:bg-transparent hover:text-blue-700" disabled={!availableDomains.length} onClick={addAlias}>
+					<Plus className="h-4 w-4" /> {t("aliases.add")}
+				</Button>
+			) : (
+			<div className="space-y-3">
 				{aliases.map((alias, index) => (
 					<div key={alias.id} className="flex items-center gap-2">
 						<div className="flex min-w-0 flex-1 items-center gap-1 rounded-md border border-neutral-200 bg-white">
@@ -57,13 +61,11 @@ export function AccountAliases({ domains, domainId, username, useAllDomains, onU
 						</Button>
 					</div>
 				))}
-				<Button type="button" variant="outline" disabled={!availableDomains.length} onClick={() => onAliasesChange([
-					...aliases,
-					{ id: crypto.randomUUID(), localPart: username.trim(), domainId: (availableDomains.find((domain) => domain.id !== domainId) ?? availableDomains[0]).id },
-				])}>
+				<Button type="button" variant="ghost" size="sm" className="-ml-2 justify-start text-blue-600 hover:bg-transparent hover:text-blue-700" disabled={!availableDomains.length} onClick={addAlias}>
 					<Plus className="h-4 w-4" /> {t("aliases.add")}
 				</Button>
 			</div>
+			)}
 		</div>
 	);
 }

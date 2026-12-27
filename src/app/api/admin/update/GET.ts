@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
+import { refuseInTenancy } from "@/lib/tenancy";
 import { getAutoUpdateSettings } from "@/lib/update/auto-update";
 import { authorizeAdminRequest, getUpdateStatus } from "./utils";
 
 export async function GET(request: Request) {
+	const refused = refuseInTenancy();
+	if (refused) return refused;
 	const authorization = await authorizeAdminRequest(request);
 	if ("error" in authorization) return authorization.error;
 

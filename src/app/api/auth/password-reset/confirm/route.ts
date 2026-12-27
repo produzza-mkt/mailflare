@@ -5,9 +5,12 @@ import { allowLoginAttempt } from "@/lib/auth/rate-limit";
 import { readJsonBody } from "@/lib/http/request";
 import { RequestBodyTooLargeError } from "@/lib/http/errors";
 import { completePasswordReset } from "@/lib/auth/password-reset";
+import { isPasswordLoginEnabled } from "@/lib/auth/password-policy";
+import { authError } from "@/lib/http/auth-error";
 
 export async function POST(request: Request) {
 	const env = getEnv();
+	if (!isPasswordLoginEnabled(env)) return authError("password_login_disabled", 403);
 	let body: unknown;
 	try {
 		body = await readJsonBody(request, 16 * 1024);

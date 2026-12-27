@@ -8,6 +8,7 @@ import { RoutingRuleSelect } from "@/components/settings/domain-routing/routing-
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchAdminRoutingDomains } from "./utils";
+import { PageHeader } from "@/design-system";
 
 export default function RoutingPage() {
 	const { t } = useLanguage();
@@ -21,12 +22,7 @@ export default function RoutingPage() {
 
 	return (
 		<div className="space-y-8">
-			<div>
-				<h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("routingAdmin.title")}</h1>
-				<p className="mt-1 text-sm text-neutral-500">
-					{t("routingAdmin.description")}
-				</p>
-			</div>
+			<PageHeader title={t("routingAdmin.title")} description={t("routingAdmin.description")} />
 
 			<section className="space-y-4">
 				<div>

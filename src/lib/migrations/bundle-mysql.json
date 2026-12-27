@@ -657,6 +657,47 @@
       "statements": [
         "CREATE INDEX `messages_starred_idx` ON `messages` (`mailbox_id`,`starred`,`created_at`,`id`);"
       ]
+    },
+    {
+      "name": "0044_add_plugins.sql",
+      "statements": [
+        "CREATE TABLE `plugin_states` (\n\t`plugin_id` varchar(191) NOT NULL,\n\t`enabled` boolean NOT NULL DEFAULT true,\n\t`installed_version` longtext,\n\t`choice` varchar(64),\n\t`choice_by` longtext,\n\t`choice_surface` longtext,\n\t`choice_at` bigint,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `plugin_states_plugin_id` PRIMARY KEY(`plugin_id`)\n);",
+        "CREATE TABLE `plugin_records` (\n\t`id` varchar(191) NOT NULL,\n\t`plugin_id` varchar(191) NOT NULL,\n\t`collection` varchar(191) NOT NULL,\n\t`record_id` longtext NOT NULL,\n\t`data` longtext NOT NULL,\n\t`index_key` varchar(191),\n\t`sort_value` bigint,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `plugin_records_id` PRIMARY KEY(`id`)\n);",
+        "CREATE INDEX `plugin_records_key_idx` ON `plugin_records` (`plugin_id`,`collection`,`index_key`,`sort_value`);",
+        "CREATE INDEX `plugin_records_sort_idx` ON `plugin_records` (`plugin_id`,`collection`,`sort_value`);"
+      ]
+    },
+    {
+      "name": "0045_add_meeting_links.sql",
+      "statements": [
+        "CREATE TABLE `meeting_links` (\n\t`id` varchar(191) NOT NULL,\n\t`user_id` varchar(191) NOT NULL,\n\t`event_id` varchar(191) NOT NULL,\n\t`request_id` varchar(191) NOT NULL,\n\t`provider` longtext NOT NULL,\n\t`provider_room_id` longtext,\n\t`join_url` longtext,\n\t`status` varchar(64) NOT NULL DEFAULT 'pending',\n\t`error` longtext,\n\t`invites_held` boolean NOT NULL DEFAULT false,\n\t`starts_at` bigint NOT NULL,\n\t`ends_at` bigint NOT NULL,\n\t`created_at` bigint NOT NULL,\n\t`updated_at` bigint NOT NULL,\n\tCONSTRAINT `meeting_links_id` PRIMARY KEY(`id`),\n\tCONSTRAINT `meeting_links_request_idx` UNIQUE(`user_id`,`request_id`)\n);",
+        "ALTER TABLE `meeting_links` ADD CONSTRAINT `meeting_links_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "CREATE INDEX `meeting_links_event_idx` ON `meeting_links` (`event_id`);"
+      ]
+    },
+    {
+      "name": "0046_send_as.sql",
+      "statements": [
+        "ALTER TABLE `app_settings` ADD `send_as_enabled` boolean NOT NULL DEFAULT false;",
+        "ALTER TABLE `domains` ADD `send_as` boolean NOT NULL DEFAULT false;"
+      ]
+    },
+    {
+      "name": "0047_dns_check_ignored.sql",
+      "statements": [
+        "ALTER TABLE `domains` ADD `dns_check_ignored` boolean NOT NULL DEFAULT false;"
+      ]
+    },
+    {
+      "name": "0048_oidc_sign_in.sql",
+      "statements": [
+        "CREATE TABLE `oidc_attempts` (\n\t`id` varchar(191) NOT NULL,\n\t`state_hash` varchar(191) NOT NULL,\n\t`purpose` varchar(64) NOT NULL,\n\t`nonce_hash` longtext,\n\t`code_verifier` longtext,\n\t`user_id` varchar(191),\n\t`binding_hash` longtext NOT NULL,\n\t`expires_at` bigint NOT NULL,\n\t`used_at` bigint,\n\t`created_at` bigint NOT NULL,\n\tCONSTRAINT `oidc_attempts_id` PRIMARY KEY(`id`),\n\tCONSTRAINT `oidc_attempts_state_hash_unique` UNIQUE(`state_hash`)\n);",
+        "CREATE TABLE `user_identities` (\n\t`id` varchar(191) NOT NULL,\n\t`issuer` varchar(191) NOT NULL,\n\t`subject` varchar(191) NOT NULL,\n\t`user_id` varchar(191) NOT NULL,\n\t`created_at` bigint NOT NULL,\n\t`last_login_at` bigint,\n\tCONSTRAINT `user_identities_id` PRIMARY KEY(`id`),\n\tCONSTRAINT `user_identities_subject_idx` UNIQUE(`issuer`,`subject`),\n\tCONSTRAINT `user_identities_user_issuer_idx` UNIQUE(`user_id`,`issuer`)\n);",
+        "CREATE INDEX `oidc_attempts_user_idx` ON `oidc_attempts` (`user_id`);",
+        "CREATE INDEX `oidc_attempts_expires_idx` ON `oidc_attempts` (`expires_at`);",
+        "ALTER TABLE `oidc_attempts` ADD CONSTRAINT `oidc_attempts_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "ALTER TABLE `user_identities` ADD CONSTRAINT `user_identities_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE cascade ON UPDATE no action;"
+      ]
     }
   ]
 }

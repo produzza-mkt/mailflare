@@ -1,21 +1,25 @@
 {
   "name": "mailflare",
-  "version": "0.5.8",
+  "version": "0.6.5",
   "private": true,
+  "workspaces": [
+    "src/plugins/sdk"
+  ],
   "scripts": {
-    "dev": "npm run db:bundle && vp dev --port 3000",
-    "build": "npm run db:bundle && vp build",
+    "dev": "npm run db:bundle && vp dev . --port 3000",
+    "build": "npm run db:bundle && vp build .",
     "build:next": "npm run db:bundle && MAILFLARE_RUNTIME=node next build",
-    "start": "vp preview --port 3000",
+    "start": "vp preview . --port 3000",
     "lint": "vp lint .",
     "deploy": "npm run build && npm run deploy:worker",
     "deploy:worker": "wrangler deploy",
     "deploy:local": "npm run deploy",
     "upload": "npm run build && wrangler versions upload",
-    "preview": "npm run build && vp preview --port 3000",
+    "preview": "npm run build && vp preview . --port 3000",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv ./cloudflare-env.d.ts",
     "push:keys": "node scripts/generate-vapid-keys.mjs",
-    "db:bundle": "node scripts/generate-migration-bundle.mjs && node scripts/generate-docs-bundle.mjs",
+    "db:bundle": "node scripts/generate-migration-bundle.mjs && node scripts/generate-docs-bundle.mjs && node scripts/fetch-plugins.mjs && node scripts/resolve-plugins.mjs",
+    "test": "npm run db:bundle && node --test tests/*.test.mjs packages/*/tests/*.test.mjs",
     "db:generate": "drizzle-kit generate",
     "db:generate:pg": "MAILFLARE_DB_DIALECT=postgres drizzle-kit generate --config=drizzle.config.pg.ts",
     "db:generate:mysql": "MAILFLARE_DB_DIALECT=mysql drizzle-kit generate --config=drizzle.config.mysql.ts",
@@ -34,7 +38,7 @@
   "cloudflare": {
     "bindings": {
       "CF_TOKEN": {
-        "description": "Runtime Cloudflare API token used by Mailflare onboarding to call the Zones, DNS, and Email Routing APIs. Cloudflare's deploy/build token is not passed to the app, so create this separately at https://dash.cloudflare.com/profile/api-tokens with `Zone Read`, `DNS Edit`, `Email Routing Edit`, and `Email Routing Rules Write` permissions for the zones you will connect. Add `Email Sending Edit` to enable outbound mail. Paste only the token secret value, without `Bearer`."
+        "description": "Runtime Cloudflare API token used by Mailflare onboarding to call the Zones, DNS, and Email Routing APIs. Cloudflare's deploy/build token is not passed to the app, so create this separately at https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%225df633d6b41c42bcaf5b4a62b9d14b64%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dc44f27f48ab405392a5f69fe822bd01%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22e4589eb09e63436686cd64252a3aebeb%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22c4df38be41c247b3b4b7702e76eadae0%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%2279b3ec0d10ce4148a8f8bdc0cc5f97f2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%223030687196b94b638145a3953da2b699%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%224755a26eedb94da69e1066d98aa820be%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22c8fed203ed3043cba015a93ad1616f1f%22%2C%22type%22%3A%22read%22%7D%5D&name=mailflare-runtime with `Zone Read`, `DNS Edit`, `Email Routing Edit`, and `Email Routing Rules Write` permissions for the zones you will connect. Add `Email Sending Edit` to enable outbound mail. Paste only the token secret value, without `Bearer`."
       },
       "TURNSTILE_SECRET_KEY": {
         "description": "Cloudflare Turnstile secret key used to verify login and first-run registration challenges. Pair with NEXT_PUBLIC_TURNSTILE_SITE_KEY at build time."
@@ -67,6 +71,7 @@
     "@ai-sdk/anthropic": "4.0.63",
     "@ai-sdk/openai": "4.0.75",
     "@ai-sdk/openai-compatible": "^3.0.55",
+    "@cloudflare/realtimekit": "^2.2.0",
     "@libsql/client": "^0.18.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "@neondatabase/serverless": "^1.2.0",
@@ -91,6 +96,8 @@
     "css-tree": "^3.2.1",
     "dompurify": "^3.4.17",
     "drizzle-orm": "^0.45.2",
+    "imap-handler": "^1.4.0",
+    "jose": "^6.3.1",
     "mailauth": "^8.2.0",
     "mysql2": "^3.24.6",
     "nanoid": "^5.1.16",
@@ -114,7 +121,7 @@
     "tldts": "^7.4.16",
     "vinext": "1.0.0-beta.13",
     "workers-ai-provider": "^4.0.0",
-    "ws": "^8.21.0",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -150,6 +157,15 @@
     "wrangler": "^4.127.1"
   },
   "overrides": {
+    "@ai-sdk/provider-utils": {
+      "undici": "^7.30.5"
+    },
+    "mailauth": {
+      "fast-xml-parser": "^5.12.1"
+    },
+    "smtp-server": {
+      "nodemailer": "^10.5.0"
+    },
     "@esbuild-kit/core-utils": {
       "esbuild": "^0.25.4"
     },

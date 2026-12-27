@@ -10,7 +10,12 @@ import { getRequestTimeZone } from "@/lib/time/utils";
 import { temporaryMcpServersSchema } from "@/lib/agent/mcp/schema";
 import { chatFilesSchema } from "@/lib/agent/file-tools";
 
-const schema = z.object({ mailboxId: z.string().min(1), conversationId: z.string().nullish(), text: z.string().trim().max(4_000).default(""), timeZone: z.string().max(80).optional(), currentMessageId: z.string().max(100).nullish(), mcpServers: temporaryMcpServersSchema.optional(), resume: z.boolean().optional(), files: chatFilesSchema.optional() }).refine((body) => body.resume ? !!body.conversationId : !!body.text);
+const schema = z.object({ mailboxId: z.string().min(1), conversationId: z.string().nullish(), text: z.string().trim().max(4_000).default(""), timeZone: z.string().max(80).optional(), currentMessageId: z.string().max(100).nullish(), mcpServers: temporaryMcpServersSchema.optional(), resume: z.boolean().optional(), files: chatFilesSchema.optional(), branchFrom: z.string().min(1).max(80).optional(), branchMode: z.enum(["edit", "regenerate"]).optional() }).refine((body) => {
+	if (body.branchMode && (!body.branchFrom || !body.conversationId)) return false;
+	if (body.resume) return !!body.conversationId;
+	if (body.branchMode === "regenerate") return true;
+	return !!body.text;
+});
 
 export async function POST(request: Request) {
 	const env = getEnv();
@@ -22,7 +27,7 @@ export async function POST(request: Request) {
 	const parsed = schema.safeParse(raw);
 	if (!parsed.success) return Response.json({ error: "Invalid request" }, { status: 400 });
 	try {
-		const { conversationId, stream } = await createAgentChatStream({ env, user, mailboxId: parsed.data.mailboxId, origin: "chat" }, parsed.data.text, parsed.data.conversationId ?? undefined, request.signal, getRequestTimeZone(request, user.timeZone), parsed.data.currentMessageId ?? undefined, parsed.data.mcpServers, parsed.data.resume, parsed.data.files);
+		const { conversationId, stream } = await createAgentChatStream({ env, user, mailboxId: parsed.data.mailboxId, origin: "chat" }, parsed.data.text, parsed.data.conversationId ?? undefined, request.signal, getRequestTimeZone(request, user.timeZone), parsed.data.currentMessageId ?? undefined, parsed.data.mcpServers, parsed.data.resume, parsed.data.files, parsed.data.branchFrom && parsed.data.branchMode ? { messageId: parsed.data.branchFrom, mode: parsed.data.branchMode } : undefined);
 		return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Conversation-Id": conversationId } });
 	} catch (error) {
 		return Response.json({ error: agentProviderErrorMessage(error) }, { status: 400 });

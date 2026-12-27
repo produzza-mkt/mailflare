@@ -107,6 +107,7 @@ export function PasswordSettings() {
 	}
 
 	if (!status && loadFailed) return <p role="alert" className="text-sm text-neutral-500">{t("settings.password.failed")}</p>;
+	if (status?.passwordLoginEnabled === false) return <p className="text-sm text-neutral-500">{t("settings.password.disabledNotice")}</p>;
 	// Most accounts have a password, so that form shows while the status loads; its buttons wait for it.
 	const passwordSet = status?.passwordSet ?? true;
 	const hasPasskeys = !status || status.passkeys.length > 0;
@@ -124,7 +125,7 @@ export function PasswordSettings() {
 					<SettingRow label={t("settings.password.confirm")} htmlFor="confirmPassword">
 						<Input id="confirmPassword" type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required />
 					</SettingRow>
-					<div className="flex flex-wrap items-center gap-3">
+					<div className="flex flex-wrap items-center justify-end gap-3">
 						<Button type="submit" disabled={!status || busy}>{busy ? t("settings.password.changing") : t("settings.password.change")}</Button>
 						<Button
 							type="button"

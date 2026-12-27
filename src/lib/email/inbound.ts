@@ -1,4 +1,7 @@
+import { openAccountMessage } from "@/lib/mail-accounts";
+import { isEmailAppOn } from "@/lib/apps/mail-app";
 import { and, eq, isNotNull } from "drizzle-orm";
+import { emitAfterReceive } from "@/lib/plugins/host";
 import { getDb } from "@/db";
 import { messages, outboundJobs, users } from "@/db/schema";
 import { newId } from "@/lib/ids";
@@ -18,6 +21,7 @@ import { getMailboxAccessLevel, getMessageWithAccess } from "@/lib/mailboxes/acc
 import { listMessageAttachments, storeMessageAttachments } from "@/lib/email/attachments";
 import { getMessageThreadForAnchor } from "@/lib/email/thread-view";
 import { registerInboundInvite } from "@/lib/calendar/invite-store";
+import { isMissingTableError } from "@/lib/database-errors";
 import { inboundAttachmentLimitReason } from "@/lib/email/inbound-attachments";
 import { inboundMessageId } from "@/lib/email/inbound-id";
 import { extractUnsubscribeLinkFromBody, extractUnsubscribeUrlFromRaw, getUnsubscribeUrlFromRawR2Key } from "@/lib/email/unsubscribe";
@@ -58,6 +62,11 @@ export async function processInboundMessage(
 	payload: InboundQueueMessage,
 	options: { reportBudget?: BatchBudget } = {},
 ): Promise<void> {
+	// Mail queued before the Email app was switched off is dropped once, never retried.
+	if (!(await isEmailAppOn(env))) {
+		await env.BUCKET.delete(payload.rawR2Key).catch(() => undefined);
+		return;
+	}
 	const db = getDb(env);
 	// DMARC aggregate reports bypass mailboxes entirely (see report-address.ts); they are parsed into stats and discarded.
 	const reportTarget = await matchReportAddress(env, payload.to);
@@ -251,7 +260,12 @@ export async function processInboundMessage(
 		if (!inserted.length) return;
 		await storeMessageAttachments(env, messageId, parsed.attachments);
 		if (status !== "spam" && status !== "trash") {
-			await registerInboundInvite(env, { userId: decision.mailbox.userId, mailboxId: decision.mailbox.mailboxId, messageId, senderAddress: fromAddr, attachments: parsed.attachments });
+			try {
+				await registerInboundInvite(env, { userId: decision.mailbox.userId, mailboxId: decision.mailbox.mailboxId, messageId, senderAddress: fromAddr, attachments: parsed.attachments });
+			} catch (error) {
+				// Calendar owns the invitation tables; after its data was removed an invitation is just a message.
+				if (!isMissingTableError(error)) throw error;
+			}
 		}
 		if (spamAnalysis) {
 			try {
@@ -270,6 +284,8 @@ export async function processInboundMessage(
 		await db.delete(messages).where(eq(messages.id, messageId));
 		throw error;
 	}
+
+	await emitAfterReceive(env, { messageId, mailboxId: decision.mailbox.mailboxId });
 
 	// A returned message is still delivered to the mailbox; recording its failed recipients is best effort.
 	try {
@@ -378,8 +394,9 @@ export async function getMessageWithBody(env: CloudflareEnv, userId: string, mes
 
 export async function getMessageWithBodyForUser(env: CloudflareEnv, user: SessionUser, messageId: string, includeThread = false) {
 	const db = getDb(env);
-	const found = await getMessageWithAccess(db, user, messageId);
+	let found = await getMessageWithAccess(db, user, messageId);
 	if (!found?.access.canRead || isOthersDraft(found.message, user.id)) return null;
+	if (await openAccountMessage(env, messageId)) found = (await getMessageWithAccess(db, user, messageId)) ?? found;
 	const message = { ...found.message, mailboxId: found.access.mailbox.id };
 	const threadRequest = includeThread && message.threadId
 		? getMessageThreadForAnchor(env, { ...message, viewerId: user.id }, true)
@@ -415,8 +432,9 @@ export async function getMessageWithBodyForUser(env: CloudflareEnv, user: Sessio
 
 export async function getMessageBodyForUser(env: CloudflareEnv, user: SessionUser, messageId: string) {
 	const db = getDb(env);
-	const found = await getMessageWithAccess(db, user, messageId);
+	let found = await getMessageWithAccess(db, user, messageId);
 	if (!found?.access.canRead || isOthersDraft(found.message, user.id)) return null;
+	if (await openAccountMessage(env, messageId)) found = (await getMessageWithAccess(db, user, messageId)) ?? found;
 	return { body: { textBody: found.message.textBody, htmlBody: found.message.htmlBody } };
 }
 

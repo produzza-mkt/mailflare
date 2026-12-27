@@ -1,3 +1,5 @@
+import { DEFAULT_APP_NAME } from "@/lib/branding/name";
+import { isEmailAppOn } from "@/lib/apps/mail-app";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import { domains, mailboxes, users } from "@/db/schema";
@@ -5,6 +7,8 @@ import { formatEmailAddress } from "@/lib/email/address";
 import { getOutboundProviderConfig, sendThroughProvider } from "@/lib/email/outbound-provider";
 import type { SystemMailInput } from "@/lib/email/system-mail-types";
 import { getPlatformMailer } from "@/lib/domains/platform";
+import { chooseSystemSender, systemSenderCandidates } from "@/lib/email/system-sender-utils";
+import { mailConnectors } from "@/plugins/generated-mail";
 
 /**
  * Mail the application sends on its own behalf (password resets). It goes
@@ -46,10 +50,36 @@ export function canDomainSend(env: CloudflareEnv, domain: DomainSendingState): b
 	return domain.provider !== "cloudflare" || domain.cloudflareSending || mailer === "smtp" || (mailer === "api" && domain.zoneId === "manual");
 }
 
+/** Providers in this build that registered a system mail sender. */
+export function registeredSystemSenders(): { provider: string; variable: string }[] {
+	return mailConnectors.flatMap((connector) => (connector.systemMail ? [{ provider: connector.provider, variable: connector.systemMail.variable }] : []));
+}
+
+/** The configured sender (SYSTEM_EMAIL_FROM and the per-provider variables), when a domain can send from it. */
+export async function pickConfiguredSystemSender(env: CloudflareEnv, hostname?: string): Promise<{ address: string; name: string } | null> {
+	const candidates = systemSenderCandidates(env as unknown as Record<string, string | undefined>, registeredSystemSenders());
+	if (!candidates.length) return null;
+	const rows = await getDb(env)
+		.select({ hostname: domains.hostname, provider: domains.sendingProvider, cloudflareSending: domains.sendingEnabled, zoneId: domains.zoneId })
+		.from(domains)
+		.where(ne(domains.sendingProvider, "none"))
+		.limit(200);
+	const chosen = chooseSystemSender(candidates, rows, (row) => canDomainSend(env, row), hostname);
+	return chosen ? { address: chosen.address, name: chosen.name } : null;
+}
+
 export async function pickSystemSender(
 	env: CloudflareEnv,
 	hostname?: string,
 ): Promise<{ address: string; name: string } | null> {
+	// A configured sender wins; without one (or when its domain cannot send) today's guess keeps reset mail working.
+	const configured = await pickConfiguredSystemSender(env, hostname).catch((error) => {
+		console.error("Reading the configured system mail sender failed", error);
+		return null;
+	});
+	if (configured) return configured;
+	// Email off: there are no mailboxes to guess from, so the configured variable is the only sender.
+	if (!(await isEmailAppOn(env))) return null;
 	const db = getDb(env);
 	const rows = await db
 		.select({
@@ -75,7 +105,7 @@ export async function pickSystemSender(
 	const canSend = (row: DomainSendingState) => canDomainSend(env, row);
 	const usable = rows.filter(canSend);
 	const chosen = usable.find((row) => row.role === "admin") ?? usable[0];
-	if (chosen) return { address: `${chosen.localPart}@${chosen.hostname}`, name: chosen.displayName ?? "Mailflare" };
+	if (chosen) return { address: `${chosen.localPart}@${chosen.hostname}`, name: chosen.displayName ?? DEFAULT_APP_NAME };
 
 	// No enabled mailbox on a sending domain: system mail does not need one, so
 	// send from no-reply@ on any domain whose provider can send.
@@ -88,5 +118,5 @@ export async function pickSystemSender(
 		))
 		.limit(50);
 	const domain = sendingDomains.find(canSend);
-	return domain ? { address: `no-reply@${domain.hostname}`, name: "Mailflare" } : null;
+	return domain ? { address: `no-reply@${domain.hostname}`, name: DEFAULT_APP_NAME } : null;
 }

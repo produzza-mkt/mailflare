@@ -25,6 +25,18 @@ A **passkey** signs you in with your fingerprint, face or device PIN.
 3. **Save the recovery codes** somewhere safe.
 4. Turn on **Require a second step after password sign-in**.
 
+## Sign in with single sign-on
+
+If your administrator turned on single sign-on, **Settings → Security** shows a **Single sign-on** card.
+
+1. Select **Link …** and confirm it is you (passkey, or password and code). Linking needs a fresh confirmation each time.
+2. Sign in at your identity provider. You come back to Security with the account linked.
+3. From then on, the sign-in page has a **Continue with …** button above the password form.
+
+Sign-in finds your account by the link to your identity provider, never by email address, so an account that is not linked cannot sign in this way. **Unlink** removes the link and signs out your other devices and apps, and deletes your app passwords and API keys. This session stays signed in.
+
+Your administrator sets it up as described in [single sign-on](../single-sign-on.md). If sign-in through the provider is down, use a passkey; password sign-in may be turned off by your administrator.
+
 ## Change your password
 
 Use at least 8 characters. Changing it signs out your mobile devices and deletes your app passwords and API keys.

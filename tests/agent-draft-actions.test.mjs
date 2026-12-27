@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { uniqueAgentDraftActions } from "../src/components/agent/utils.ts";
+import { agentChatTime, agentMessageText, uniqueAgentDraftActions, withSheetsSelection } from "../src/components/agent/utils.ts";
 
 function tool(id, content, toolState = "used") {
 	return { id, role: "tool", content: JSON.stringify(content), toolState };
@@ -31,4 +31,24 @@ test("separate drafts each keep one action, and a sent draft drops its action", 
 		tool("sent", { draftId: "d1", revision: 1, status: "sent" }),
 	]);
 	assert.deepEqual(actions.map((action) => action.draftId), ["d2"]);
+});
+
+test("a Sheets selection rides along with the message and stays out of the chat text", () => {
+	const sent = "Compare these\n\nCurrent Sheets selection: workbookId=wb, tab=t, range=A1:B2.";
+	assert.equal(agentMessageText(sent), "Compare these");
+	assert.equal(agentMessageText("Hello"), "Hello");
+	assert.equal(withSheetsSelection("Compare the totals", sent), "Compare the totals\n\nCurrent Sheets selection: workbookId=wb, tab=t, range=A1:B2.");
+});
+
+test("a message from the last minute says just now, and the full stamp stays available", () => {
+	const now = Date.parse("2026-12-19T00:30:00.000Z");
+	const recent = agentChatTime(new Date(now - 20_000).toISOString(), now);
+	assert.equal(recent.kind, "now");
+	assert.match(recent.full, /2026$/);
+	const older = agentChatTime(new Date(now - 5 * 60_000).toISOString(), now);
+	assert.equal(older.kind, "minutes");
+	assert.equal(older.n, 5);
+	const dated = agentChatTime(new Date(now - 3 * 86_400_000).toISOString(), now);
+	assert.equal(dated.kind, "date");
+	assert.equal(dated.label, undefined);
 });

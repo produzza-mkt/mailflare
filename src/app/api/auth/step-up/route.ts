@@ -9,10 +9,12 @@ import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
 import { createStepUpGrant, StaleStepUpProofError } from "@/lib/auth/webauthn/grants";
 import { verifySecondFactor } from "@/lib/auth/mfa";
 import { authError } from "@/lib/http/auth-error";
+import { isPasswordLoginEnabled } from "@/lib/auth/password-policy";
 
 /** Re-authenticates the current session for one named security change. */
 export async function POST(request: Request) {
 	const env = getEnv();
+	if (!isPasswordLoginEnabled(env)) return authError("password_login_disabled", 403);
 	const auth = await requireSessionUser(env, request);
 	if (auth.error) return authError("session_expired", 401);
 	const expectedActorSecurityVersion = auth.user.securityVersion;

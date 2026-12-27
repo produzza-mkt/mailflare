@@ -16,6 +16,7 @@ import { requestError } from "@/lib/http/client-error";
 import type { ManagedAccount } from "../types";
 import { fetchManagedAccount } from "../utils";
 import { saveAccountPassword } from "./utils";
+import { PageHeader } from "@/design-system";
 
 export default function AccountPasswordPage() {
 	const { t } = useLanguage();
@@ -51,10 +52,7 @@ export default function AccountPasswordPage() {
 
 	return (
 		<div className="space-y-6">
-			<div>
-				<h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("account.password.title")}</h1>
-				<p className="mt-2 text-sm text-neutral-500">{t("account.password.resetFor", { name: account?.name ?? t("account.password.thisAccount") })}</p>
-			</div>
+			<PageHeader title={t("account.password.title")} description={t("account.password.resetFor", { name: account?.name ?? t("account.password.thisAccount") })} />
 			<form
 				onSubmit={(event) => {
 					event.preventDefault();

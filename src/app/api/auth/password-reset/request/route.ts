@@ -8,6 +8,8 @@ import { RequestBodyTooLargeError } from "@/lib/http/errors";
 import { requestPasswordReset } from "@/lib/auth/password-reset";
 import { trustedResetOrigin } from "@/lib/auth/password-reset-utils";
 import { getServerTranslator } from "@/lib/i18n/server";
+import { isPasswordLoginEnabled } from "@/lib/auth/password-policy";
+import { authError } from "@/lib/http/auth-error";
 
 /**
  * Always answers 200 once the input is well-formed, whether or not the
@@ -15,6 +17,7 @@ import { getServerTranslator } from "@/lib/i18n/server";
  */
 export async function POST(request: Request) {
 	const env = getEnv();
+	if (!isPasswordLoginEnabled(env)) return authError("password_login_disabled", 403);
 	let body: unknown;
 	try {
 		body = await readJsonBody(request, 16 * 1024);

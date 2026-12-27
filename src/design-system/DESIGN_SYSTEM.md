@@ -27,8 +27,9 @@ Use as `bg-*`, `text-*`, `border-*`, `divide-*`, `ring-*`, `outline-*`. Dark mod
 | Surfaces | Backgrounds | `canvas` (app), `canvas-hover`, `accent-surface`, `surface` (panels), `surface-subtle`, `surface-muted` (hover), `surface-strong` |
 | Text | Hierarchy | `fg` (titles), `fg-body`, `fg-secondary`, `fg-muted` (help), `fg-subtle` (disabled), `on-fill` (on `primary`) |
 | Lines | Borders, dividers | `line`, `line-subtle`, `line-strong` |
-| Brand | Actions | `primary`, `primary-hover` (fills); `accent`, `accent-strong` (text); `accent-tint`, `accent-selected`; `focus` |
+| Brand | Actions and selection | `primary`, `primary-hover` (fills); `accent`, `accent-strong` (text); `accent-tint`, `accent-selected`; `accent-selected-fg` (text on `accent-selected`); `focus` |
 | Status | Feedback | `danger`, `danger-strong`, `danger-tint`, `danger-line`; `warning`, `warning-tint`, `warning-line`; `success`, `success-accent` (icons), `success-tint`, `success-line` |
+| Spreadsheet palette | Cell text, borders, and fills | `sheet-graphite`, `sheet-silver`, `sheet-coral`, `sheet-orange`, `sheet-lime`, `sheet-teal`, `sheet-cyan`, `sheet-indigo`, `sheet-violet`, `sheet-rose`. Each has a corresponding `-fill` token. |
 
 ```tsx
 <p className="mt-1 text-sm text-fg-muted">{description}</p>
@@ -40,7 +41,7 @@ Use as `bg-*`, `text-*`, `border-*`, `divide-*`, `ring-*`, `outline-*`. Dark mod
 | --- | --- | --- |
 | Spacing | 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12 | `gap-3 px-4 py-3` |
 | Radius | `md` fields, `lg` menus and alerts, `xl` buttons and info rows, `2xl`/`3xl` panels, `full` | `rounded-3xl` |
-| Type | `xs`–`3xl`; `font-medium`, `font-semibold` | `text-sm font-medium` |
+| Type | `2xs` (10px for dense labels), `xs`–`3xl`; `font-medium`, `font-semibold` | `text-sm font-medium` |
 | Shadow | `sm`, `lg`, `xl`, `2xl` | `shadow-lg` |
 | Breakpoints | `sm`, `md`, `lg`, `max-md`, `max-sm`; phones are below 768px | `max-md:hidden` |
 | Motion | `duration-200`, `duration-300`; `easeEmphasized` | `transition-colors duration-200` |
@@ -49,6 +50,17 @@ Use as `bg-*`, `text-*`, `border-*`, `divide-*`, `ring-*`, `outline-*`. Dark mod
 ## Primitives
 
 All forward native props and `className` unless noted.
+
+### AppIcon
+An app's icon image, as shown on the Launcher and the apps menu. Decorative: put the app's name next to it.
+
+| Prop | Type |
+| --- | --- |
+| `src` | `string`, the app's `icon` from `/api/apps` |
+
+```tsx
+<AppIcon src="/app-icons/app-email.png" />
+```
 
 ### Button
 Clickable action.
@@ -87,6 +99,7 @@ Dropdown with the native `<option>` API.
 | `onChange` | `(event) => void`, reads `event.target.value` |
 | `containerClassName`, `placeholder`, `disabled`, `required`, `name` | |
 | `valuePrefix` | `ReactNode`, shown before the selected label in the closed field only |
+| `density` | `compact` for token-based colors and a shorter trigger |
 
 ```tsx
 <Select value={value} onChange={(event) => setValue(event.target.value)} aria-label="Retention"><option value="30">30</option></Select>
@@ -116,7 +129,7 @@ On/off toggle.
 | `disabled` | `boolean` |
 
 ```tsx
-<Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Enabled" />
+<Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Enabled" /> {/* size="sm" for a compact one */}
 ```
 
 ### Dialog, DialogTrigger, DialogClose, DialogContent, DialogHeader, DialogTitle, DialogDescription
@@ -183,7 +196,7 @@ Loading placeholders. `SkeletonRows`: `count` (5), `compact`.
 ```
 
 ### ResizeHandle
-Column resize handle. Props: `label`, `onResize(delta)`, `onResizeStart`, `onResizeEnd`.
+Column or row resize handle. Props: `label`, `orientation` (`vertical` default, `horizontal` for rows), `onResize(delta)`, `onResizeStart`, `onResizeEnd`.
 
 ```tsx
 <ResizeHandle label={label} onResize={resize} />
@@ -205,10 +218,17 @@ White rounded container.
 ```
 
 ### PageHeader
-Page `h1` and description. Props: `title`, `description`, `className`.
+Page `h1`, description and actions, with `mt-6 mb-8` built in. Props: `title`, `description`, `actions`, `primaryAction`, `className`. Put the page's one main button (with any menu that belongs to it) in `primaryAction`: it sits level with the header at the top bar's right edge when there is room (and stays at the top while the page scrolls), else floats at the bottom of the content. Other links go in `actions`; never wrap the header.
 
 ```tsx
 <PageHeader title={t("activity.title")} description={t("activity.description")} />
+```
+
+### StickyPageTitle
+Small title that appears at the top of a scroll container once its `h1` has scrolled away. Used once, by the admin layout. Props: `root`.
+
+```tsx
+<main ref={setMain}><StickyPageTitle root={main} />{children}</main>
 ```
 
 ### SectionHeading
@@ -305,13 +325,13 @@ Info circle with extra detail. Descriptions are one sentence of at most 12 words
 ```
 
 ### ChoicePicker, Preview
-Pick one of a few options by its picture (theme, layout). `Preview` draws a tiny app window: `tone` `auto|light|dark|system`, `layout` `message|columns|rows`. Below `md` it is a dropdown showing each option's picture and label.
+Pick one of a few options by its picture (theme, layout). `Preview` draws a tiny app window: `tone` `auto|light|dark|system`, `layout` `message|columns|split|rows`. Below `md` it is a dropdown showing each option's picture and label.
 ```tsx
 <ChoicePicker label="Theme" value={theme} onChange={setTheme} options={[{ value: "light", label: "Light", preview: <Preview tone="light" /> }]} />
 ```
 
 ### Table, TableAction
-Flat table for lists of records: row dividers only, no outer box or side padding, scrolls sideways on narrow screens. Write plain `thead`/`tbody`/`tr`/`th`/`td` inside. Group closely related details in one cell. Row actions are `TableAction` (icon button with a tooltip; `name` identifies the row for screen readers).
+Table for lists of records, shaped like `List` (the /domains look): header bar with rounded top corners, then one white row per record with a small gap between rows. Place it on the page background, not on a white panel. Scrolls sideways on narrow screens (not with `stickyHeader`, which keeps the header row at the top of the scrolling page). Write plain `thead`/`tbody`/`tr`/`th`/`td` inside. Group closely related details in one cell. Row actions are `TableAction` (icon button with a tooltip; `name` identifies the row for screen readers).
 ```tsx
 <Table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>Laptop</td></tr></tbody></Table>
 ```
@@ -328,11 +348,11 @@ Action menu. Long menus scroll inside the viewport.
 
 | Part | Props |
 | --- | --- |
-| `DropdownMenuContent` | `variant` `default` \| `raised` (above dialogs) |
-| `DropdownMenuItem` | `icon`, `destructive` |
-| `DropdownMenuCheckboxItem` | `checked`, `onCheckedChange` |
+| `DropdownMenuContent` | `variant` `default` \| `raised` (above dialogs), `density="compact"` for dense controls, `highlight="neutral"` for a muted surface on hover in compact menus, `itemLayout="check"` for a leading check column when the menu has selectable items and neutral selection text |
+| `DropdownMenuItem` | `icon`, `destructive`, `inset={false}` for custom visual items that fill the row |
+| `DropdownMenuCheckboxItem` | `checked`, `onCheckedChange`, and optional `icon` in the default layout |
 | `DropdownMenuLabel`, `DropdownMenuSeparator` | Group heading and rule |
-| `DropdownMenuSub`, `DropdownMenuSubTrigger`, `DropdownMenuSubContent` | Submenu; trigger takes `icon`, content takes `variant` |
+| `DropdownMenuSub`, `DropdownMenuSubTrigger`, `DropdownMenuSubContent` | The trigger takes `icon`. Submenu content takes `variant` and `density` and inherits the parent `itemLayout` and `highlight`. |
 
 ```tsx
 <DropdownMenu>
@@ -352,7 +372,8 @@ Row of icon actions, such as the one above an email. `Toolbar` needs `aria-label
 | Part | Props |
 | --- | --- |
 | `ToolbarButton` | `label` (name and tooltip), `icon`, `hint` (tooltip override), `destructive`, `count` (badge), `tooltipClassName` |
-| `ToolbarOverflow` | `actions` (priority order; `id`, `label`, `icon`, `onSelect`, `group`, …), `moreLabel`, `children` (always in the menu), `disabled` |
+| `ToolbarOverflow` | `actions` (priority order; `id`, `label`, `icon`, `onSelect`, `group`, `menu` (items the button opens; a side submenu in the overflow), `submenu` (side submenu in the overflow only), …), `moreLabel`, `children` (always in the menu), `menuEnd` on an action (listed after `children` under a divider), `footer` (always last in the menu), `disabled` |
+| `ToolbarGroups` | `groups` in priority order, each with `id`, `controls`, and matching `menuItems`. `moreLabel` names the overflow menu. `moreButtonClassName` styles its trigger, `menuItemLayout` sets the row layout, and `menuHighlight` sets the hover tone. `children` stay in the menu at every width. |
 
 ```tsx
 <Toolbar aria-label={label}>

@@ -1,6 +1,5 @@
 "use client";
 
-import { mobilePrimaryActionClass } from "@/components/page-header-utils";
 import { confirmDestructive } from "@/components/ui/confirm-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -29,6 +28,7 @@ import { StepUpDialog } from "@/components/settings/step-up-dialog";
 import type { AdminApiKeyScope } from "@/lib/api/scopes-types";
 import type { ApiKey } from "./types";
 import { ADMIN_KEY_PERMISSIONS, parseApiKeyScopes } from "./utils";
+import { PageHeader } from "@/design-system";
 
 export default function ApiKeysPage() {
 	const { t } = useLanguage();
@@ -83,11 +83,9 @@ export default function ApiKeysPage() {
 
 	return (
 		<div className="space-y-6">
-			<div className="flex items-center justify-between gap-4">
-				<h1 className="text-2xl md:text-3xl font-medium">{t("admin.section.apiKeysTitle")}</h1>
-				<Dialog open={createOpen} onOpenChange={(open) => { if (create.isPending) return; setCreateOpen(open); if (!open) { setNewKey(null); setCopied(false); } }}>
+			<PageHeader title={t("admin.section.apiKeysTitle")} description={t("adminKeys.pageDescription")} primaryAction={<><Dialog open={createOpen} onOpenChange={(open) => { if (create.isPending) return; setCreateOpen(open); if (!open) { setNewKey(null); setCopied(false); } }}>
 					<DialogTrigger asChild>
-						<Button className={mobilePrimaryActionClass}>
+						<Button>
 							<Plus className="h-4 w-4" />
 							{t("apiKeys.new")}
 						</Button>
@@ -146,8 +144,7 @@ export default function ApiKeysPage() {
 					action="api_key.create"
 					onOpenChange={setConfirming}
 					onAuthorized={async (stepUpToken) => { await create.mutateAsync(stepUpToken); }}
-				/>
-			</div>
+				/></>} />
 			<section className="space-y-3">
 				{revoke.isError && <p role="alert" className="text-sm text-red-600">{revoke.error.message}</p>}
 				{isLoading && (

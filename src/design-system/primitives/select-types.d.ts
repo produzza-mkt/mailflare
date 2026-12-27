@@ -16,6 +16,13 @@ export type SelectProps = Omit<
   /** Shown when no option matches `value`. */
   placeholder?: React.ReactNode;
   containerClassName?: string;
+  density?: "compact";
+  /** Extra classes for the chevron, e.g. a smaller size. */
+  chevronClassName?: string;
+  /** Bold chevron stroke. */
+  chevronBold?: boolean;
   /** Shown before the selected option's label in the closed field only; the open list is unchanged. */
   valuePrefix?: React.ReactNode;
+  /** No box: the value reads as plain text, right-aligned, with a chevron. For a setting row whose label sits on the left. */
+  plain?: boolean;
 };

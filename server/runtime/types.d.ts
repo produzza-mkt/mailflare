@@ -1,5 +1,5 @@
 import type { Mailer } from "./mailer";
-import type { InProcessQueue } from "./queue";
+import type { InProcessQueue, openQueueStore } from "./queue";
 import type { RealtimeHubRegistry } from "./realtime";
 import type { SqliteDatabase } from "./sqlite-database";
 
@@ -12,5 +12,7 @@ export type NodeRuntime = {
 	inboundQueue: InProcessQueue;
 	outboundQueue: InProcessQueue;
 	agentQueue: InProcessQueue;
+	/** The file the three queues share, for closing it with the runtime. */
+	queueStore: ReturnType<typeof openQueueStore>;
 	realtime: RealtimeHubRegistry;
 };

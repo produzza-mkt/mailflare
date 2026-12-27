@@ -1,3 +1,15 @@
+import type { PluginRealtimeEvent } from "@/plugins/sdk/realtime-types";
+
+export type RealtimeNotification = {
+	type?: string;
+	revision?: string;
+	changed?: boolean;
+	draftId?: string;
+	mailboxId?: string;
+	pluginId?: string;
+	event?: PluginRealtimeEvent;
+};
+
 export interface NewMessageEvent {
 	from: string;
 	fromName: string | null;

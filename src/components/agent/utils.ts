@@ -5,6 +5,20 @@ import type { KeyboardEvent } from "react";
 import { mcpCallDetail } from "../../lib/agent/mcp/activity-utils.ts";
 import type { AgentActionProposal, AgentDraftAction, AgentEmailReference, AgentEvent, AgentMessage, AgentTurn, QueuedAgentMessage } from "./types";
 
+/** Sheets appends this to the message the model reads. The chat shows only what the person typed. */
+const SHEETS_SELECTION = "\n\nCurrent Sheets selection:";
+
+export function agentMessageText(text: string): string {
+	const at = text.indexOf(SHEETS_SELECTION);
+	return at < 0 ? text : text.slice(0, at).trimEnd();
+}
+
+/** Keeps a queued edit's hidden Sheets selection when the visible words change. */
+export function withSheetsSelection(visible: string, original: string): string {
+	const at = original.indexOf(SHEETS_SELECTION);
+	return at < 0 ? visible : visible.trimEnd() + original.slice(at);
+}
+
 export function enqueueAgentMessage(messages: QueuedAgentMessage[], text: string): QueuedAgentMessage[] {
 	return [...messages, { id: crypto.randomUUID(), text: text.trim() }];
 }
@@ -116,29 +130,68 @@ export function shouldSubmitAgentInput(event: KeyboardEvent<HTMLTextAreaElement>
 	return event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing;
 }
 
-export function appendAgentReasoning(messages: AgentMessage[], assistantId: string, text: string, reclassify = false): AgentMessage[] {
-	const reasoningId = `${assistantId}:reasoning`;
-	const existing = messages.some((item) => item.id === reasoningId);
-	const updated = messages.map((item) => {
-		if (item.id === reasoningId) return { ...item, content: item.content + text };
-		if (reclassify && item.id === assistantId && item.content.endsWith(text)) return { ...item, content: item.content.slice(0, -text.length) };
-		return item;
-	});
-	return existing ? updated : [...updated, { id: reasoningId, role: "reasoning", content: text }];
+export function appendAgentReasoning(messages: AgentMessage[], assistantId: string, text: string): AgentMessage[] {
+	// Thinking goes on in the same block until something else, such as a tool, comes after it.
+	const prefix = `${assistantId}:reasoning:`;
+	const last = messages[messages.length - 1];
+	const existing = !!last?.id.startsWith(prefix);
+	const reasoningId = existing ? last!.id : `${prefix}${messages.length}`;
+	// The block has lasted from its first words to its latest ones.
+	const now = Date.now();
+	const updated = messages.map((item) => item.id === reasoningId ? { ...item, content: item.content + text, durationMs: now - Date.parse(item.createdAt!) } : item);
+	return existing ? updated : [...updated, { id: reasoningId, role: "reasoning", content: text, createdAt: new Date(now).toISOString(), durationMs: 0 }];
+}
+
+/** Text written before a tool call is not the answer: it moves from the reply to a note among the steps. */
+export function moveAgentTextToNote(messages: AgentMessage[], assistantId: string, text: string): AgentMessage[] {
+	const updated = messages.map((item) => item.id === assistantId && item.content.endsWith(text) ? { ...item, content: item.content.slice(0, -text.length) } : item);
+	return [...updated, { id: `${assistantId}:note:${messages.length}`, role: "note", content: text }];
+}
+
+/** Tool calls that follow each other become one group; anything else, such as thinking or a failed call, ends it. */
+export function groupAgentActivity(activity: AgentMessage[]): AgentMessage[][] {
+	const groups: AgentMessage[][] = [];
+	for (const item of activity) {
+		const previous = groups[groups.length - 1];
+		if (isFoldableTool(item) && previous && isFoldableTool(previous[0]!)) previous.push(item);
+		else groups.push([item]);
+	}
+	return groups;
+}
+
+function isFoldableTool(item: AgentMessage): boolean {
+	return item.role === "tool" && item.toolState !== "failed";
+}
+
+/** A group of tool calls as one line: "Listed emails, read email, drafted reply…". */
+export function agentToolGroupLabel(items: AgentMessage[], t: Translator): string {
+	const names = [...new Set(items.map((item) => agentToolText(item.toolName, "completed", t) ?? (item.toolName ?? "tool").replace(/_/g, " ")))];
+	// Only an ordinary capitalised word is lowered, so names such as "MCP" or "E-Mails" keep their capitals.
+	const list = names.slice(0, 3).map((name, index) => index && /^.[\p{Ll} ]/u.test(name) ? name.charAt(0).toLocaleLowerCase() + name.slice(1) : name).join(", ");
+	return `${names.length > 3 ? t("agent.turn.more", { list, count: names.length - 3 }) : list}…`;
 }
 
 export function normalizeAgentHistory(messages: AgentMessage[]): AgentMessage[] {
-	return messages.map((item) => item.role === "tool" && item.toolName === "__reasoning__" ? { ...item, role: "reasoning" as const } : item.role === "tool" ? { ...item, recordId: item.id } : item);
+	return messages.map((item) => {
+		if (item.role !== "tool") return item;
+		// Saved as "__reasoning__:<milliseconds>"; older chats have no time.
+		const [kind, duration] = (item.toolName ?? "").split(":");
+		if (kind === "__reasoning__") return { ...item, role: "reasoning" as const, durationMs: duration ? Number(duration) : undefined };
+		return item.toolName === "__note__" ? { ...item, role: "note" as const } : { ...item, recordId: item.id };
+	});
 }
 
 export function groupAgentMessages(messages: AgentMessage[]): AgentTurn[] {
 	const turns: AgentTurn[] = [];
 	for (const item of messages) {
-		if (item.role === "user" || !turns.length) turns.push({ id: item.id, user: null, assistant: null, activity: [], durationMs: null, running: false });
+		if (item.role === "user" || !turns.length) turns.push({ id: item.id, user: null, assistant: null, activity: [], durationMs: null, running: false, writing: false });
 		const turn = turns[turns.length - 1]!;
 		if (item.role === "user") turn.user = item;
 		// A reply resumed after an approval adds to the one before it.
-		else if (item.role === "assistant" || item.role === "system") turn.assistant = turn.assistant ? { ...item, content: [turn.assistant.content, item.content].filter(Boolean).join("\n\n") } : item;
+		else if (item.role === "assistant" || item.role === "system") {
+			turn.writing = !!item.pending && !!item.content;
+			turn.assistant = turn.assistant ? { ...item, content: [turn.assistant.content, item.content].filter(Boolean).join("\n\n") } : item;
+		}
 		else turn.activity.push(item);
 	}
 	for (const turn of turns) {
@@ -152,6 +205,26 @@ export function groupAgentMessages(messages: AgentMessage[]): AgentTurn[] {
 	return turns;
 }
 
+/** Drops Markdown tables from a reply, for when the same rows are already shown as a card. */
+export function stripMarkdownTables(content: string): string {
+	const isRow = (line: string) => /^\s*\|.*\|\s*$/.test(line);
+	return content.split("\n").filter((line) => !isRow(line)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** "Just now" within a minute, then minutes, hours, and after a day the full stamp the tooltip always shows. */
+export function agentChatTime(iso: string | undefined, now = Date.now()): { kind: "now" | "minutes" | "hours" | "date"; n?: number; full: string } | null {
+	if (!iso) return null;
+	const date = new Date(iso);
+	const time = date.getTime();
+	if (Number.isNaN(time)) return null;
+	const full = `${new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hour12: true }).format(date)} ${new Intl.DateTimeFormat("en-US", { month: "short" }).format(date)}, ${String(date.getDate()).padStart(2, "0")} ${date.getFullYear()}`;
+	const seconds = Math.max(0, Math.floor((now - time) / 1000));
+	if (seconds < 60) return { kind: "now", full };
+	if (seconds < 3_600) return { kind: "minutes", n: Math.floor(seconds / 60), full };
+	if (seconds < 86_400) return { kind: "hours", n: Math.floor(seconds / 3_600), full };
+	return { kind: "date", full };
+}
+
 export function formatAgentDuration(durationMs: number): string {
 	if (durationMs < 1_000) return "<1s";
 	const seconds = Math.round(durationMs / 1_000);
@@ -159,14 +232,14 @@ export function formatAgentDuration(durationMs: number): string {
 	return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-export const AGENT_CHANGE_TOOL_NAMES = ["star_emails", "snooze_emails", "move_to_folder", "set_follow_up", "create_inbox_rule", "unsubscribe_sender", "save_template", "add_note"] as const;
+export const AGENT_CHANGE_TOOL_NAMES = ["star_emails", "snooze_emails", "move_to_folder", "set_follow_up", "create_inbox_rule", "unsubscribe_sender", "save_template", "add_note", "disable_accounts", "create_accounts"] as const;
 
 export function isAgentChangeAction(action: string): action is typeof AGENT_CHANGE_TOOL_NAMES[number] {
 	return (AGENT_CHANGE_TOOL_NAMES as readonly string[]).includes(action);
 }
 
 export const AGENT_TOOL_NAMES = [
-	"list_emails", "get_current_email", "list_templates", "get_template", "read_file", "propose_emails", "read_attachment", "search_contacts", "list_folders", "list_follow_ups", "search_docs", ...AGENT_CHANGE_TOOL_NAMES, "mcp_list_servers", "mcp_list_tools", "mcp_call_tool", "get_email", "get_thread", "search_emails", "draft_email", "draft_reply", "mark_email_read", "move_email", "move_emails",
+	"list_emails", "get_current_email", "list_templates", "get_template", "read_file", "propose_emails", "read_attachment", "search_contacts", "list_folders", "list_follow_ups", "search_docs", "list_accounts", ...AGENT_CHANGE_TOOL_NAMES, "mcp_list_servers", "mcp_list_tools", "mcp_call_tool", "get_email", "get_thread", "search_emails", "draft_email", "draft_reply", "mark_email_read", "move_email", "move_emails",
 	"discard_draft", "get_schedule", "search_events", "get_event", "create_event", "update_events", "delete_events", "find_free_time", "get_calendars",
 ] as const;
 
@@ -174,19 +247,6 @@ type AgentToolName = typeof AGENT_TOOL_NAMES[number];
 
 function agentToolText(name: string | null | undefined, part: "running" | "completed" | "description", t: Translator): string | null {
 	return (AGENT_TOOL_NAMES as readonly string[]).includes(name ?? "") ? t(`agent.tool.${name as AgentToolName}.${part}`) : null;
-}
-
-export function activeAgentTool(messages: AgentMessage[]): AgentMessage | null {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const item = messages[index]!;
-		if (item.role === "user") break;
-		if (item.role === "tool" && item.toolState === "running") return item;
-	}
-	return null;
-}
-
-export function activeAgentToolLabel(name: string | null | undefined, t: Translator): string {
-	return agentToolText(name, "running", t) ?? t("agent.tool.using");
 }
 
 export function agentEmailHref(email: Pick<AgentEmailReference, "id" | "status" | "url">): string {

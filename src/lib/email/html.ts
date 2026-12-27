@@ -2,7 +2,7 @@ import createDOMPurify from "dompurify";
 import * as css from "css-tree";
 import { parse, serialize, type DefaultTreeAdapterTypes } from "parse5";
 import parseSrcset from "parse-srcset";
-import type { SanitizeEmailHtmlOptions } from "@/app/(dashboard)/inbox/[messageId]/email-html-sanitizer-types";
+import type { SanitizeEmailHtmlOptions } from "@/lib/email/reader/email-html-sanitizer-types";
 
 type Options = SanitizeEmailHtmlOptions & {
 	allowRemote?: boolean;
@@ -337,7 +337,7 @@ export function prepareEmailHtml(source: string, options: Options = {}) {
 		RETURN_DOM_FRAGMENT: true,
 	});
 	const result = document.createElement("template");
-	result.content.append(cleaned);
+	if (cleaned) result.content.append(cleaned);
 	// Stable serialization keeps the editor from replacing its DOM just for attribute order.
 	for (const element of result.content.querySelectorAll("*")) {
 		const attributes = Array.from(element.attributes).sort((a, b) => a.name.localeCompare(b.name));

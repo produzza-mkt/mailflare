@@ -20,11 +20,18 @@ interface CloudflareEnv {
 	AI_API_KEY?: string;
 	/** Encrypts saved MCP tokens (at least 16 characters). Without it they are stored in plain text after a warning. */
 	MCP_ENCRYPTION_KEY?: string;
+	/** "team" or "pro" keeps the install on that plan without a license key. Anything else is ignored. */
+	MAILFLARE_LICENSE_PLAN?: string;
+	/** The installation's encryption key (at least 16 characters): saved passwords of outside mail accounts; MCP falls back to it. */
+	MAILFLARE_ENCRYPTION_KEY?: string;
+	/** Encrypts secret plugin settings (at least 16 characters); falls back to MCP_ENCRYPTION_KEY. */
+	PLUGIN_ENCRYPTION_KEY?: string;
 	// The outbound queue also carries webhook retries and import job chunks so that scheduled redelivery needs no extra binding.
 	OUTBOUND_QUEUE: Queue<
 		| import("./src/lib/email/send").OutboundQueueMessage
 		| import("./src/lib/email/webhooks").WebhookRetryMessage
 		| import("./src/lib/import/jobs-types").ImportJobMessage
+		| import("./src/lib/plugins/jobs-types").PluginJobMessage
 	>;
 	ASSETS: Fetcher;
 	IMAGES: ImagesBinding;
@@ -87,8 +94,42 @@ interface CloudflareEnv {
 	INBOUND_REQUIRE_SIGNED_HEADERS?: string;
 	/** Cloudflare account id, needed for the Email Sending REST API off Workers. */
 	CF_ACCOUNT_ID?: string;
+	/** Token for Cloudflare calls (RealtimeKit), with the Realtime permission. Falls back to `CF_TOKEN`. */
+	CF_VIDEO_TOKEN?: string;
+	/** The RealtimeKit app (Cloudflare dashboard -> Realtime -> RealtimeKit) that holds the meetings. */
+	CF_VIDEO_APP_ID?: string;
+	/** The RealtimeKit preset guests get; the first participant preset of the app when empty. */
+	CF_VIDEO_PRESET?: string;
+	/** A RealtimeKit preset without video, for voice-only calls. */
+	CF_CALL_PRESET?: string;
+	/** Signs call join links; falls back to the video token. */
+	CF_VIDEO_SECRET?: string;
 	/** Public origin of this install (https://mail.example.com) when it sits behind a proxy. */
 	APP_URL?: string;
+	/** Node runtime only: OpenID Connect issuer URL (https, or http on loopback). Unset turns single sign-on off. */
+	COWORKINC_OIDC_ISSUER?: string;
+	/** Node runtime only: OpenID Connect client id. */
+	COWORKINC_OIDC_CLIENT_ID?: string;
+	/** Node runtime only: OpenID Connect client secret. Keep this secret. */
+	COWORKINC_OIDC_CLIENT_SECRET?: string;
+	/** Node runtime only: text on the sign-in button (default "SSO", at most 40 characters). */
+	COWORKINC_OIDC_LABEL?: string;
+	/** Node runtime only: JSON object of claims an ID token must carry with exactly these values. */
+	COWORKINC_OIDC_REQUIRED_CLAIMS?: string;
+	/** Node runtime only: "off" refuses password sign-in, step-up by password, password change and reset. */
+	COWORKINC_PASSWORD_LOGIN?: string;
+	/** Older name of COWORKINC_OIDC_ISSUER, used when that one is unset. */
+	OIDC_ISSUER?: string;
+	/** Older name of COWORKINC_OIDC_CLIENT_ID, used when that one is unset. */
+	OIDC_CLIENT_ID?: string;
+	/** Older name of COWORKINC_OIDC_CLIENT_SECRET, used when that one is unset. */
+	OIDC_CLIENT_SECRET?: string;
+	/** Older name of COWORKINC_OIDC_LABEL, used when that one is unset. */
+	OIDC_LABEL?: string;
+	/** Older name of COWORKINC_OIDC_REQUIRED_CLAIMS, used when that one is unset. */
+	OIDC_REQUIRED_CLAIMS?: string;
+	/** Older name of COWORKINC_PASSWORD_LOGIN, used when that one is unset. */
+	PASSWORD_LOGIN?: string;
 	/** Node runtime only: set when a reverse proxy terminates TLS, so x-forwarded-proto is trusted. */
 	TRUST_PROXY?: string;
 	/** VAPID public key (uncompressed P-256 point, URL-safe base64) for Web Push. */

@@ -1,0 +1,32 @@
+{
+	"entry": "app-launcher",
+	"plugins": {
+		"app-imap": "1.0.0",
+		"app-import-api": "1.0.0",
+		"app-authentik": "1.0.0",
+		"email-client": "1.0.0",
+		"app-launcher": "1.0.2",
+		"app-booking": "1.0.2",
+		"app-calendar": "1.0.2",
+		"app-calls": "1.0.2",
+		"app-contacts": "1.0.2",
+		"app-drive": "1.0.3",
+		"app-email": "1.0.4",
+		"calls-cloudflare": "1.0.0",
+		"db-d1": "1.0.0",
+		"db-libsql": "1.0.0",
+		"db-mysql": "1.0.0",
+		"db-neon": "1.0.0",
+		"db-pglite": "1.0.0",
+		"db-planetscale": "1.0.0",
+		"db-postgres": "1.0.0",
+		"db-postgres-js": "1.0.0",
+		"email-cloudflare": "1.0.0",
+		"email-notes": "1.0.0",
+		"email-unified-inbox": "1.0.0",
+		"email-resend": "1.0.1",
+		"email-ses": "1.0.0",
+		"storage-r2": "1.0.0",
+		"email-tracking": "1.0.1"
+	}
+}

@@ -4,7 +4,8 @@ import { getDb } from "@/db";
 import { licenseSettings } from "@/db/schema";
 import { LICENSE_PRODUCT_IDS } from "./constants";
 import { callPaymugLicenseApi } from "./paymug";
-import type { LicenseEntitlements, LicensePlan, LicenseStatus, PaymugLicenseAction } from "./types";
+import { getLicenseOverride } from "./override";
+import type { LicenseEntitlements, LicensePlan, LicenseStatus, PaymugLicenseAction, PaymugLicenseResponse } from "./types";
 import { hashLicenseKey, normalizeLicensePlan, parseFeatures } from "./utils";
 
 const LICENSE_SETTINGS_ID = "default";
@@ -34,12 +35,13 @@ async function getOrCreateLicenseSettings(env: CloudflareEnv) {
 }
 
 function toLicenseStatus(settings: typeof licenseSettings.$inferSelect): LicenseStatus {
-	const active = settings.state === "active" && (settings.plan === "pro" || settings.plan === "team");
+	const active = settings.state === "active" && (settings.plan === "pro" || settings.plan === "team" || settings.plan === "business");
 	return {
 		plan: active ? settings.plan : "community",
 		state: settings.state,
 		features: parseFeatures(settings.features),
-		seatLimit: active && settings.plan === "pro" ? settings.seatLimit : null,
+		// Business is unlimited; the others follow the seats Paymug reported (Team: 20).
+		seatLimit: active && settings.plan !== "business" ? settings.seatLimit : null,
 		instanceId: settings.instanceId,
 		instanceUrl: settings.instanceUrl,
 		active,
@@ -49,18 +51,18 @@ function toLicenseStatus(settings: typeof licenseSettings.$inferSelect): License
 }
 
 export async function getLicenseStatus(env: CloudflareEnv): Promise<LicenseStatus> {
-	return toLicenseStatus(await getOrCreateLicenseSettings(env));
+	return getLicenseOverride(env) ?? toLicenseStatus(await getOrCreateLicenseSettings(env));
 }
 
 export async function getLicenseEntitlements(env: CloudflareEnv): Promise<LicenseEntitlements> {
 	try {
 		const status = await getLicenseStatus(env);
-		// Pro adds accounts up to its seat limit; Team is unlimited and also unlocks shared mailboxes.
+		// Pro and Team add accounts up to their seat limit; Business is unlimited. Team and Business also unlock shared mailboxes.
 		return {
 			plan: status.plan,
 			canCustomizeBranding: status.active,
 			canManageAccounts: status.active,
-			canShareMailboxes: status.active && status.plan === "team",
+			canShareMailboxes: status.active && (status.plan === "team" || status.plan === "business"),
 			accountSeatLimit: status.seatLimit,
 			canForwardEmail: status.active,
 		};
@@ -76,6 +78,7 @@ async function updateLicenseFromPaymug(
 	instanceUrl: string,
 	requestedPlan?: Exclude<LicensePlan, "community">,
 ): Promise<LicenseStatus> {
+	if (getLicenseOverride(env)) throw new Error("The license plan is set by the server configuration (MAILFLARE_LICENSE_PLAN)");
 	const settings = await getOrCreateLicenseSettings(env);
 	const licenseKeyHash = licenseKey ? await hashLicenseKey(licenseKey) : null;
 	if (action === "validate" && (!licenseKeyHash || settings.licenseKeyHash !== licenseKeyHash)) {
@@ -83,25 +86,42 @@ async function updateLicenseFromPaymug(
 	}
 
 
-	const expectedPlan = action === "activate"
+	const storedPlan = action === "activate"
 		? requestedPlan
-		: settings.plan === "pro" || settings.plan === "team"
+		: settings.plan === "pro" || settings.plan === "team" || settings.plan === "business"
 			? settings.plan
 			: null;
-	if (!expectedPlan) throw new Error("Choose the license product to activate");
+	if (!storedPlan) throw new Error("Choose the license product to activate");
 
-	const result = await callPaymugLicenseApi(
-		action,
-		action === "deactivate"
-			? { productId: LICENSE_PRODUCT_IDS[expectedPlan], instanceId: settings.instanceId }
-			: {
-					licenseKey,
-					productId: LICENSE_PRODUCT_IDS[expectedPlan],
-					instanceId: settings.instanceId,
-					instanceUrl: action === "activate" ? instanceUrl : settings.instanceUrl ?? instanceUrl,
-					appVersion: packageJson.version,
-				},
-	);
+	// Installs activated before Business existed stored "team" for the product that is now Business,
+	// so a stored Team plan is checked against both products. The one Paymug accepts wins.
+	const candidates: Exclude<LicensePlan, "community">[] = action !== "activate" && storedPlan === "team" ? ["team", "business"] : [storedPlan];
+	let expectedPlan = candidates[0];
+	let result: PaymugLicenseResponse | undefined;
+	let lastError: unknown;
+	for (const candidate of candidates) {
+		try {
+			const attempt = await callPaymugLicenseApi(
+				action,
+				action === "deactivate"
+					? { productId: LICENSE_PRODUCT_IDS[candidate], instanceId: settings.instanceId }
+					: {
+							licenseKey,
+							productId: LICENSE_PRODUCT_IDS[candidate],
+							instanceId: settings.instanceId,
+							instanceUrl: action === "activate" ? instanceUrl : settings.instanceUrl ?? instanceUrl,
+							appVersion: packageJson.version,
+						},
+			);
+			expectedPlan = candidate;
+			result = attempt;
+			const accepted = action === "deactivate" ? attempt.state === "deactivated" : attempt.valid && attempt.state === "active";
+			if (accepted) break;
+		} catch (error) {
+			lastError = error;
+		}
+	}
+	if (!result) throw lastError;
 	const now = new Date();
 	const db = getDb(env);
 

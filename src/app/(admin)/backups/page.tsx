@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { confirmDestructive } from "@/components/ui/confirm-dialog";
+import { RestoreDialog } from "@/components/backups/restore-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
@@ -35,6 +35,7 @@ import { Switch } from "@/components/ui/switch";
 import { BACKUP_TABLE_GROUPS } from "@/lib/backups/table-groups";
 import type { TranslationKey } from "@/lib/i18n/types";
 import type { BackupItem, BackupSettings } from "./types";
+import { PageHeader, Skeleton } from "@/design-system";
 import {
   WEEKDAYS,
   downloadBackup,
@@ -43,6 +44,7 @@ import {
   formatBackupSize,
   getStatusClass,
   removeBackup,
+  previewRestore,
   restoreBackup,
   saveBackupSettings,
   startBackup,
@@ -97,33 +99,20 @@ export default function BackupsPage() {
   });
 
   const download = useMutation({ mutationFn: downloadBackup });
-  const restore = useMutation({
-    mutationFn: restoreBackup,
-    onSuccess: () => window.location.assign("/login"),
-  });
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const error =
     backups.error ||
     saveSettings.error ||
     autoSaveSettings.error ||
     runBackup.error ||
     deleteBackup.error ||
-    download.error ||
-    restore.error;
+    download.error;
   const configuration = backups.data?.configuration;
   const backupConfigured = configuration?.configured === true;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-medium text-neutral-900">
-            {t("backups.title")}
-          </h1>
-          <p className="mt-1 text-sm text-neutral-500">
-            {t("backups.description")}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title={t("backups.title")} description={t("backups.description")} primaryAction={<><div className="flex items-center gap-2">
           <Input
             ref={restoreInput}
             type="file"
@@ -132,8 +121,7 @@ export default function BackupsPage() {
             onChange={async (event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
-              if (!file || !await confirmDestructive(t("backups.restoreConfirm"))) return;
-              restore.mutate(file);
+              if (file) setRestoreFile(file);
             }}
           />
           <Button onClick={() => runBackup.mutate()} disabled={runBackup.isPending || !backupConfigured}>
@@ -148,9 +136,9 @@ export default function BackupsPage() {
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-48 rounded-lg border border-neutral-200 bg-white p-1 text-sm shadow-lg">
-                <DropdownMenu.Item disabled={restore.isPending} onSelect={() => restoreInput.current?.click()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-neutral-900 outline-none hover:bg-neutral-100 focus:bg-neutral-100 data-[disabled]:pointer-events-none data-[disabled]:opacity-50">
+                <DropdownMenu.Item onSelect={() => restoreInput.current?.click()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-neutral-900 outline-none hover:bg-neutral-100 focus:bg-neutral-100 data-[disabled]:pointer-events-none data-[disabled]:opacity-50">
                   <Upload className="h-4 w-4" />
-                  {restore.isPending ? t("backups.restoring") : t("backups.restore")}
+                  {t("backups.restore")}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item disabled={!settings || autoSaveSettings.isPending} onSelect={() => setSettingsOpen(true)} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-neutral-900 outline-none hover:bg-neutral-100 focus:bg-neutral-100 data-[disabled]:pointer-events-none data-[disabled]:opacity-50">
                   <Settings className="h-4 w-4" />
@@ -159,8 +147,9 @@ export default function BackupsPage() {
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
-        </div>
-      </div>
+        </div></>} />
+
+      {restoreFile ? <RestoreDialog file={restoreFile} preview={previewRestore} restore={restoreBackup} onClose={() => setRestoreFile(null)} /> : null}
 
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
         <DialogContent className="max-h-[calc(100vh-4rem)] overflow-y-auto">
@@ -243,6 +232,12 @@ export default function BackupsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5 pt-5">
+          {!settings && backups.isLoading && (
+            <div className="flex items-center justify-between gap-4 border-t border-neutral-100 pt-5">
+              <p className="text-sm font-medium">{t("backups.enableAutomatic")}</p>
+              <Skeleton className="h-6 w-10 rounded-full" />
+            </div>
+          )}
           {settings && (
             <>
               <div className="flex items-center justify-between gap-4 border-t border-neutral-100 pt-5">

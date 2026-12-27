@@ -3,9 +3,10 @@ import { getEnv } from "@/lib/cloudflare";
 import { LOCALE_COOKIE, createTranslator, loadMessages, resolveLocale } from "./utils";
 import type { Locale, Messages } from "./types";
 
-/** The locale chosen in the preference cookie, for server code that must render in it. */
+/** The locale chosen in the preference cookie, for server code that must render in it. Without one, MAILFLARE_DEFAULT_LOCALE. */
 export async function getRequestLocale() {
-	return resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
+	const chosen = (await cookies()).get(LOCALE_COOKIE)?.value;
+	return resolveLocale(chosen ?? (getEnv() as { MAILFLARE_DEFAULT_LOCALE?: string }).MAILFLARE_DEFAULT_LOCALE);
 }
 
 /** Server-side catalog load through the static assets binding; English when the catalog cannot be read. */

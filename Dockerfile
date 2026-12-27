@@ -5,16 +5,33 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1 MAILFLARE_RUNTIME=node
 
 # better-sqlite3 ships prebuilt binaries for this image; the toolchain is only
-# a fallback for platforms without one.
+# a fallback for platforms without one. git is for downloading the plugins (each lives
+# in its own repository).
 FROM base AS deps
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ git ca-certificates && rm -rf /var/lib/apt/lists/*
+# mailflare.config.json* is optional: the glob matches nothing when there is no list file.
+COPY package.json package-lock.json mailflare.config.json* ./
+# npm workspaces: npm ci needs the plugin SDK's manifest.
+COPY src/plugins/sdk/package.json ./src/plugins/sdk/package.json
 RUN npm ci --ignore-scripts && npm rebuild better-sqlite3
+# The plugins are downloaded into packages/plugin-<id> and linked into node_modules.
+COPY scripts/fetch-plugins.mjs scripts/fetch-plugins-utils.mjs scripts/plugin-version-prompt-utils.mjs scripts/resolve-plugins-utils.mjs scripts/plugin-migration-files.mjs ./scripts/
+COPY src/lib/plugins/migration-sql.mjs ./src/lib/plugins/migration-sql.mjs
+# A mirror for plugin repositories (default: github.com), for builds that cannot reach GitHub.
+ARG MAILFLARE_PLUGIN_REPOSITORY_BASE
+ENV MAILFLARE_PLUGIN_REPOSITORY_BASE=$MAILFLARE_PLUGIN_REPOSITORY_BASE
+# Produzza: our own plugins, pinned by commit.
+COPY scripts/fetch-own-plugins.sh ./scripts/
+RUN sh scripts/fetch-own-plugins.sh
+RUN node scripts/fetch-plugins.mjs
 
 FROM deps AS build
 COPY . .
 ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY
 ENV NEXT_PUBLIC_TURNSTILE_SITE_KEY=$NEXT_PUBLIC_TURNSTILE_SITE_KEY
+# The published image carries every first-party plugin, so `docker pull` never removes a feature.
+ARG MAILFLARE_PLUGINS_PRESET=full
+ENV MAILFLARE_PLUGINS_PRESET=$MAILFLARE_PLUGINS_PRESET
 RUN npm run build:node && rm -rf .next-node/cache
 
 # Production dependencies only. The Workers toolchain arrives as transitive
@@ -26,6 +43,9 @@ RUN npm prune --omit=dev --ignore-scripts \
 FROM base AS runtime
 ENV NODE_ENV=production DATA_DIR=/data PORT=3000 SMTP_INBOUND_PORT=25
 COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
+# node_modules links to the plugin SDK and the downloaded plugins.
+COPY --chown=node:node --from=build /app/packages ./packages
+COPY --chown=node:node --from=build /app/src/plugins/sdk ./src/plugins/sdk
 COPY --chown=node:node --from=build /app/.next-node ./.next-node
 COPY --chown=node:node --from=build /app/dist ./dist
 COPY --chown=node:node --from=build /app/public ./public

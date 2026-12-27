@@ -17,9 +17,11 @@ import { allowLoginAttempt } from "@/lib/auth/rate-limit";
 import { verifySecondFactor } from "@/lib/auth/mfa";
 import type { ChangePasswordInput } from "./types";
 import { parseChangePasswordRequest } from "./utils";
+import { isPasswordLoginEnabled } from "@/lib/auth/password-policy";
 
 export async function PATCH(request: Request) {
 	const env = getEnv();
+	if (!isPasswordLoginEnabled(env)) return authError("password_login_disabled", 403);
 	const user = await requireUser(env, request);
 	let parsed: ChangePasswordInput;
 

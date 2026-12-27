@@ -41,7 +41,8 @@ export function getMessageQueryParams(
 	const params = new URLSearchParams();
 	params.set("timeZone", getUserTimeZone());
 
-	if (folder === "inbox") {
+	// A label shows all its mail, not only what is in the Inbox.
+	if (folder === "inbox" && !filters?.labelId) {
 		params.set("direction", "inbound");
 		params.set("status", "received");
 	}

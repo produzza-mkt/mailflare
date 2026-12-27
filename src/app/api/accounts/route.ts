@@ -5,6 +5,8 @@ import { canManageUsers, isPrimaryAdmin } from "@/lib/auth/admin";
 import { getLicenseEntitlements } from "@/lib/licenses/service";
 import { countUsedAccountSeats } from "@/lib/licenses/seats";
 import { deleteAccounts } from "@/lib/accounts/deletion";
+import { getOidcConfig } from "@/lib/auth/oidc/config";
+import { isPasswordLoginEnabled } from "@/lib/auth/password-policy";
 import { createAccountResponse } from "./create";
 import { accountListItemFromUser, listAccountsForAdmin, requireTeamAdmin, withoutAccountContacts } from "./utils";
 import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
@@ -18,6 +20,8 @@ export async function GET(request: Request) {
 	return NextResponse.json({
 		accounts: rows.map((row) => (includeContacts ? accountListItemFromUser(row) : withoutAccountContacts(accountListItemFromUser(row)))),
 		seats: { limit: accountSeatLimit, used: seatsUsed },
+		// Password sign-in is off and single sign-on is on: new accounts start with a setup link, not a password.
+		ssoSetup: !!getOidcConfig(access.env) && !isPasswordLoginEnabled(access.env),
 	});
 }
 
@@ -36,7 +40,7 @@ export async function POST(request: Request) {
 	if (parsed.data.role === "admin" && !isPrimaryAdmin(actor)) {
 		return NextResponse.json({ error: "Only the primary admin can create admin accounts" }, { status: 403 });
 	}
-	return createAccountResponse(access.env, actor, parsed.data);
+	return createAccountResponse(access.env, actor, parsed.data, request.url);
 }
 
 export async function DELETE(request: Request) {

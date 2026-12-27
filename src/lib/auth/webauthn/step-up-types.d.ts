@@ -16,13 +16,17 @@ export type StepUpAction =
 	| "admin.recovery_link"
 	| "admin.transfer_primary"
 	| "admin.forwarding_email"
+	| "admin.import_credential"
 	| "profile.recovery_email"
 	| "account.login_email"
 	| "routing.forward"
 	| "webhook.change"
 	| "app_password.create"
+	| "phone_link.create"
 	| "api_key.create"
-	| "mcp_key.approve_own_sends";
+	| "mcp_key.approve_own_sends"
+	| "oidc.link"
+	| "oidc.unlink";
 
 export type StepUpGrantInput = {
 	token: string;

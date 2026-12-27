@@ -9,6 +9,7 @@ import { openMcpConnection } from "./mcp/client";
 import { listUsableMcpServers, resolveMcpSecret, setMcpAllowedTools } from "./mcp/service";
 import type { McpTemporaryServer } from "./mcp/types";
 import { applyChange, CHANGE_TOOL_NAMES } from "./change-tools";
+import { ACCOUNT_TOOL_NAMES, applyAccountChange } from "./account-tools";
 import type { AgentChangeToolName } from "./types";
 
 const proposalSchema = z.discriminatedUnion("action", [
@@ -18,11 +19,12 @@ const proposalSchema = z.discriminatedUnion("action", [
 	z.object({ action: z.literal("edit_draft"), status: z.literal("pending_approval"), edit: emailToolSchemas.edit_draft }),
 	z.object({ action: z.literal("discard_draft"), status: z.literal("pending_approval"), draftId: z.string(), expectedRevision: z.number().int().positive() }),
 	z.object({ action: z.literal("mcp_call_tool"), status: z.literal("pending_approval"), serverId: z.string(), serverUrl: z.string(), tool: z.string(), changes: z.record(z.string(), z.unknown()) }),
+	z.object({ action: z.enum(ACCOUNT_TOOL_NAMES), status: z.literal("pending_approval"), input: z.record(z.string(), z.unknown()) }),
 	z.object({ action: z.enum(CHANGE_TOOL_NAMES as [AgentChangeToolName, ...AgentChangeToolName[]]), status: z.literal("pending_approval"), input: z.record(z.string(), z.unknown()) }),
 ]);
 
 type McpProposal = Extract<z.infer<typeof proposalSchema>, { action: "mcp_call_tool" }>;
-type ConfirmOptions = { mcpServers?: McpTemporaryServer[]; always?: boolean; deny?: boolean; link?: string };
+type ConfirmOptions = { mcpServers?: McpTemporaryServer[]; always?: boolean; deny?: boolean; link?: string; requestUrl?: string };
 
 async function runMcpProposal(env: CloudflareEnv, user: SessionUser, proposal: McpProposal, options: ConfirmOptions) {
 	// The address must still be the one the user was shown when the call was proposed.
@@ -52,8 +54,14 @@ export async function confirmAgentAction(env: CloudflareEnv, user: SessionUser, 
 			await db.update(agentChatMessages).set({ content: JSON.stringify(updated) }).where(eq(agentChatMessages.id, toolMessageId));
 			return updated;
 		}
+		if (proposal.data.action === "disable_accounts" || proposal.data.action === "create_accounts") {
+			const { summary } = await applyAccountChange({ env, user, requestUrl: options.requestUrl }, proposal.data.action, proposal.data.input);
+			const updated = { ...JSON.parse(row.message.content), status: "approved", summary };
+			await db.update(agentChatMessages).set({ content: JSON.stringify(updated) }).where(eq(agentChatMessages.id, toolMessageId));
+			return updated;
+		}
 		if ("input" in proposal.data) {
-			await applyChange({ env, user, mailboxId: row.conversation.mailboxId, origin: "chat" }, proposal.data.action, proposal.data.input);
+			await applyChange({ env, user, mailboxId: row.conversation.mailboxId, origin: "chat" }, proposal.data.action as AgentChangeToolName, proposal.data.input);
 			// An unsubscribe page the user still has to finish themselves.
 			const updated = { ...JSON.parse(row.message.content), status: "approved", ...(proposal.data.action === "unsubscribe_sender" && options.link ? { link: options.link } : {}) };
 			await db.update(agentChatMessages).set({ content: JSON.stringify(updated) }).where(eq(agentChatMessages.id, toolMessageId));

@@ -40,6 +40,7 @@ export const sendEmailSchema = z.object({
 	scheduledAt: z.string().datetime().optional(),
 	undoSend: z.boolean().optional(),
 	trackOpens: z.boolean().optional(),
+	pluginOptions: z.record(z.string().regex(/^[a-z][a-z0-9-]{1,40}$/), z.record(z.string().max(64), z.union([z.string().max(1000), z.number(), z.boolean(), z.null()]))).optional(),
 	followUpDays: z.number().int().min(1).max(MAX_FOLLOW_UP_DAYS).optional(),
 	attachments: z
 		.array(
@@ -100,9 +101,10 @@ export const addDomainSchema = z.object({
 	/** Record the domain without adding or checking DNS; a warning shows until it is confirmed. */
 	skipDns: z.boolean().optional(),
 	/** Which service sends mail for the domain; derived from `enableSending` when omitted. */
-	sendingProvider: z.enum(["none", "cloudflare", "resend", "ses"]).optional(),
+	// A provider id. The route checks it against the connectors of this build, so a connector plugin needs no change here.
+	sendingProvider: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/).optional(),
 	/** Which service receives mail for the domain; Cloudflare Email Routing when omitted. */
-	receivingProvider: z.enum(["none", "cloudflare", "resend", "ses"]).optional(),
+	receivingProvider: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/).optional(),
 });
 
 export const loginSchema = z.object({
@@ -157,13 +159,17 @@ export const stepUpActionSchema = z.enum([
 	"admin.recovery_link",
 	"admin.transfer_primary",
 	"admin.forwarding_email",
+	"admin.import_credential",
 	"profile.recovery_email",
 	"account.login_email",
 	"routing.forward",
 	"webhook.change",
 	"app_password.create",
+	"phone_link.create",
 	"api_key.create",
 	"mcp_key.approve_own_sends",
+	"oidc.link",
+	"oidc.unlink",
 ]);
 
 export const loginEmailChangeSchema = z.object({
@@ -177,6 +183,11 @@ export const appPasswordCreateSchema = z.object({
 	mailboxIds: z.array(z.string().min(1).max(191)).max(30),
 	stepUpToken: z.string().min(8).max(200).optional(),
 });
+
+export const phoneLinkCreateSchema = z.object({ stepUpToken: z.string().min(8).max(200).optional() });
+
+/** Without `confirm` the link is only looked at, so the page can name the account before signing in. */
+export const phoneLinkRedeemSchema = z.object({ token: z.string().min(8).max(200), confirm: z.boolean().optional().default(false) });
 
 export const passkeyRegistrationSchema = passkeyCeremonySchema.extend({
 	name: z.string().trim().max(100).optional().default(""),
@@ -201,6 +212,11 @@ export const passkeyStepUpSchema = z.object({
 	code: z.string().trim().min(6).max(32).optional(),
 	action: stepUpActionSchema,
 	targetUserId: z.string().min(1).max(191).optional(),
+});
+
+/** The same proof with a ticket from the single sign-on provider in place of the password. */
+export const oidcStepUpSchema = passkeyStepUpSchema.omit({ password: true }).extend({
+	ticket: z.string().min(8).max(200),
 });
 
 export const passkeyStepUpOptionsSchema = z.object({
@@ -332,9 +348,16 @@ export const updateMailboxAliasSchema = z.object({
 });
 
 export const createUserAccountSchema = z.object({
+	// Shown name; the address name is used when left out.
+	name: z.string().trim().min(1).max(100).optional(),
 	username: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9._%-]+$/, "Names cannot contain +, which is reserved for tags (name+tag@)"),
 	domainId: z.string().min(1),
-	password: z.string().min(8).max(128),
+	// Left out only when password sign-in is off and single sign-on is on: the account then starts with a setup link.
+	password: z.string().min(8).max(128).optional(),
+	// Where the setup link is mailed, and where password resets go.
+	resetEmail: z.string().trim().email().max(254).optional(),
+	// Mail the setup link to resetEmail, so the new person chooses the password. Left out: only the single sign-on mode mails it.
+	sendSetupEmail: z.boolean().optional(),
 	role: z.enum(["admin", "user"]).default("user"),
 	// Existing API/MCP clients retain the previous behavior when this is omitted.
 	useAllDomains: z.boolean().default(true),

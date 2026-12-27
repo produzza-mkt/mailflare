@@ -7,7 +7,12 @@ export type ProviderStateKind =
 	| "ses-sending-view"
 	| "resend-receiving-view"
 	| "ses-receiving-view"
-	| "aws-report";
+	| "smtp-sending-view"
+	| "imap-receiving-view"
+	| "aws-report"
+	/** A connector plugin's own check, `<provider>-sending-check` or `<provider>-receiving-check`. */
+	| `${string}-${"sending" | "receiving"}-check`
+	| `${string}-receiving-view`;
 
 export type ProviderStateOptions = { recheck?: boolean };
 

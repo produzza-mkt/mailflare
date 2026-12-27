@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { getDb } from "@/db";
 import { mfaRecoveryCodes, users } from "@/db/schema";
 import { getBranding } from "@/lib/branding/service";
-import { consumeRecoveryCode, countUnusedRecoveryCodes, issueRecoveryCodes } from "@/lib/auth/recovery-codes";
+import { consumeRecoveryCode, countUnusedRecoveryCodes, prepareRecoveryCodes } from "@/lib/auth/recovery-codes";
 import { deleteUserSessions } from "@/lib/auth/session";
 import { buildOtpauthUrl, generateTotpSecret, matchTotpStep } from "@/lib/auth/totp";
 import type { MfaEnrollment, MfaStatus } from "@/lib/auth/mfa-types";
@@ -43,9 +43,13 @@ export async function confirmMfaEnrollment(
 	if (step === null) return { ok: false, error: "That code did not match. Check the time on your device and try again." };
 
 	const db = getDb(env);
-	// The confirming code is spent: it cannot also sign in.
-	await db.update(users).set({ totpEnabled: true, totpConfirmedAt: new Date(), requireSecondFactor: true, totpLastStep: step }).where(eq(users.id, user.id));
-	const recoveryCodes = await issueRecoveryCodes(env, user.id);
+	// One batch: the second factor is never on without the recovery codes that go with it.
+	const { codes: recoveryCodes, statements } = await prepareRecoveryCodes(env, user.id);
+	await db.batch([
+		// The confirming code is spent: it cannot also sign in.
+		db.update(users).set({ totpEnabled: true, totpConfirmedAt: new Date(), requireSecondFactor: true, totpLastStep: step }).where(eq(users.id, user.id)),
+		...statements,
+	]);
 	// Other sessions predate the second factor; make them sign in again with it.
 	await deleteUserSessions(env, user.id, currentSessionToken);
 	return { ok: true, recoveryCodes };

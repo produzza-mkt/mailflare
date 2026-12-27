@@ -1,5 +1,6 @@
 import { verifyPassword } from "@/lib/auth/password";
 import { verifySecondFactor } from "@/lib/auth/mfa";
+import { isPasswordLoginEnabled } from "@/lib/auth/password-policy";
 import { consumeStepUpGrant } from "./grants";
 import type { StepUpAction } from "./step-up-types";
 
@@ -29,6 +30,7 @@ export async function authorizeSecurityChange(
 			targetUserId: options.targetUserId,
 		});
 	}
+	if (!isPasswordLoginEnabled(env)) return false;
 	if (!input.password || !verifyPassword(input.password, user.passwordHash)) return false;
 	if (!options.requireCode && !user.requireSecondFactor) return true;
 	return !!input.code && !!(await verifySecondFactor(env, user, input.code));

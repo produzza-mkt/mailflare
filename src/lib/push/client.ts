@@ -110,9 +110,31 @@ export async function enablePushNotifications(): Promise<void> {
 		await subscription.unsubscribe().catch(() => false);
 		throw error;
 	}
+	setPushOfferDismissed(false);
+}
+
+const OFFER_DISMISSED_KEY = "mailflare:push-offer-dismissed";
+
+/** Whether this device already said no to alerts, by closing the offer or by turning them off in Settings. */
+export function isPushOfferDismissed(): boolean {
+	try {
+		return localStorage.getItem(OFFER_DISMISSED_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+export function setPushOfferDismissed(dismissed: boolean): void {
+	try {
+		if (dismissed) localStorage.setItem(OFFER_DISMISSED_KEY, "1");
+		else localStorage.removeItem(OFFER_DISMISSED_KEY);
+	} catch {
+		// Without storage the offer simply comes back next time.
+	}
 }
 
 export async function disablePushNotifications(): Promise<void> {
+	setPushOfferDismissed(true);
 	if (!("serviceWorker" in navigator)) return;
 	const registration = await navigator.serviceWorker.getRegistration("/");
 	const subscription = await registration?.pushManager.getSubscription();

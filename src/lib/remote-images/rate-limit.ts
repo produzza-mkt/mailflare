@@ -1,8 +1,10 @@
+import { TenantMap } from "@/lib/tenancy";
+
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS = 300;
 const MAX_TRACKED = 5_000;
 
-const windows = new Map<string, { start: number; count: number }>();
+const windows = new TenantMap<string, { start: number; count: number }>();
 
 /**
  * Fixed-window limit per user on proxied images, so a message with thousands of unique image URLs

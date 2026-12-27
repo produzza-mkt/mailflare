@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { SpamKeySource } from "@/lib/spam/types";
 import type { SpamFilterSettingsResponse, SpamKeyField } from "./types";
 import { ABUSECH_SIGNUP_URL, formatBrandLines, loadSpamFilterSettings, parseBrandLines, saveSpamFilterSettings, SPAMHAUS_SIGNUP_URL } from "./utils";
+import { PageHeader, Skeleton } from "@/design-system";
 
 /** Admin settings for the spam filter's external lookups and the installation's own brand list. */
 export default function SpamFilterSettingsPage() {
@@ -35,6 +36,7 @@ export default function SpamFilterSettingsPage() {
 	}, [t]);
 
 	const editable = Boolean(settings?.available);
+	const pending = !settings && !loadError;
 	const parsedBrands = parseBrandLines(brandText);
 
 	async function saveBrands(event: React.FormEvent<HTMLFormElement>) {
@@ -62,22 +64,22 @@ export default function SpamFilterSettingsPage() {
 	}
 
 	return <div className="space-y-6">
-		<div><h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("spamFilter.title")}</h1><p className="mt-2 text-sm text-neutral-500">{t("spamFilter.description")}</p></div>
+		<PageHeader title={t("spamFilter.title")} description={t("spamFilter.description")} />
 		{loadError && <p role="alert" className="text-sm text-red-700">{loadError}</p>}
 		{settings && !settings.available && <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">{t("spamFilter.needsUpdate")}</p>}
 
 		<Card className="rounded-3xl border-0 bg-white p-6">
 			<CardHeader className="py-0"><CardTitle>{t("spamFilter.blocklists")}</CardTitle><CardDescription>{t("spamFilter.blocklistsHint")}</CardDescription></CardHeader>
 			<CardContent className="space-y-6 pt-6">
-				<KeyRow field="spamhausDqsKey" envName="SPAMHAUS_DQS_KEY" title={t("spamFilter.spamhaus")} hint={t("spamFilter.spamhausHint")} signupUrl={SPAMHAUS_SIGNUP_URL} source={settings?.spamhaus.source ?? null} disabled={!editable} onSaved={setSettings} />
-				<KeyRow field="abuseChAuthKey" envName="ABUSECH_AUTH_KEY" title={t("spamFilter.abusech")} hint={t("spamFilter.abusechHint")} signupUrl={ABUSECH_SIGNUP_URL} source={settings?.abusech.source ?? null} disabled={!editable} onSaved={setSettings} />
+				<KeyRow field="spamhausDqsKey" envName="SPAMHAUS_DQS_KEY" title={t("spamFilter.spamhaus")} hint={t("spamFilter.spamhausHint")} signupUrl={SPAMHAUS_SIGNUP_URL} source={settings?.spamhaus.source ?? null} disabled={!editable} loading={pending} onSaved={setSettings} />
+				<KeyRow field="abuseChAuthKey" envName="ABUSECH_AUTH_KEY" title={t("spamFilter.abusech")} hint={t("spamFilter.abusechHint")} signupUrl={ABUSECH_SIGNUP_URL} source={settings?.abusech.source ?? null} disabled={!editable} loading={pending} onSaved={setSettings} />
 			</CardContent>
 		</Card>
 
 		<Card className="rounded-3xl border-0 bg-white p-6">
 			<CardContent className="flex items-center justify-between gap-4 p-0">
 				<div><p className="font-medium text-neutral-900">{t("spamFilter.domainAge")}</p><p className="mt-1 text-sm text-neutral-500">{t("spamFilter.domainAgeHint")}</p>{settings?.domainAgeForcedOff && <p className="mt-1 text-sm text-amber-700">{t("spamFilter.domainAgeForcedOff")}</p>}</div>
-				<Switch checked={Boolean(settings?.domainAge && !settings.domainAgeForcedOff)} disabled={!editable || ageSaving || settings?.domainAgeForcedOff} onCheckedChange={toggleDomainAge} aria-label={t("spamFilter.domainAge")} />
+				{pending ? <Skeleton className="h-6 w-10 shrink-0 rounded-full" /> : <Switch checked={Boolean(settings?.domainAge && !settings.domainAgeForcedOff)} disabled={!editable || ageSaving || settings?.domainAgeForcedOff} onCheckedChange={toggleDomainAge} aria-label={t("spamFilter.domainAge")} />}
 			</CardContent>
 			{ageStatus && <p role="status" className="mt-3 text-sm text-red-700">{ageStatus}</p>}
 		</Card>
@@ -87,7 +89,7 @@ export default function SpamFilterSettingsPage() {
 			<CardContent className="pt-6"><form onSubmit={saveBrands} className="space-y-4">
 				<div className="space-y-2">
 					<Label htmlFor="spam-brands">{t("spamFilter.brandsLabel")}</Label>
-					<Textarea id="spam-brands" rows={6} value={brandText} onChange={(event) => setBrandText(event.target.value)} disabled={!editable || brandSaving} placeholder={"PostFinance = postfinance.ch\nSwisscom = swisscom.ch, swisscom.com"} className="font-mono text-sm" aria-describedby="spam-brands-help" />
+					{pending ? <Skeleton className="h-36 w-full" /> : <Textarea id="spam-brands" rows={6} value={brandText} onChange={(event) => setBrandText(event.target.value)} disabled={!editable || brandSaving} placeholder={"PostFinance = postfinance.ch\nSwisscom = swisscom.ch, swisscom.com"} className="font-mono text-sm" aria-describedby="spam-brands-help" />}
 					<p id="spam-brands-help" className="text-xs text-neutral-500">{t("spamFilter.brandsBuiltIn")}</p>
 					{parsedBrands.invalidLines.length > 0 && <p role="alert" className="text-sm text-red-700">{t("spamFilter.brandsInvalid", { lines: parsedBrands.invalidLines.join(", ") })}</p>}
 				</div>
@@ -98,13 +100,14 @@ export default function SpamFilterSettingsPage() {
 	</div>;
 }
 
-function KeyRow({ field, envName, title, hint, signupUrl, source, disabled, onSaved }: {
+function KeyRow({ field, envName, title, hint, signupUrl, source, loading, disabled, onSaved }: {
 	field: SpamKeyField;
 	envName: string;
 	title: string;
 	hint: string;
 	signupUrl: string;
 	source: SpamKeySource;
+	loading: boolean;
 	disabled: boolean;
 	onSaved: (settings: SpamFilterSettingsResponse) => void;
 }) {
@@ -133,7 +136,7 @@ function KeyRow({ field, envName, title, hint, signupUrl, source, disabled, onSa
 			<a href={signupUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-blue-700 hover:underline">{t("spamFilter.getKey")}<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /></a>
 		</div>
 		<p className="text-sm text-neutral-500">{hint}</p>
-		<p className={source ? "text-sm text-green-700" : "text-sm text-neutral-500"}>{sourceText}</p>
+		{loading ? <Skeleton className="h-5 w-40" /> : <p className={source ? "text-sm text-green-700" : "text-sm text-neutral-500"}>{sourceText}</p>}
 		<div className="flex flex-wrap gap-2">
 			<Input id={inputId} type="password" autoComplete="off" spellCheck={false} value={value} onChange={(event) => setValue(event.target.value)} disabled={disabled || saving} placeholder={source ? t("spamFilter.keyReplacePlaceholder") : t("spamFilter.keyPlaceholder")} className="max-w-md flex-1" />
 			<Button type="submit" disabled={disabled || saving || !value.trim()}>{saving ? t("common.saving") : t("spamFilter.saveKey")}</Button>

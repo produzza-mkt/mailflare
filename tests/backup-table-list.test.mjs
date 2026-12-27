@@ -1,3 +1,5 @@
+import { readApps } from "../scripts/generate-app-baselines.mjs";
+import { readMigrationFiles } from "../scripts/plugin-migration-files.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -62,6 +64,13 @@ const { migrations } = JSON.parse(readFileSync(bundlePath, "utf8"));
 const db = new Database(":memory:");
 db.pragma("foreign_keys = OFF");
 for (const migration of migrations) for (const statement of migration.statements) db.exec(statement);
+// Core has already run. Replay authored baselines and the later migrations of all table-owning plugins.
+for (const app of readApps()) {
+	for (const migration of readMigrationFiles({ directory: app.dir }).sqlite) {
+		if (migration.baseline && app.baselineTables.length) continue;
+		for (const statement of migration.statements) db.exec(statement);
+	}
+}
 after(() => db.close());
 
 /** A minimal D1Database facade over the migrated in-memory database. */

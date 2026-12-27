@@ -1,3 +1,5 @@
+import { pluginDirectories } from "../scripts/plugin-dirs.mjs";
+import { createdMigrationTables, readMigrationFiles } from "../scripts/plugin-migration-files.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -64,9 +66,18 @@ test("DATABASE_DRIVER overrides inference and accepts aliases", () => {
 	assert.equal(resolveDatabaseConfig({ DATABASE_URL: "postgres://h/db", DATABASE_DRIVER: "vercel" }).driver, "neon");
 	assert.equal(resolveDatabaseConfig({ DATABASE_URL: "mysql://h/db", DATABASE_DRIVER: "tidb" }).driver, "mysql2");
 	assert.equal(resolveDatabaseConfig({ DATABASE_URL: "libsql://h", DATABASE_AUTH_TOKEN: "t" }).authToken, "t");
-	assert.throws(() => resolveDatabaseConfig({ DATABASE_URL: "postgres://h/db", DATABASE_DRIVER: "oracle" }), /Unsupported DATABASE_DRIVER/);
+	assert.throws(() => resolveDatabaseConfig({ DATABASE_URL: "postgres://h/db", DATABASE_DRIVER: "Oracle DB!" }), /Unsupported DATABASE_DRIVER/);
 	assert.throws(() => resolveDatabaseConfig({ DATABASE_DRIVER: "pglite" }), /needs DATABASE_URL/);
 	assert.throws(() => inferDriver("ftp://nope"), /Cannot infer/);
+});
+
+test("a driver that is not built in is a database plugin and takes its dialect from the address", () => {
+	assert.deepEqual(resolveDatabaseConfig({ DATABASE_URL: "postgres://h/db", DATABASE_DRIVER: "cockroach" }), { dialect: "postgres", driver: "cockroach", url: "postgres://h/db", authToken: undefined });
+	assert.equal(resolveDatabaseConfig({ DATABASE_URL: "mysql://h/db", DATABASE_DRIVER: "my-new-db" }).dialect, "mysql");
+	assert.equal(resolveDatabaseConfig({ DATABASE_URL: "libsql://h", DATABASE_DRIVER: "edge-db" }).dialect, "sqlite");
+	// An address that names no dialect needs MAILFLARE_DB_DIALECT, and the error says which driver asked.
+	assert.throws(() => resolveDatabaseConfig({ DATABASE_URL: "clickish://h/db", DATABASE_DRIVER: "odd" }), (error) => error.driver === "odd" && /MAILFLARE_DB_DIALECT/.test(error.message));
+	assert.equal(resolveDatabaseConfig({ DATABASE_URL: "clickish://h/db", DATABASE_DRIVER: "odd", MAILFLARE_DB_DIALECT: "postgres" }).dialect, "postgres");
 });
 
 test("a Hyperdrive binding supplies the connection string", () => {
@@ -144,23 +155,28 @@ test("MySQL keeps every index under the InnoDB key size limit", () => {
 	}
 });
 
-const migrationTables = (directory) =>
-	new Set(
-		readdirSync(join(root, directory))
+const pluginTables = (dialect) =>
+	[...pluginDirectories(root).values()]
+		.flatMap((directory) => [...createdMigrationTables(readMigrationFiles({ directory })[dialect])]);
+
+const migrationTables = (directory, dialect) =>
+	new Set([
+		...readdirSync(join(root, directory))
 			.filter((name) => name.endsWith(".sql"))
 			.flatMap((name) => [...readFileSync(join(root, directory, name), "utf8").matchAll(/CREATE TABLE [`"]?(\w+)[`"]?/gi)].map((match) => match[1])),
-	);
+		...pluginTables(dialect),
+	]);
 
 for (const [dialect, directory] of [["postgres", "drizzle/migrations-pg"], ["mysql", "drizzle/migrations-mysql"], ["sqlite", "drizzle/migrations"]]) {
 	// SQLite's history includes tables later dropped; its coverage is checked by backup-table-list.test.mjs.
 	const replayable = dialect !== "sqlite";
 	test(`${dialect} migrations create the schema tables`, { skip: !replayable }, () => {
-		const created = migrationTables(directory);
+		const created = migrationTables(directory, dialect);
 		for (const table of Object.keys(schemas[dialect])) assert.ok(created.has(table), `${table} is missing from ${directory}`);
 	});
 
 	test(`${dialect} backups cover every migrated table`, { skip: !replayable }, () => {
-		const created = [...migrationTables(directory)].filter(
+		const created = [...migrationTables(directory, dialect)].filter(
 			(name) => !INTERNAL_TABLES.includes(name) && !INTERNAL_TABLE_PATTERNS.some((pattern) => name.startsWith(pattern.replace(/%$/, ""))),
 		);
 		assert.deepEqual(created.filter((name) => !BACKUP_TABLES.includes(name)), []);

@@ -37,19 +37,19 @@ export function translate(messages: Partial<Messages>, key: TranslationKey, vars
 	return interpolate(messages[key] ?? en[key] ?? key, vars);
 }
 
-// Server-safe translator. A numeric `count` var selects a plural variant: with
-// `inbox.unread.one` / `inbox.unread.other` catalog entries, `t("inbox.unread", { count })`
-// uses the locale's CLDR category and falls back to the bare key when no variant exists.
-export function createTranslator(locale: Locale, messages: Partial<Messages> = en): Translator {
-	const rules = new Intl.PluralRules(locale);
-	const known = (key: string) => key in messages || key in en;
+const englishPluralRules = new Intl.PluralRules(DEFAULT_LOCALE);
+
+// A translated plural uses its own locale's rules. English fallback uses English rules.
+export function createTranslator(locale: Locale, messages: Partial<Messages> = {}): Translator {
+	const rules = locale === DEFAULT_LOCALE ? englishPluralRules : new Intl.PluralRules(locale);
 	return (key, vars) => {
 		const count = vars?.count;
 		if (typeof count === "number") {
-			for (const category of [rules.select(count), "other"]) {
-				const variant = `${key}.${category}`;
-				if (known(variant)) return translate(messages, variant as TranslationKey, vars);
-			}
+			const other = `${key}.other` as TranslationKey;
+			const localVariant = `${key}.${rules.select(count)}` as TranslationKey;
+			const englishVariant = `${key}.${englishPluralRules.select(count)}` as TranslationKey;
+			const plural = messages[localVariant] ?? messages[other] ?? en[englishVariant] ?? en[other];
+			if (plural !== undefined) return interpolate(plural, vars);
 		}
 		return translate(messages, key as TranslationKey, vars);
 	};

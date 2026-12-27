@@ -1,0 +1,92 @@
+# Admin routes (docs/multi-tenancy.md, "What a tenant admin cannot do"). tests/tenancy-admin-routes.test.mjs lists
+# every route under src/app/api that is in an admin directory or calls an admin check, and fails when one is
+# missing here or stale. tenant: acts on the tenant database and settings only. process: acts on the whole
+# server, answers 404 in tenancy mode (its route.ts calls refuseInTenancy). platform: not served on Node.
+# route	class	reason
+/api/accounts	tenant	accounts of the tenant
+/api/accounts/[id]	tenant	accounts of the tenant
+/api/accounts/[id]/avatar	tenant	accounts of the tenant
+/api/accounts/[id]/mailboxes	tenant	accounts of the tenant
+/api/accounts/[id]/recovery	tenant	accounts of the tenant
+/api/accounts/[id]/restore	tenant	accounts of the tenant
+/api/accounts/[id]/transfer-primary	tenant	accounts of the tenant
+/api/activity	tenant	activity and audit log of the tenant database
+/api/admin/agent	tenant	admin settings stored in the tenant database
+/api/admin/agent/models	tenant	admin settings stored in the tenant database
+/api/admin/ai-usage	tenant	admin settings stored in the tenant database
+/api/admin/api-keys	tenant	admin settings stored in the tenant database
+/api/admin/aws	tenant	admin settings stored in the tenant database
+/api/admin/general	tenant	admin settings stored in the tenant database
+/api/admin/migrations	tenant	applies the bundled migrations to the tenant database only
+/api/admin/resend-key	tenant	admin settings stored in the tenant database
+/api/admin/search-index	tenant	admin settings stored in the tenant database
+/api/admin/spam-filter	tenant	admin settings stored in the tenant database
+/api/admin/update	process	update check and update of the shared server; GET used the process GITHUB_UPDATE_* token and showed how the server is set up
+/api/agent/settings	tenant	assistant settings of the tenant
+/api/audit-logs	tenant	activity and audit log of the tenant database
+/api/backups	tenant	backups of the tenant database and blobs to the tenant bucket settings
+/api/backups/[id]	tenant	backups of the tenant database and blobs to the tenant bucket settings
+/api/backups/[id]/download	tenant	backups of the tenant database and blobs to the tenant bucket settings
+/api/backups/recover	tenant	backups of the tenant database and blobs to the tenant bucket settings
+/api/backups/restore	tenant	backups of the tenant database and blobs to the tenant bucket settings
+/api/branding	tenant	branding of the tenant
+/api/deliverability/[domainId]	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/alerts/[alertId]	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/dmarc	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/mta-sts	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/mta-sts/verified	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/reports	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/suppressions	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/suppressions/[id]	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/tls	tenant	deliverability data of the tenant domains
+/api/deliverability/[domainId]/tls-rpt	tenant	deliverability data of the tenant domains
+/api/deliverability/feeds/resend	tenant	deliverability data of the tenant domains
+/api/deliverability/feeds/ses	tenant	deliverability data of the tenant domains
+/api/deliverability/settings	tenant	deliverability data of the tenant domains
+/api/domains	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/deletion	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/dns	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/dns/setup	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/primary	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/receiving	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/receiving/[provider]	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/resend	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/sending	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/[id]/ses	tenant	mail domains of the tenant (claims checked in the control store)
+/api/domains/check	tenant	mail domains of the tenant (claims checked in the control store)
+/api/internal/cron/[schedule]	platform	Vercel cron/queue consumer; 404 on Node (isVercelRuntime)
+/api/internal/not-found	tenant	the mta-sts host fallback; serves a 404 only
+/api/internal/queue/[name]	platform	Vercel cron/queue consumer; 404 on Node (isVercelRuntime)
+/api/licenses	tenant	license of the tenant (MAILFLARE_LICENSE_PLAN is a tenant setting)
+/api/licenses/activate	tenant	license of the tenant (MAILFLARE_LICENSE_PLAN is a tenant setting)
+/api/licenses/deactivate	tenant	license of the tenant (MAILFLARE_LICENSE_PLAN is a tenant setting)
+/api/licenses/validate	tenant	license of the tenant (MAILFLARE_LICENSE_PLAN is a tenant setting)
+/api/queues	platform	Vercel cron/queue consumer; 404 on Node (isVercelRuntime)
+/api/seed	tenant	demo data into the tenant database; refused in production builds
+/api/settings/login-email	tenant	account setting in the tenant database
+/api/v1/accounts	tenant	accounts of the tenant
+/api/v1/accounts/[id]	tenant	accounts of the tenant
+/api/v1/domains	tenant	mail domains of the tenant (claims checked in the control store)
+/api/v1/domains/[id]	tenant	mail domains of the tenant (claims checked in the control store)
+/api/v1/domains/[id]/deletion	tenant	mail domains of the tenant (claims checked in the control store)
+/api/v1/domains/[id]/dns	tenant	mail domains of the tenant (claims checked in the control store)
+/api/v1/domains/[id]/dns/setup	tenant	mail domains of the tenant (claims checked in the control store)
+/api/v1/mailboxes	tenant	mailboxes of the tenant
+/api/v1/mailboxes/[id]	tenant	mailboxes of the tenant
+/api/v1/storage	tenant	storage usage and settings of the tenant
+/api/webhooks	tenant	webhooks of the tenant
+/api/webhooks/[id]	tenant	webhooks of the tenant
+/api/admin/plugins	tenant	plugins switched on or off and their data in the tenant database; the build's plugin list cannot change on Node
+/api/admin/plugins/changes	tenant	plugins switched on or off and their data in the tenant database; the build's plugin list cannot change on Node
+/api/admin/plugins/data	tenant	plugins switched on or off and their data in the tenant database; the build's plugin list cannot change on Node
+/api/admin/plugins/data/export	tenant	plugins switched on or off and their data in the tenant database; the build's plugin list cannot change on Node
+/api/v1/plugins	tenant	plugins switched on or off and their data in the tenant database; the build's plugin list cannot change on Node
+/api/admin/plugins/[id]/readme	tenant	public README of a listed plugin
+/api/admin/sso-setup	tenant	accounts of the tenant and their links to its own provider
+/api/admin/system	tenant	checks of the tenant install and public plugin versions; no server setting or token
+/api/admin/system/releases	tenant	public release list; choosing one only answers with the file to copy by hand on Node
+/api/backups/restore/preview	tenant	backups of the tenant database and blobs to the tenant bucket settings
+/api/v1/backups	tenant	backups of the tenant database and blobs to the tenant bucket settings
+/api/v1/backups/restore	tenant	backups of the tenant database and blobs to the tenant bucket settings
+/api/calls/settings	tenant	video provider chosen in the tenant database

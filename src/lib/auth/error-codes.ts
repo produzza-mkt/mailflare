@@ -26,7 +26,9 @@ export type AuthErrorCode =
 	| "password_incorrect"
 	| "invalid_request"
 	| "action_conflict"
-	| "recovery_cleanup_failed";
+	| "recovery_cleanup_failed"
+	| "password_login_disabled"
+	| "oidc_failed";
 
 export const AUTH_ERROR_MESSAGES: Record<AuthErrorCode, string> = {
 	rate_limited: "Too many attempts. Try again shortly.",
@@ -52,4 +54,6 @@ export const AUTH_ERROR_MESSAGES: Record<AuthErrorCode, string> = {
 	invalid_request: "Invalid request.",
 	action_conflict: "Another security change is in progress. Refresh and try again.",
 	recovery_cleanup_failed: "The new passkey was created, but older sign-in methods could not be removed. Sign in with the new passkey, then review Security settings.",
+	password_login_disabled: "Password sign-in is turned off for this installation.",
+	oidc_failed: "Single sign-on did not complete. Start again.",
 };

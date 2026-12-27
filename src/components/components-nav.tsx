@@ -20,6 +20,7 @@ type Props = {
   link: NavLink,
   iconClassName?: string,
   labelClassName?: string,
+  /** A long name: one line cut short with a mouse (full on hover), always full on touch. */
   wrap?: boolean,
   /** Shows an edit button on hover. */
   onEdit?: () => void,
@@ -47,7 +48,7 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
   const classes = cn(
     "flex h-8 items-center gap-4 rounded-r-full text-[13.6px] text-neutral-700 transition-colors max-md:min-h-11 max-md:text-base",
     minimal && "relative mx-auto w-10 justify-center rounded-full px-0",
-    active ? cn("bg-blue-100", boldActive && "font-semibold") : "hover:bg-stone-200/60",
+    active ? cn("bg-blue-100 dark:text-on-fill", boldActive && "font-semibold") : "hover:bg-neutral-200/60",
     onEdit && "group-hover/nav:bg-neutral-200/60",
     onEdit && active && "group-hover/nav:bg-blue-100",
     dragOver && "bg-blue-50 text-blue-900 ring-1 ring-blue-200",
@@ -55,7 +56,7 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
     "mb-3 h-12 w-fit rounded-2xl bg-blue-100 px-5 text-blue-950 shadow-sm hover:bg-blue-200",
     link.count && "font-semibold",
     link.primary && minimal && "h-11 w-11 rounded-2xl px-0",
-    wrap && !minimal && "h-8 items-start py-2",
+    wrap && !minimal && "h-auto min-h-8 items-start py-2",
   );
   const dropProps = link.onMessageDrop
     ? {
@@ -136,9 +137,9 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
         weight={active ? "fill" : undefined}
         className={cn("max-md:h-5 max-md:w-5", iconClassName)}
       />
-      {!minimal && <span className={cn("flex-1 text-[13.6px]", wrap && "min-w-0 wrap-break-words leading-4 max-md:leading-6", labelClassName, active ? "font-bold" : typeof link.count === "number" && link.count > 0 ? "font-bold" : "font-[450]")}>{link.label}</span>}
+      {!minimal && <span className={cn("flex-1 text-[13.6px]", wrap && "min-w-0 wrap-break-words leading-4 max-md:leading-6 pointer-fine:truncate pointer-fine:group-hover/nav:whitespace-normal pointer-fine:group-focus-within/nav:whitespace-normal", labelClassName, active ? "font-semibold" : typeof link.count === "number" && link.count > 0 ? "font-semibold" : "")}>{link.label}</span>}
       {!minimal && typeof link.count === "number" && link.count > 0 && (
-        <span className={cn("ml-auto mr-3 rounded-full px-2 py-0.5 text-xs font-semibold text-neutral-700", wrap && "shrink-0 py-0 leading-5", onEdit && "[@media(hover:hover)]:group-focus-within/nav:invisible [@media(hover:hover)]:group-hover/nav:invisible", active ? "font-semibold" : "font-normal")}>
+        <span className={cn("ml-auto mr-3 rounded-full px-2 py-0.5 text-xs font-semibold text-neutral-700", wrap && "shrink-0 py-0 leading-5", onEdit && "[@media(hover:hover)]:group-focus-within/nav:invisible [@media(hover:hover)]:group-hover/nav:invisible", active ? "font-semibold dark:text-on-fill" : "font-normal")}>
           {link.count > 99 ? "99+" : link.count}
         </span>
       )}

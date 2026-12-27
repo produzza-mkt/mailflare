@@ -14,6 +14,7 @@ import { StepUpDialog } from "@/components/settings/step-up-dialog";
 import { loadSecurityStatus } from "@/components/settings/passkey-settings-utils";
 import type { SecurityStatus } from "@/components/settings/passkey-settings-types";
 import type { ManagedAccount } from "../types";
+import { PageHeader, Skeleton } from "@/design-system";
 import {
 	fetchManagedAccount,
 	fetchTransferCandidates,
@@ -92,10 +93,7 @@ export default function AccountPermissionsPage() {
 
 	return (
 		<div className="space-y-6">
-			<div>
-				<h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("account.permissions.title")}</h1>
-				<p className="mt-2 text-sm text-neutral-500">{t("account.permissions.description")}</p>
-			</div>
+			<PageHeader title={t("account.permissions.title")} description={t("account.permissions.description")} />
 			{account?.isPrimaryAdmin && (
 				<section className="rounded-3xl bg-amber-50 p-6">
 					<p className="text-sm font-semibold text-amber-900">{t("account.permissions.primaryAdmin")}</p>
@@ -104,7 +102,7 @@ export default function AccountPermissionsPage() {
 			)}
 			<section className="space-y-3 rounded-3xl bg-white p-6">
 				<label htmlFor="account-role" className="block text-sm font-semibold text-neutral-900">{t("accounts.role")}</label>
-				<Select
+				{!account && !message ? <Skeleton className="h-10 w-full sm:w-64" /> : <Select
 					id="account-role"
 					value={account?.role ?? "user"}
 					disabled={!account || saving || !account.canChangeRole}
@@ -114,7 +112,7 @@ export default function AccountPermissionsPage() {
 				>
 					<option value="user">{t("accounts.roleUser")}</option>
 					<option value="admin">{t("accounts.roleAdmin")}</option>
-				</Select>
+				</Select>}
 				<p className="text-xs text-neutral-500">
 					{account?.canChangeRole
 						? t("account.permissions.admins")
@@ -136,12 +134,12 @@ export default function AccountPermissionsPage() {
 								<p className="mt-1 text-xs text-neutral-500">{t("account.permissions.manageMailboxesHint")}</p>
 							</td>
 							<td className="px-5 py-4 text-center">
-								<Checkbox
+								{!account && !message ? <Skeleton className="mx-auto h-5 w-5" /> : <Checkbox
 									aria-label={t("account.permissions.allowMailboxes")}
 									checked={account?.canManageMailboxes ?? false}
 									disabled={!account || !editable}
 									onChange={(event) => account && setAccount({ ...account, canManageMailboxes: event.target.checked })}
-								/>
+								/>}
 							</td>
 						</tr>
 						<tr>
@@ -150,12 +148,12 @@ export default function AccountPermissionsPage() {
 								<p className="mt-1 text-xs text-neutral-500">{t("account.permissions.manageDomainsHint")}</p>
 							</td>
 							<td className="px-5 py-4 text-center">
-								<Checkbox
+								{!account && !message ? <Skeleton className="mx-auto h-5 w-5" /> : <Checkbox
 									aria-label={t("account.permissions.allowDomains")}
 									checked={account?.canManageDomains ?? false}
 									disabled={!account || !account.canChangeRole}
 									onChange={(event) => account && setAccount({ ...account, canManageDomains: event.target.checked })}
-								/>
+								/>}
 							</td>
 						</tr>
 						<tr>
@@ -164,12 +162,12 @@ export default function AccountPermissionsPage() {
 								<p className="mt-1 text-xs text-neutral-500">{t("account.permissions.manageUsersHint")}</p>
 							</td>
 							<td className="px-5 py-4 text-center">
-								<Checkbox
+								{!account && !message ? <Skeleton className="mx-auto h-5 w-5" /> : <Checkbox
 									aria-label={t("account.permissions.allowUsers")}
 									checked={account?.canManageUsers ?? false}
 									disabled={!account || !account.canChangeRole}
 									onChange={(event) => account && setAccount({ ...account, canManageUsers: event.target.checked })}
-								/>
+								/>}
 							</td>
 						</tr>
 					</tbody>
@@ -188,12 +186,12 @@ export default function AccountPermissionsPage() {
 								<p className="mt-1 text-xs text-neutral-500">{t("account.permissions.calendarHint")}</p>
 							</td>
 							<td className="w-28 px-5 py-4 text-center">
-								<Checkbox
+								{!account && !message ? <Skeleton className="mx-auto h-5 w-5" /> : <Checkbox
 									aria-label={t("account.permissions.allowCalendar")}
 									checked={account?.calendarEnabled ?? true}
 									disabled={!account || !editable}
 									onChange={(event) => account && setAccount({ ...account, calendarEnabled: event.target.checked })}
-								/>
+								/>}
 							</td>
 						</tr>
 						<tr>
@@ -202,12 +200,12 @@ export default function AccountPermissionsPage() {
 								<p className="mt-1 text-xs text-neutral-500">{t("account.permissions.driveHint")}</p>
 							</td>
 							<td className="w-28 px-5 py-4 text-center">
-								<Checkbox
+								{!account && !message ? <Skeleton className="mx-auto h-5 w-5" /> : <Checkbox
 									aria-label={t("account.permissions.allowDrive")}
 									checked={account?.driveEnabled ?? true}
 									disabled={!account || !editable}
 									onChange={(event) => account && setAccount({ ...account, driveEnabled: event.target.checked })}
-								/>
+								/>}
 							</td>
 						</tr>
 					</tbody>

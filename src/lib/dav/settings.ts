@@ -2,17 +2,18 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { appSettings } from "@/db/schema";
 import { isMissingColumnError } from "@/lib/database-errors";
+import { TenantSlot } from "@/lib/tenancy";
 
 const CACHE_MS = 30_000;
 
 export type DavSwitches = { calendar: boolean; contacts: boolean };
 
 const OFF: DavSwitches = { calendar: false, contacts: false };
-let cached: { value: DavSwitches; at: number } | null = null;
+const cache = new TenantSlot<{ value: DavSwitches; at: number }>();
 
 /** Forget the cached switches, so an administrator's change shows at once in this isolate (others catch up within 30 s). */
 export function clearDavEnabledCache() {
-	cached = null;
+	cache.value = undefined;
 }
 
 /**
@@ -23,6 +24,7 @@ export function clearDavEnabledCache() {
  */
 export async function getDavSwitches(env: CloudflareEnv): Promise<DavSwitches> {
 	const now = Date.now();
+	const cached = cache.value;
 	if (cached && now - cached.at < CACHE_MS) return cached.value;
 	let value = OFF;
 	try {
@@ -38,7 +40,7 @@ export async function getDavSwitches(env: CloudflareEnv): Promise<DavSwitches> {
 	} catch (error) {
 		if (!isMissingColumnError(error)) console.warn("Could not read the CalDAV/CardDAV switches; treating them as off", error);
 	}
-	cached = { value, at: now };
+	cache.value = { value, at: now };
 	return value;
 }
 

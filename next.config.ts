@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { getSecurityHeaders } from "./src/lib/security/headers";
+import { getGuestCallHeaders, getSecurityHeaders, GUEST_CALL_PREFIX } from "./src/lib/security/headers";
 
 // This file ships in the Docker image next to headers.ts only, so it must not import anything else.
 
@@ -23,6 +23,10 @@ function uploadSources(env = process.env): string[] {
 
 const nextConfig: NextConfig = {
 	distDir: runtime === "node" ? ".next-node" : undefined,
+	// Self-hosted: no image optimizer. The app renders no next/image, and /_next/image keeps its results on disk keyed
+	// by URL and width, not by host: with several tenants (docs/multi-tenancy.md) one tenant's icon would be served on
+	// every host. Unoptimized, Next answers /_next/image with 404.
+	...(runtime === "node" ? { images: { unoptimized: true } } : {}),
 	turbopack: {
 		root: import.meta.dirname,
 		resolveAlias: runtime === "node"
@@ -52,9 +56,11 @@ const nextConfig: NextConfig = {
 	async headers() {
 		return [
 			{
-				source: "/(.*)",
+				// Every path but the guest pages of calls (/calls/<id>).
+				source: `/:path((?!${GUEST_CALL_PREFIX.slice(1)}/).*)`,
 				headers: getSecurityHeaders(isVercel ? uploadSources() : []),
 			},
+			{ source: `${GUEST_CALL_PREFIX}/:id`, headers: getGuestCallHeaders() },
 		];
 	},
 };

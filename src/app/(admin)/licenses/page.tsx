@@ -1,5 +1,6 @@
 import { getServerTranslator } from "@/lib/i18n/server";
-import { Check, ExternalLink } from "@/components/icons";
+import Link from "next/link";
+import { ArrowRight, Check } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -10,19 +11,16 @@ import {
 } from "@/components/ui/card";
 import { LicenseActivation } from "./license-activation";
 import { LICENSE_PLANS } from "./utils";
+import { PageHeader } from "@/design-system";
 
 export default async function LicensesPage() {
   const t = await getServerTranslator();
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-medium text-neutral-900">{t("licenses.title")}</h1>
-        <p className="mt-2 text-sm text-neutral-500">
-          {t("licenses.description")}
-        </p>
-      </div>
+      <PageHeader title={t("licenses.title")} description={t("licenses.description")} />
       <LicenseActivation>
-      <div className="grid gap-4 md:grid-cols-2">
+      <>
+      <div className="grid gap-4 md:grid-cols-3">
         {LICENSE_PLANS.map((plan) => {
           const Icon = plan.icon;
           return (
@@ -62,20 +60,18 @@ export default async function LicensesPage() {
                 ))}
                 <span className="flex-1" />
                 <Button asChild className="mt-4 w-full">
-                  <a
-                    href={plan.checkoutUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
+                  <Link href={`/licenses/${plan.id}`}>
                     {t("licenses.get", { plan: plan.name })}
-                    <ExternalLink className="h-4 w-4" />
-                  </a>
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
                 </Button>
               </CardContent>
             </Card>
           );
         })}
       </div>
+      <p className="mt-3 text-neutral-700">{t("licenses.feeNote")}</p>
+      </>
       </LicenseActivation>
     </div>
   );

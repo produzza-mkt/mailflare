@@ -120,7 +120,7 @@ test("the calendar collection carries the properties clients ask for", async (t)
 	assert.equal(response.status, 207);
 	const text = await response.text();
 	assert.match(text, /<D:resourcetype><D:collection\/><C:calendar\/><\/D:resourcetype>/);
-	assert.match(text, /<D:displayname>Mailflare<\/D:displayname>/);
+	assert.match(text, /<D:displayname>Calendar<\/D:displayname>/);
 	assert.match(text, /<C:supported-calendar-component-set><C:comp name="VEVENT"\/><\/C:supported-calendar-component-set>/);
 	assert.match(text, /<C:max-resource-size>1048576<\/C:max-resource-size>/);
 	assert.match(text, /<C:min-date-time>19000101T000000Z<\/C:min-date-time><C:max-date-time>22000101T000000Z<\/C:max-date-time>/);
@@ -465,7 +465,8 @@ test("a large first sync costs a handful of statements", async (t) => {
 	stats.queries = 0;
 	const text = await (await report(env, CAL, key, `<A:sync-collection ${NS}><A:sync-token/><A:sync-level>1</A:sync-level><A:prop><A:getetag/></A:prop></A:sync-collection>`, "0")).text();
 	assert.equal((text.match(/<D:getetag>/g) ?? []).length, 1500);
-	assert.ok(stats.queries <= 12, `statements: ${stats.queries}`);
+	// One of them reads the app switches (plugin_states) that gate the calendar area.
+	assert.ok(stats.queries <= 13, `statements: ${stats.queries}`);
 });
 
 test("auth comes before parsing; bodies are bounded; unknown reports are refused", async (t) => {

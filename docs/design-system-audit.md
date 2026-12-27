@@ -89,7 +89,7 @@ Data colors, **not** design tokens (leave as is): `lib/avatar-colors.ts`, `lib/f
 
 ## 3. Typography
 
-- Family: Geist Sans everywhere (`body`, `pre`, `.text`). `font-mono` (20) uses the Tailwind default because the theme key is `--no-font-mono`.
+- Family: system font (`--font-sans`) everywhere (`body`, `pre`, `.text`). `font-mono` (20) uses the Tailwind default because the theme key is `--no-font-mono`.
 - Sizes: sm 836, xs 411, 2xl 46, base 45, 3xl 32, lg 27, xl 22, 4xl–7xl 5. Arbitrary: 11px 18, 10px 9, 15px 5, 12px 3 (same as xs), 9px 3, 13px 2.
 - Weights: medium 324, semibold 200, normal 19, bold 1.
 - Line height: `leading-5` 55, 6 9, none 6, 4 5, others ≤3. Tracking: wide 26, tight 5.

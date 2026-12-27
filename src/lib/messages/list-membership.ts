@@ -10,6 +10,9 @@ export type MessageMembershipFields = Pick<
 	category?: string | null;
 };
 
+/** A label page is a list of its own: mail keeps its place and still belongs to the label. */
+export type ListFolder = MessageFolder | "label";
+
 function snoozedAt(value: string | null | undefined, now: number): boolean {
 	if (!value) return false;
 	const time = Date.parse(value);
@@ -22,10 +25,11 @@ function snoozedAt(value: string | null | undefined, now: number): boolean {
  */
 export function messageMatchesFolder(
 	state: MessageMembershipFields,
-	folder: MessageFolder,
+	folder: ListFolder,
 	folderId?: string | null,
 	now = Date.now(),
 ): boolean {
+	if (folder === "label") return !["trash", "spam", "draft"].includes(state.status);
 	if (folderId) {
 		// A custom folder query keeps status=received but skips the inbox
 		// folder/snooze branch, so snoozed messages stay in the folder.
@@ -63,8 +67,9 @@ export function messageMatchesFolder(
  */
 export function getListMembershipContext(
 	params: URLSearchParams | string,
-): { folder: MessageFolder; folderId?: string | null } | null {
+): { folder: ListFolder; folderId?: string | null } | null {
 	const search = typeof params === "string" ? new URLSearchParams(params) : params;
+	if (search.get("labelId")) return { folder: "label" };
 	const folderId = search.get("folderId");
 	if (folderId) return { folder: "inbox", folderId };
 	if (search.get("starred") === "true") return { folder: "starred" };

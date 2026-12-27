@@ -1,6 +1,6 @@
 "use client";
 
-import { EditableRow, SettingRow } from "@/design-system";
+import { EditableRow, SettingRow, PageHeader } from "@/design-system";
 import { cn } from "@/lib/utils";
 import { useSettingsHeaderClass } from "@/components/settings/settings-heading";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -161,28 +161,43 @@ export default function MailboxSettingsPage() {
 
   return (
     <div className="space-y-6">
-      <div className={cn("flex items-start justify-between gap-4", headerClass)}>
-        <div className="min-w-0">
-          <h1 className={settingsModal ? "truncate text-xl font-semibold text-fg" : "truncate text-2xl md:text-3xl font-medium text-neutral-900"}>
-            {t("mailbox.title")}
-          </h1>
-          {address ? (
-            <p className="mt-1 truncate no-font-mono text-sm text-neutral-500">
-              {address}
-            </p>
-          ) : (
-            <Skeleton className="mt-2 h-4 w-52" />
-          )}
+      {settingsModal ? (
+        <div className={cn("flex items-start justify-between gap-4", headerClass)}>
+          <div className="min-w-0">
+            <h1 className="truncate text-xl font-semibold text-fg">
+              {t("mailbox.title")}
+            </h1>
+            {address ? (
+              <p className="mt-1 truncate no-font-mono text-sm text-neutral-500">
+                {address}
+              </p>
+            ) : (
+              <Skeleton className="mt-2 h-4 w-52" />
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {mailbox.data?.type === "shared" && (
+              <Badge variant="secondary">{t("mailboxes.shared")}</Badge>
+            )}
+            {mailbox.data?.isPrimary && (
+              <Badge variant="secondary">{t("mailbox.primary")}</Badge>
+            )}
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+      ) : (
+        <PageHeader
+          title={t("mailbox.title")}
+          description={address ? <span className="block truncate">{address}</span> : <Skeleton className="mt-2 h-4 w-52" />}
+          actions={<>
           {mailbox.data?.type === "shared" && (
             <Badge variant="secondary">{t("mailboxes.shared")}</Badge>
           )}
           {mailbox.data?.isPrimary && (
             <Badge variant="secondary">{t("mailbox.primary")}</Badge>
           )}
-        </div>
-      </div>
+          </>}
+        />
+      )}
 
       {mailbox.isError && (
         <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

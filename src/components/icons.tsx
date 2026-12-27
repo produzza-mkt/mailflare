@@ -1,6 +1,8 @@
 import { forwardRef } from "react";
 import {
 	ArchiveIcon as PhosphorArchiveIcon,
+	ChatCircleIcon,
+	PuzzlePieceIcon,
 	ArrowBendDoubleUpLeftIcon,
 	ArrowBendUpLeftIcon,
 	ArrowBendUpRightIcon,
@@ -45,6 +47,7 @@ import {
 	CurrencyCircleDollarIcon,
 	DatabaseIcon,
 	DeviceMobileIcon,
+	PhoneIcon,
 	DotsNineIcon,
 	DotsThreeIcon,
 	DotsThreeOutlineVerticalIcon,
@@ -123,6 +126,7 @@ import {
 	SpinnerGapIcon,
 	SquareIcon,
 	StarIcon,
+	TableIcon,
 	TagIcon,
 	TextAaIcon,
 	TextAlignJustifyIcon,
@@ -149,10 +153,31 @@ import {
 	XCircleIcon,
 	TagSimpleIcon,
 	TrayArrowDownIcon,
+	ArrowsDownUpIcon,
+	ArrowsLeftRightIcon,
+	ArrowUUpRightIcon,
+	ChartBarIcon,
+	ClipboardTextIcon,
+	EraserIcon,
+	HashIcon,
+	MagnifyingGlassPlusIcon,
+	MathOperationsIcon,
+	PaintRollerIcon,
+	PrinterIcon,
+	ScissorsIcon,
+	SelectionAllIcon,
+	ShuffleIcon,
+	SigmaIcon,
+	SmileyIcon,
+	TextAlignCenterIcon,
+	TextAlignRightIcon,
+	GridFourIcon,
 } from "@phosphor-icons/react/ssr";
 import type { IconProps, LucideIcon } from "./icons-types";
 import { createIcon } from "./icons-utils";
+import { DotsNineIconCustom, DotsThreeVerticalCustom } from "./icons-custom";
 
+export { CellMerge, FolderMove } from './icons-custom';
 export type { IconNode, IconProps, LucideIcon } from "./icons-types";
 
 export const HamburgerMenuIcon = forwardRef<SVGSVGElement, IconProps>(
@@ -174,6 +199,7 @@ export const HamburgerMenuIcon = forwardRef<SVGSVGElement, IconProps>(
 );
 HamburgerMenuIcon.displayName = "HamburgerMenuIcon";
 
+export const MessageCircle = createIcon(ChatCircleIcon, "MessageCircle");
 export const Activity = createIcon(PulseIcon, "Activity");
 export const AlertCircle = createIcon(WarningCircleIcon, "AlertCircle");
 export const AlertTriangle = createIcon(WarningIcon, "AlertTriangle");
@@ -248,6 +274,8 @@ export const Inbox = createIcon(TrayIcon, "Inbox");
 export const Info = createIcon(InfoIcon, "Info");
 export const Italic = createIcon(TextItalicIcon, "Italic");
 export const KeyRound = createIcon(KeyIcon, "KeyRound");
+export const Puzzle = createIcon(PuzzlePieceIcon, "Puzzle");
+export const Video = createIcon(VideoCameraIcon, "Video");
 export const Keyboard = createIcon(KeyboardIcon, "Keyboard");
 export const Link2 = createIcon(LinkSimpleIcon, "Link2");
 export const List = createIcon(ListBulletsIcon, "List");
@@ -268,9 +296,9 @@ export const Maximize2 = createIcon(ArrowsOutSimpleIcon, "Maximize2");
 export const Menu: LucideIcon = HamburgerMenuIcon;
 export const Minimize2 = createIcon(ArrowsInSimpleIcon, "Minimize2");
 export const Minus = createIcon(MinusIcon, "Minus");
-export const More01 = createIcon(DotsNineIcon, "More01");
+export const More01 = DotsNineIconCustom; //createIcon(DotsNineIconCustom, "More01");
 export const MoreHorizontal = createIcon(DotsThreeIcon, "MoreHorizontal");
-export const MoreVertical = createIcon(DotsThreeVerticalIcon, "MoreVertical");
+export const MoreVertical = DotsThreeVerticalCustom//createIcon(DotsThreeVerticalCustom, "MoreVertical");
 export const MoreVerticalOutline = createIcon(DotsThreeOutlineVerticalIcon, "MoreVerticalOutline");
 export const Music = createIcon(MusicNoteIcon, "Music");
 export const Palette = createIcon(PaletteIcon, "Palette");
@@ -306,11 +334,14 @@ export const Shield = createIcon(PhosphorShieldIcon, "Shield");
 export const ShieldAlert = createIcon(WarningOctagonIcon, "ShieldAlert");
 export const ShieldCheck = createIcon(ShieldCheckIcon, "ShieldCheck");
 export const ShieldOff = createIcon(ShieldSlashIcon, "ShieldOff");
+export const Phone = createIcon(PhoneIcon, "Phone");
 export const Smartphone = createIcon(DeviceMobileIcon, "Smartphone");
 export const Sparkles = createIcon(SparkleIcon, "Sparkles");
 export const Square = createIcon(SquareIcon, "Square");
 export const Star = createIcon(StarIcon, "Star");
 export const Strikethrough = createIcon(TextStrikethroughIcon, "Strikethrough");
+export const Table = createIcon(TableIcon, "Table");
+export const GridFour = createIcon(GridFourIcon, "GridFour");
 export const Tag = createIcon(TagSimpleIcon, "Tag");
 export const TextAlignJustify = createIcon(TextAlignJustifyIcon, "TextAlignJustify");
 export const Trash2 = createIcon(PhosphorTrashIcon, "Trash2");
@@ -336,3 +367,22 @@ export const ShieldIcon = Shield;
 export const ShieldAlertIcon = ShieldAlert;
 export const Trash2Icon = Trash2;
 export const TrashIcon = Trash2;
+
+export const AlignCenter = createIcon(TextAlignCenterIcon, "AlignCenter");
+export const AlignRight = createIcon(TextAlignRightIcon, "AlignRight");
+export const ArrowsDownUp = createIcon(ArrowsDownUpIcon, "ArrowsDownUp");
+export const ArrowsLeftRight = createIcon(ArrowsLeftRightIcon, "ArrowsLeftRight");
+export const ChartBar = createIcon(ChartBarIcon, "ChartBar");
+export const ClipboardText = createIcon(ClipboardTextIcon, "ClipboardText");
+export const Eraser = createIcon(EraserIcon, "Eraser");
+export const Hash = createIcon(HashIcon, "Hash");
+export const MathOperations = createIcon(MathOperationsIcon, "MathOperations");
+export const PaintRoller = createIcon(PaintRollerIcon, "PaintRoller");
+export const Printer = createIcon(PrinterIcon, "Printer");
+export const Redo2 = createIcon(ArrowUUpRightIcon, "Redo2");
+export const Scissors = createIcon(ScissorsIcon, "Scissors");
+export const SelectionAll = createIcon(SelectionAllIcon, "SelectionAll");
+export const Shuffle = createIcon(ShuffleIcon, "Shuffle");
+export const Sigma = createIcon(SigmaIcon, "Sigma");
+export const Smiley = createIcon(SmileyIcon, "Smiley");
+export const ZoomIn = createIcon(MagnifyingGlassPlusIcon, "ZoomIn");

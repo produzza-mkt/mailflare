@@ -4,6 +4,7 @@ import { requireSessionUser } from "@/lib/api/auth";
 import { readJsonBody } from "@/lib/http/request";
 import { passkeyRenameSchema, stepUpTokenSchema } from "@/lib/validators";
 import { hasPasswordHash } from "@/lib/auth/password";
+import { isPasswordLoginEnabled } from "@/lib/auth/password-policy";
 import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
 import { bumpSecurityVersion, consumeStepUpGrant } from "@/lib/auth/webauthn/grants";
 import { countPasskeys, deletePasskey, renamePasskey } from "@/lib/auth/webauthn/credentials";
@@ -36,7 +37,8 @@ export async function DELETE(request: Request, { params }: Params) {
 	if (!parsed.success || !sessionToken) return authError("verification_required", 400);
 
 	const count = await countPasskeys(env, auth.user.id);
-	const passwordless = !hasPasswordHash(auth.user.passwordHash);
+	// A stored password is no way in while password sign-in is off.
+	const passwordless = !hasPasswordHash(auth.user.passwordHash) || !isPasswordLoginEnabled(env);
 	// Friendly pre-check; the database trigger remains the final guard.
 	if (count <= 1 && passwordless) return authError("last_method", 409);
 

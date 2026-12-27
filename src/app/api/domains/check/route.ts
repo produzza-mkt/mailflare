@@ -9,7 +9,7 @@ export async function POST(request: Request) {
 	const env = getEnv();
 	const user = await requireUser(env, request);
 	if (!canManageDomains(user)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-	const parsed = setupDomainSchema.safeParse(await request.json());
+	const parsed = setupDomainSchema.safeParse(await request.json().catch(() => null));
 	if (!parsed.success) {
 		return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
 	}

@@ -10,6 +10,8 @@ export type PasskeySummary = {
 
 export type SecurityStatus = {
 	passwordSet: boolean;
+	passwordLoginEnabled: boolean;
+	oidc: { label: string; linked: boolean; linkedAt: string | null } | null;
 	requireSecondFactor: boolean;
 	totpEnabled: boolean;
 	recoveryCodesLeft: number;
