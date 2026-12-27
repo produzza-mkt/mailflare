@@ -160,6 +160,12 @@
     "@ai-sdk/provider-utils": {
       "undici": "^7.30.5"
     },
+    "mailauth": {
+      "fast-xml-parser": "^5.12.1"
+    },
+    "smtp-server": {
+      "nodemailer": "^10.5.0"
+    },
     "@esbuild-kit/core-utils": {
       "esbuild": "^0.25.4"
     },
