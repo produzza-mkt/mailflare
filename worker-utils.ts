@@ -4,6 +4,7 @@ import { findD1Connector } from "./src/lib/platform/registry";
 import { isMissingColumnError, isMissingTableError } from "./src/lib/database-errors";
 import { hasValidSessionMutationOrigin } from "./src/lib/auth/origin";
 import { deadLetterInboundMail } from "./src/lib/email/dead-letter";
+import { INBOUND_MAX_RETRIES, inboundRetryDelaySeconds } from "./src/lib/email/inbound-retry";
 import type { InboundQueueMessage } from "./src/lib/email/inbound";
 import type { WebhookRetryMessage } from "./src/lib/email/webhooks";
 import type { ImportJobMessage } from "./src/lib/import/jobs-types";
@@ -89,13 +90,7 @@ export function withD1BookmarkCookie(request: Request, response: Response, sessi
 /** Retries inbound mail waits this long when the schema is behind the code; see docs/deployment.md. */
 export const INBOUND_SCHEMA_RETRY_DELAY_SECONDS = 300;
 
-/** Must match `max_retries` on the mailflare-inbound consumer in wrangler.jsonc. */
-export const INBOUND_MAX_RETRIES = 12;
-
-/** Backoff for other failures: 10 s doubling to a 1 h cap, so 12 retries span about 4 hours. */
-export function inboundRetryDelaySeconds(attempts: number): number {
-	return Math.min(10 * 2 ** Math.max(0, attempts - 1), 3600);
-}
+export { INBOUND_MAX_RETRIES, inboundRetryDelaySeconds };
 
 /** True when the queue will drop the message if this attempt fails too (`attempts` counts from 1). */
 export function isFinalInboundAttempt(attempts: number): boolean {

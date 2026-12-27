@@ -59,6 +59,13 @@ export function getBackupConfigurationStatus(_env?: CloudflareEnv) {
 export const INTERNAL_TABLE_PATTERNS = ["sqlite_%", "_cf%", "messages_fts%"];
 const matchesPattern = (name: string, pattern: string) => name.startsWith(pattern.replace(/%$/, ""));
 /**
+ * Sign-in state: password reset links, half-finished logins and sessions. A backup carries these tables empty and a
+ * restore leaves them empty, whatever an older backup holds: bringing them back would revive a used reset link or a
+ * session that was signed out since. They stay in the table list, so backups made before this still restore.
+ * (Recovery codes are restored: they belong to the second factor the backup also brings back.)
+ */
+const SIGN_IN_STATE_TABLES: DatabaseBackupTable[] = ["sessions", "password_reset_tokens", "login_challenges"];
+/**
  * The search index is derived data: its triggers repopulate it as messages are
  * restored, so it is neither exported nor part of the coverage check.
  */
@@ -221,6 +228,10 @@ async function* backupDocumentPieces(db: D1Database, excludedGroups: BackupTable
 	for (const table of includedTables) {
 		yield `${firstTable ? "" : ","}${JSON.stringify(table)}:[`;
 		firstTable = false;
+		if (SIGN_IN_STATE_TABLES.includes(table)) {
+			yield "]";
+			continue;
+		}
 		if ((table === "shared_attachment_links" || table === "booking_events" || table === "passkey_credentials" || table.startsWith("drive_") || LATER_MIGRATION_TABLES.includes(table) || appTables.has(table)) && !databaseTables.has(table)) {
 			yield "]";
 			continue;
@@ -388,6 +399,7 @@ async function applyDatabaseBackup(db: D1Database, content: ArrayBuffer, options
 	if (!document.scope?.app && document.includedTables && !groupsForDocumentVersion(document.version).every((group) => group.tables.some((table) => document.includedTables?.includes(table)))) throw new Error("This backup contains selected table groups only. Restore requires a backup that includes every table group.");
 	mergeLegacyMessageBodies(document);
 	fillMissingBackupTables(document);
+	for (const table of SIGN_IN_STATE_TABLES) document.tables[table] = [];
 	validateDatabaseBackup(document);
 	const dialect = dialectOf(db);
 	const existing = await listTableNames(db);

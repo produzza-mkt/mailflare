@@ -19,16 +19,29 @@ export function normalizeRecoveryCode(code: string): string {
 	return code.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-/** Replace the user's codes with a fresh set and return them in the clear, once. */
-export async function issueRecoveryCodes(env: CloudflareEnv, userId: string): Promise<string[]> {
+/**
+ * A fresh set of codes in the clear, and the statements that put it in place of the old one. The caller runs them in
+ * one batch (with whatever must change together with the codes), so a failure leaves the old codes working.
+ */
+export async function prepareRecoveryCodes(env: CloudflareEnv, userId: string) {
 	const db = getDb(env);
 	const codes = Array.from({ length: CODE_COUNT }, generateCode);
-	await db.delete(mfaRecoveryCodes).where(eq(mfaRecoveryCodes.userId, userId));
-	await db.insert(mfaRecoveryCodes).values(
-		await Promise.all(
-			codes.map(async (code) => ({ id: newId("rc"), userId, codeHash: await hashSessionToken(normalizeRecoveryCode(code)) })),
-		),
+	const rows = await Promise.all(
+		codes.map(async (code) => ({ id: newId("rc"), userId, codeHash: await hashSessionToken(normalizeRecoveryCode(code)) })),
 	);
+	return {
+		codes,
+		statements: [
+			db.delete(mfaRecoveryCodes).where(eq(mfaRecoveryCodes.userId, userId)),
+			db.insert(mfaRecoveryCodes).values(rows),
+		] as const,
+	};
+}
+
+/** Replace the user's codes with a fresh set and return them in the clear, once. */
+export async function issueRecoveryCodes(env: CloudflareEnv, userId: string): Promise<string[]> {
+	const { codes, statements } = await prepareRecoveryCodes(env, userId);
+	await getDb(env).batch([...statements]);
 	return codes;
 }
 
