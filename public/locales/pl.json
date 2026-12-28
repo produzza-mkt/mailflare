@@ -483,6 +483,7 @@
 	"settings.nav.security": "Bezpieczeństwo",
 	"settings.nav.apiKeys": "Klucze API",
 	"settings.nav.appPasswords": "Hasła aplikacji",
+	"settings.nav.promotionsSubscriptions": "Promocje i subskrypcje",
 	"settings.nav.rules": "Reguły i routing",
 	"settings.nav.mailbox": "Skrzynka pocztowa",
 	"settings.nav.import": "Import",

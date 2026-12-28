@@ -468,6 +468,7 @@
 	"settings.nav.security": "セキュリティ",
 	"settings.nav.apiKeys": "API キー",
 	"settings.nav.appPasswords": "アプリパスワード",
+	"settings.nav.promotionsSubscriptions": "プロモーションと配信元",
 	"settings.nav.rules": "ルールとルーティング",
 	"settings.nav.mailbox": "メールボックス",
 	"settings.nav.import": "インポート",

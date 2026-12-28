@@ -20,7 +20,7 @@ export const settingsNavSections: SettingsNavSection[] = [
 				labelKey: "settings.nav.inbox",
 				mainPage: true,
 				children: [
-					{ id: "subscriptions", labelKey: "navigation.subscriptions" },
+					{ id: "subscriptions", labelKey: "settings.nav.promotionsSubscriptions" },
 					{ id: "rules", labelKey: "settings.nav.rules" },
 					{ id: "send-as", labelKey: "settingsPage.inbox.sendAs", requiresSendAs: true },
 				],
