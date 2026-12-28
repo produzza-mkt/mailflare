@@ -102,7 +102,7 @@ export function SettingsNav({ section: activeSection, getHref, query, onQueryCha
 													scroll={false}
 													aria-current={childActive ? "page" : undefined}
 													className={cn(
-														"flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
+														"flex items-center gap-2 whitespace-nowrap rounded-2xl md:whitespace-normal px-3 py-1.5 text-sm font-medium transition-colors",
 														childActive ? "bg-accent-selected font-semibold dark:text-on-fill" : "hover:bg-surface-muted",
 													)}
 												>

@@ -478,6 +478,7 @@
 	"settings.nav.security": "Sécurité",
 	"settings.nav.apiKeys": "Clés d'API",
 	"settings.nav.appPasswords": "Mots de passe d'application",
+	"settings.nav.promotionsSubscriptions": "Promotions et abonnements",
 	"settings.nav.rules": "Règles et routage",
 	"settings.nav.mailbox": "Boîte mail",
 	"settings.nav.import": "Importer",

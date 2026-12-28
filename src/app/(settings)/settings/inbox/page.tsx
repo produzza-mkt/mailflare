@@ -38,7 +38,7 @@ export default function SettingsInboxPage() {
 		const allHref = `${overviewHref}&view=list`;
 		if (listing) {
 			return (
-				<SettingsPage bare crumbs={[{ label: t("settings.nav.inbox"), onClick: back }, { label: t("navigation.subscriptions"), onClick: () => router.replace(overviewHref, { scroll: false }) }, { label: t("subscriptions.allSubscriptions") }]}>
+				<SettingsPage bare crumbs={[{ label: t("settings.nav.inbox"), onClick: back }, { label: t("settings.nav.promotionsSubscriptions"), onClick: () => router.replace(overviewHref, { scroll: false }) }, { label: t("subscriptions.allSubscriptions") }]}>
 					<SubscriptionsPage />
 				</SettingsPage>
 			);
@@ -46,7 +46,7 @@ export default function SettingsInboxPage() {
 		return (
 			<SettingsPage
 				bare
-				crumbs={[{ label: t("settings.nav.inbox"), onClick: back }, { label: t("navigation.subscriptions") }]}
+				crumbs={[{ label: t("settings.nav.inbox"), onClick: back }, { label: t("settings.nav.promotionsSubscriptions") }]}
 				headerActions={<Link href={allHref} replace scroll={false} className="whitespace-nowrap text-sm font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{t("subscriptions.viewAll")}</Link>}
 			>
 				<PromotionsSettings />

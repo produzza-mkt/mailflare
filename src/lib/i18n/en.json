@@ -497,6 +497,7 @@
 	"settings.nav.devices": "Devices",
 	"settings.nav.apiKeys": "API keys",
 	"settings.nav.appPasswords": "App passwords",
+	"settings.nav.promotionsSubscriptions": "Promotions and subscriptions",
 	"settings.nav.rules": "Rules",
 	"settings.nav.mailbox": "Mailbox",
 	"settings.nav.import": "Import",

@@ -472,6 +472,7 @@
 	"settings.nav.security": "보안",
 	"settings.nav.apiKeys": "API 키",
 	"settings.nav.appPasswords": "앱 비밀번호",
+	"settings.nav.promotionsSubscriptions": "프로모션 및 구독",
 	"settings.nav.rules": "규칙 및 라우팅",
 	"settings.nav.mailbox": "메일함",
 	"settings.nav.import": "가져오기",

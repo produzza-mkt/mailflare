@@ -9,7 +9,7 @@ Separate marketing mail from personal mail. New mailboxes start with promotions 
 
 ## Turn it on
 
-Open **Settings → Inbox → Promotions** and choose a mode per mailbox.
+Open **Settings → Inbox → Promotions and subscriptions** and choose a mode per mailbox.
 
 | Mode | Inbox | Promotions page | Notifications for promotions |
 | --- | --- | --- | --- |
@@ -53,6 +53,7 @@ Each new message is checked once, from headers such as `List-Unsubscribe`, `List
 | --- | --- |
 | Search | `category:promotions`, `category:primary` |
 | Webhooks | `message.inbound` includes `category` (`"promotions"` or `null`) |
+| IMAP (plugin) | In a mailbox that moves promotions out of Inbox, a **Promotions** folder. Moving a message between it and INBOX is the same correction as in the app. Fetch mail again after changing the mode. |
 | JMAP | Read-only keyword `$promotion` (filter with `hasKeyword`, `notKeyword`), only for mailboxes with Promotions on. The JMAP Inbox always includes promotions. |
 
 ## Database write limit

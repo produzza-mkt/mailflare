@@ -468,6 +468,7 @@
 	"settings.nav.security": "安全",
 	"settings.nav.apiKeys": "API 密钥",
 	"settings.nav.appPasswords": "应用专用密码",
+	"settings.nav.promotionsSubscriptions": "促销邮件和订阅",
 	"settings.nav.rules": "规则与路由",
 	"settings.nav.mailbox": "邮箱",
 	"settings.nav.import": "导入",

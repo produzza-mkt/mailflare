@@ -473,6 +473,7 @@
 	"settings.nav.security": "নিরাপত্তা",
 	"settings.nav.apiKeys": "API কী",
 	"settings.nav.appPasswords": "অ্যাপ পাসওয়ার্ড",
+	"settings.nav.promotionsSubscriptions": "প্রচারমূলক ও সাবস্ক্রিপশন",
 	"settings.nav.rules": "নিয়ম ও রাউটিং",
 	"settings.nav.mailbox": "মেইলবক্স",
 	"settings.nav.import": "ইমপোর্ট",
