@@ -4,6 +4,7 @@ import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "nod
 import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { findSlice, isSliceKey, parseSliceKey, readSlice, sliceKey, type SliceKey, type SliceSearch } from "./mime-slice";
 
 /**
  * The R2 bucket API over a directory. Objects are files under `root`; the
@@ -102,6 +103,35 @@ class FileObject {
 	}
 }
 
+/** An attachment read out of the stored original (mime-slice.ts). It has no metadata of its own beyond the size. */
+class SliceObject extends FileObject {
+	constructor(
+		key: string,
+		private readonly rawPath: string,
+		meta: StoredMeta,
+		private readonly slice: SliceKey,
+		private readonly part?: { offset: number; length: number },
+	) {
+		super(key, rawPath, meta, part);
+	}
+
+	private read() {
+		return readSlice(this.rawPath, this.slice, this.part?.offset, this.part?.length);
+	}
+	override get body(): ReadableStream<Uint8Array> {
+		return Readable.toWeb(Readable.from(this.read(), { objectMode: false })) as ReadableStream<Uint8Array>;
+	}
+	override async arrayBuffer(): Promise<ArrayBuffer> {
+		const bytes = new Uint8Array(Math.max(this.part?.length ?? this.slice.size, 0));
+		let at = 0;
+		for await (const chunk of this.read()) {
+			bytes.set(chunk, at);
+			at += chunk.length;
+		}
+		return bytes.buffer;
+	}
+}
+
 export class FileBucket {
 	private readonly root: string;
 
@@ -111,6 +141,7 @@ export class FileBucket {
 
 	private pathFor(key: string) {
 		assertPlainKey(key);
+		if (isSliceKey(key)) throw new Error("A slice key is not a stored object");
 		return assertInside(this.root, join(this.root, key));
 	}
 
@@ -127,8 +158,28 @@ export class FileBucket {
 		}
 	}
 
+	/**
+	 * Fork (mailflare#19): a key that reads `content` out of the original stored at `rawKey`, or null when it is not
+	 * there byte for byte. Buckets without this method get the attachment stored as a copy. `raw` is the original's
+	 * bytes; `search` is one object shared by all the attachments of a message (it limits their work together).
+	 */
+	sliceKeyFor(id: string, rawKey: string, raw: ArrayBuffer, content: ArrayBuffer, search: SliceSearch = {}): string | null {
+		const slice = findSlice(Buffer.from(raw), Buffer.from(content), search);
+		const key = slice && sliceKey(id, slice, rawKey);
+		// What cannot be read back is never handed out.
+		return key && parseSliceKey(key)?.rawKey === rawKey ? key : null;
+	}
+
+	private async sliceMeta(key: string): Promise<{ slice: SliceKey; meta: StoredMeta } | null> {
+		const slice = parseSliceKey(key);
+		const raw = slice && (await this.readMeta(slice.rawKey));
+		if (!slice || !raw) return null;
+		return { slice, meta: { size: slice.size, uploaded: raw.uploaded, etag: `${raw.etag}-${slice.offset}-${slice.length}` } };
+	}
+
 	async get(key: string, options?: { range?: { offset?: number; length?: number; suffix?: number } }) {
-		const meta = await this.readMeta(key);
+		const sliced = isSliceKey(key) ? await this.sliceMeta(key) : null;
+		const meta = isSliceKey(key) ? sliced?.meta : await this.readMeta(key);
 		if (!meta) return null;
 		let range: { offset: number; length: number } | undefined;
 		if (options?.range) {
@@ -136,10 +187,12 @@ export class FileBucket {
 			const length = Math.min(options.range.length ?? meta.size - offset, meta.size - offset);
 			range = { offset, length };
 		}
+		if (sliced) return new SliceObject(key, this.pathFor(sliced.slice.rawKey), sliced.meta, sliced.slice, range);
 		return new FileObject(key, this.pathFor(key), meta, range);
 	}
 
 	async head(key: string) {
+		if (isSliceKey(key)) return this.get(key);
 		const meta = await this.readMeta(key);
 		return meta ? new FileObject(key, this.pathFor(key), meta) : null;
 	}
@@ -152,25 +205,24 @@ export class FileBucket {
 		const path = this.pathFor(key);
 		await mkdir(dirname(path), { recursive: true });
 		let buffer: Buffer | null = null;
-		let staged: string | null = null;
 		if (value === null) buffer = Buffer.alloc(0);
 		else if (typeof value === "string") buffer = Buffer.from(value);
 		else if (value instanceof ArrayBuffer) buffer = Buffer.from(value);
 		else if (ArrayBuffer.isView(value)) buffer = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
 		else if (value instanceof Blob) buffer = Buffer.from(await value.arrayBuffer());
-		else {
-			// Streamed to a side file first, so a stream that fails midway leaves the old object as it was.
-			const directory = join(this.root, ".multipart");
-			await mkdir(directory, { recursive: true });
-			staged = join(directory, `put-${randomUUID()}`);
-			try {
-				await pipeline(Readable.fromWeb(value as never), createWriteStream(staged));
-			} catch (error) {
-				await rm(staged, { force: true });
-				throw error;
-			}
+		// Written to a side file first, so a write that fails midway (a broken stream, a full disk) leaves the old
+		// object as it was: a redelivered message writes its original again, and its attachments live only there.
+		const directory = join(this.root, ".multipart");
+		await mkdir(directory, { recursive: true });
+		const staged = join(directory, `put-${randomUUID()}`);
+		try {
+			if (buffer) await writeFile(staged, buffer);
+			else await pipeline(Readable.fromWeb(value as never), createWriteStream(staged));
+		} catch (error) {
+			await rm(staged, { force: true });
+			throw error;
 		}
-		const size = buffer ? buffer.byteLength : (await stat(staged!)).size;
+		const size = buffer ? buffer.byteLength : (await stat(staged)).size;
 		const httpMetadata =
 			options?.httpMetadata instanceof Headers
 				? { contentType: options.httpMetadata.get("content-type") ?? undefined }
@@ -182,8 +234,12 @@ export class FileBucket {
 			uploaded: new Date().toISOString(),
 			etag: `${Date.now().toString(16)}-${size.toString(16)}`,
 		};
-		if (staged) await rename(staged, path);
-		else await writeFile(path, buffer!);
+		try {
+			await rename(staged, path);
+		} catch (error) {
+			await rm(staged, { force: true });
+			throw error;
+		}
 		await writeFile(`${path}.meta.json`, JSON.stringify(meta));
 		return new FileObject(key, path, meta);
 	}
@@ -234,6 +290,8 @@ export class FileBucket {
 
 	async delete(keys: string | string[]) {
 		for (const key of Array.isArray(keys) ? keys : [keys]) {
+			// The bytes belong to the original, which goes with its message.
+			if (isSliceKey(key)) continue;
 			const path = this.pathFor(key);
 			await rm(path, { force: true });
 			await rm(`${path}.meta.json`, { force: true });

@@ -10,10 +10,10 @@ while read -r id tag commit; do
 	[ "$got" = "$commit" ] || { echo "plugin-$id $tag está em $got, esperado $commit" >&2; exit 1; }
 	echo "plugin-$id $tag $commit"
 done <<LISTA
-app-imap v1.2.0 1e4c749440dcf2626ff2aadae9048d8c5cd9938e
-app-import-api v1.0.0 128b49811bf912bd8128588fccf947f16073fd97
+app-imap v1.2.1 d07af9199248942a3ef8e5653e4fc00403b855a3
+app-import-api v1.0.1 8c0d7d3b8f91eaf71b8a8d3354e8e25c51ff908b
 app-authentik v1.0.0 8bfab02f6269242f2d9725220f2fdd2e48327c15
-app-drive v1.0.3-p1 c58040da9068c66d00d442187eac096e1cf7f656
+app-drive v1.0.3-p2 93c9f82dac2b935e1aa9e33af79f02e188c2e2ff
 app-email v1.0.4-p2 e5cc6d51c60a0b47512c42329c560bda3fbdfdb4
 email-unified-inbox v1.0.0-p1 f672997df88523cd1f4f2b057d636b3712d3ae3a
 LISTA
