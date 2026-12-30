@@ -122,7 +122,11 @@ async function importMessageToMailbox(
 		await env.BUCKET.put(rawR2Key, input.raw, {
 			httpMetadata: { contentType: "message/rfc822" },
 		});
-		await storeMessageAttachments(env, messageId, parsed.attachments, { validate: false });
+		await storeMessageAttachments(env, messageId, parsed.attachments, {
+			validate: false,
+			// An imported draft can be edited here; only a finished message keeps its original for good.
+			original: placement.status === "draft" ? undefined : { key: rawR2Key, bytes: input.raw },
+		});
 	} catch (error) {
 		await deleteMessageWithObjects(env, db, messageId, rawR2Key);
 		throw error;

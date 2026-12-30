@@ -62,6 +62,7 @@ docker compose exec mailflare node dist/tenancy-cli.mjs <command>
 | `config set <id> NAME=value [...]` / `config unset <id> NAME [...]` | Changes per-tenant settings, in one transaction. |
 | `config export <id> --out <file>` | Writes the tenant's settings, decrypted, to a new env file readable by its owner only (see [moving a tenant](#moving-a-tenant-to-its-own-server)). Never prints them. |
 | `adopt <id> --host <host> [--import-env] [--force]` | Turns an existing single-tenant `DATA_DIR` into tenant `<id>` (see [adoption](#adopting-an-existing-install)). |
+| `attachments drop-copies\|restore-copies <id> [--apply]` | Removes the attachment copies that the stored original already holds, or writes them again (see [attachments without a copy](#attachments-without-a-copy)). Only counts unless `--apply`, which needs the tenant suspended. |
 | `delete <id> --confirm <id> [--purge]` | Deletes a tenant. The tenant must be suspended first. Its data moves to `DATA_DIR/deleted/<id>-<time>/`, or is removed with `--purge`. |
 
 Tenant ids are 1 to 40 characters of lowercase letters, digits and dashes.
@@ -340,6 +341,26 @@ Tenants share one process, so some limits and resources are shared:
 - **Build-time values.** `NEXT_PUBLIC_*` values (Turnstile site key, VAPID public key for the browser, uploads and
   realtime flags) are baked into the image.
 - **Disk.** All tenants share the volume. There are no quotas.
+
+## Attachments without a copy
+
+Fork only. With the disk bucket, received, imported and IMAP-appended mail keeps its attachments only inside the stored
+original (`.eml`): `message_attachments.r2_key` holds a key that starts with `mime-slice/` and names the place in the
+original, and the bucket decodes it on read. Drafts, forwarded files and files saved to Drive are real files. An
+attachment that is not in the original byte for byte (another encoding, for example) still gets a copy. So does mail
+from external accounts (the email-client plugin); `drop-copies` can remove those later.
+
+Mail stored before this keeps its copies until they are dropped, one tenant at a time:
+
+1. Check that the last backup is good.
+2. `attachments drop-copies <id>` counts what can go. It changes nothing.
+3. `suspend <id>`, wait 5 seconds, `attachments drop-copies <id> --apply`, `activate <id>`. Each copy is compared with
+   what the original gives back before it is removed; what does not match is kept.
+
+**Going back to an older image, or moving to S3 or R2 storage:** neither can read `mime-slice/` keys, so those
+attachments would not open. Run `attachments restore-copies <id> --apply` on every tenant first, with this image. It
+also covers mail that arrived after the update. It exits with 1 when an attachment could not be written back; `kept`
+says why.
 
 ## Limits and known gaps
 

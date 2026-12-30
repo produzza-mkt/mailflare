@@ -56,6 +56,19 @@ export type InboundQueueMessage = {
 	senderIp?: string;
 };
 
+/**
+ * Removes the original of mail that is not going to be stored. A job that runs again after the message was stored
+ * (a later step failed, and the routing changed meanwhile) must keep it: the message's attachments are read out of it.
+ */
+async function dropUnstoredRaw(env: CloudflareEnv, rawR2Key: string): Promise<void> {
+	try {
+		const [used] = await getDb(env).select({ id: messages.id }).from(messages).where(eq(messages.rawR2Key, rawR2Key)).limit(1);
+		if (!used) await env.BUCKET.delete(rawR2Key);
+	} catch (error) {
+		console.error(`Raw cleanup failed for ${rawR2Key}`, error);
+	}
+}
+
 /** True when the address is a mailbox or alias owned by the user, so their own mail never counts as unread. */
 export async function processInboundMessage(
 	env: CloudflareEnv,
@@ -64,7 +77,7 @@ export async function processInboundMessage(
 ): Promise<void> {
 	// Mail queued before the Email app was switched off is dropped once, never retried.
 	if (!(await isEmailAppOn(env))) {
-		await env.BUCKET.delete(payload.rawR2Key).catch(() => undefined);
+		await dropUnstoredRaw(env, payload.rawR2Key);
 		return;
 	}
 	const db = getDb(env);
@@ -82,7 +95,7 @@ export async function processInboundMessage(
 	const decision = await resolveInboundAddress(db, payload.to, payload.from, { headers: payload.headers, alreadyForwarded: await isForwardedMarkerValid(env, marker, payload.headers ?? {}) });
 
 	// Nothing references the raw object on these paths, so keep it from piling up in storage.
-	const dropRaw = () => env.BUCKET.delete(payload.rawR2Key).catch((error) => console.error(`Raw cleanup failed for ${payload.rawR2Key}`, error));
+	const dropRaw = () => dropUnstoredRaw(env, payload.rawR2Key);
 
 	if (!decision) {
 		console.warn(`No routing for inbound address: ${payload.to}`);
@@ -258,7 +271,7 @@ export async function processInboundMessage(
 		}).onConflictDoNothing().returning({ id: messages.id });
 		if (filedLabelId) await applyFolderLabel(db, decision.mailbox.mailboxId, threadId || messageId, filedLabelId);
 		if (!inserted.length) return;
-		await storeMessageAttachments(env, messageId, parsed.attachments);
+		await storeMessageAttachments(env, messageId, parsed.attachments, { original: { key: payload.rawR2Key, bytes: buffer } });
 		if (status !== "spam" && status !== "trash") {
 			try {
 				await registerInboundInvite(env, { userId: decision.mailbox.userId, mailboxId: decision.mailbox.mailboxId, messageId, senderAddress: fromAddr, attachments: parsed.attachments });
