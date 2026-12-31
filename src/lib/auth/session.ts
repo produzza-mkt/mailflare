@@ -2,7 +2,7 @@ import { and, eq, gt, isNotNull, ne } from "drizzle-orm";
 import { newId } from "@/lib/ids";
 import { decodeSessionCookie } from "@/lib/auth/session-cookie-utils";
 import { getDb } from "@/db";
-import { agentSendApprovals, apiKeys, sessions, users } from "@/db/schema";
+import { loginChallenges, agentSendApprovals, apiKeys, sessions, users } from "@/db/schema";
 
 export const SESSION_COOKIE = "ep_session";
 const SESSION_DAYS = 30;
@@ -103,6 +103,11 @@ export async function revokeAllUserKeys(env: CloudflareEnv, userId: string): Pro
 	await db.delete(apiKeys).where(eq(apiKeys.userId, userId));
 }
 
+/** Half-finished sign-ins and phone codes still waiting to be used: ending the sessions must end these too. */
+export async function deletePendingSignIns(env: CloudflareEnv, userId: string): Promise<void> {
+	await getDb(env).delete(loginChallenges).where(eq(loginChallenges.userId, userId));
+}
+
 /**
  * Signs the user out everywhere: every session (but `keepToken`'s) and every key, so a password change or
  * reset, or switching on a second step, also disconnects apps and scripts.
@@ -110,6 +115,7 @@ export async function revokeAllUserKeys(env: CloudflareEnv, userId: string): Pro
 export async function deleteUserSessions(env: CloudflareEnv, userId: string, keepToken?: string): Promise<void> {
 	const db = getDb(env);
 	await revokeAllUserKeys(env, userId);
+	await deletePendingSignIns(env, userId);
 	if (keepToken) {
 		const keepHash = await hashSessionToken(keepToken);
 		await db.delete(sessions).where(and(eq(sessions.userId, userId), ne(sessions.tokenHash, keepHash)));

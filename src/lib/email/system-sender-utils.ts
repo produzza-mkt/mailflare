@@ -1,3 +1,6 @@
+// @ts-expect-error TS5097: allowImportingTsExtensions is off
+import { DEFAULT_APP_NAME } from "../branding/name.ts";
+
 /*
  * The address system mail (password reset) is sent from. One shared variable, `SYSTEM_EMAIL_FROM`, and one per
  * provider that overrides it for that provider only (`CF_SYSTEM_EMAIL_FROM`, `RESEND_SYSTEM_EMAIL_FROM`,
@@ -29,7 +32,7 @@ export function systemSenderCandidates(env: Readonly<Record<string, string | und
 		const own = parseSystemFrom(env[variable]);
 		const parsed = own ?? parseSystemFrom(env[SHARED_SYSTEM_FROM]);
 		if (!parsed) continue;
-		candidates.push({ provider, variable: own ? variable : SHARED_SYSTEM_FROM, address: parsed.address, name: parsed.name ?? "Mailflare", hostname: parsed.hostname });
+		candidates.push({ provider, variable: own ? variable : SHARED_SYSTEM_FROM, address: parsed.address, name: parsed.name ?? DEFAULT_APP_NAME, hostname: parsed.hostname });
 	}
 	return candidates;
 }

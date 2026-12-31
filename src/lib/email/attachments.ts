@@ -73,25 +73,45 @@ export function validateAttachments(attachments: AttachmentContent[], maxMb = DE
 	if (error) throw new Error(error);
 }
 
+/**
+ * Fork (mailflare#19): the disk bucket can serve an attachment straight from the stored original
+ * (server/runtime/mime-slice.ts). Other buckets do not have the method, and the copy is stored.
+ */
+type SlicingBucket = {
+	sliceKeyFor?(id: string, rawKey: string, raw: ArrayBuffer, content: ArrayBuffer, search?: object): string | null;
+};
+
+/** The original these attachments were parsed from. Pass it only when it is already stored at `key` and never rewritten. */
+export type StoredOriginal = { key: string; bytes: ArrayBuffer };
+
 export async function storeMessageAttachments(
 	env: CloudflareEnv,
 	messageId: string,
 	attachments: AttachmentContent[],
-	options?: { validate?: boolean },
+	options?: { validate?: boolean; original?: StoredOriginal },
 ): Promise<StoredAttachment[]> {
 	if (options?.validate !== false) validateAttachments(attachments, await getOutboundAttachmentMaxMb(env));
 	const db = getDb(env);
 	const stored: StoredAttachment[] = [];
+	const original = options?.original;
+	const bucket = env.BUCKET as unknown as SlicingBucket;
+	// One object for the whole message: it carries where the search stopped and how much work is left.
+	const search = {};
 
 	try {
 		for (const attachment of attachments) {
 			const id = newId("att");
 			const filename = sanitizeFilename(attachment.filename);
-			const r2Key = `attachments/${messageId}/${id}/${filename}`;
+			const slice: string | null = original && attachment.content && bucket.sliceKeyFor
+				? bucket.sliceKeyFor(id, original.key, original.bytes, attachment.content, search)
+				: null;
+			const r2Key: string = slice ?? attachmentObjectKey(messageId, id, filename);
 			const disposition = attachment.disposition ?? "attachment";
 			const size = attachmentSize(attachment);
 
-			if (attachment.content) {
+			if (slice) {
+				// Nothing to store: the key reads the bytes out of the original.
+			} else if (attachment.content) {
 				await env.BUCKET.put(r2Key, attachment.content, {
 					httpMetadata: { contentType: attachment.type },
 					customMetadata: { filename, messageId },
@@ -134,6 +154,37 @@ export async function storeMessageAttachments(
 	return stored;
 }
 
+function attachmentObjectKey(messageId: string, id: string, filename: string): string {
+	return `attachments/${messageId}/${id}/${sanitizeFilename(filename)}`;
+}
+
+/**
+ * Gives an attachment an object of its own, for a use that outlives the message (a Drive item points at the
+ * attachment's object). Returns the key to point at; null when the attachment or its bytes are gone meanwhile.
+ * An attachment that already has its object keeps it.
+ */
+export async function ensureAttachmentObject(
+	env: CloudflareEnv,
+	attachment: Pick<typeof messageAttachments.$inferSelect, "id" | "messageId" | "filename" | "contentType" | "r2Key">,
+): Promise<string | null> {
+	if (!attachment.r2Key.startsWith("mime-slice/")) return attachment.r2Key;
+	const db = getDb(env);
+	const source = await env.BUCKET.get(attachment.r2Key);
+	if (!source) return null;
+	// A key of its own: of two calls at once, the one that loses removes its file without touching the other's.
+	const r2Key = attachmentObjectKey(attachment.messageId, newId("att"), attachment.filename);
+	await env.BUCKET.put(r2Key, source.body, {
+		httpMetadata: { contentType: attachment.contentType },
+		customMetadata: { filename: attachment.filename, messageId: attachment.messageId },
+	});
+	await db.update(messageAttachments).set({ r2Key }).where(and(eq(messageAttachments.id, attachment.id), eq(messageAttachments.r2Key, attachment.r2Key)));
+	const [row] = await db.select({ r2Key: messageAttachments.r2Key }).from(messageAttachments).where(eq(messageAttachments.id, attachment.id));
+	if (row?.r2Key === r2Key) return r2Key;
+	await env.BUCKET.delete(r2Key);
+	// Another call got there first, or the message was deleted while the file was being written.
+	return row && !row.r2Key.startsWith("mime-slice/") ? row.r2Key : null;
+}
+
 /**
  * Duplicate a message's attachments onto another message (a forward draft).
  * R2 keys are unique per row, so the objects are copied rather than shared,
@@ -151,7 +202,7 @@ export async function copyMessageAttachments(
 		const object = await env.BUCKET.get(row.r2Key);
 		if (!object) continue;
 		const id = newId("att");
-		const r2Key = `attachments/${toMessageId}/${id}/${sanitizeFilename(row.filename)}`;
+		const r2Key = attachmentObjectKey(toMessageId, id, row.filename);
 		await env.BUCKET.put(r2Key, object.body, {
 			httpMetadata: { contentType: row.contentType },
 			customMetadata: { filename: row.filename, messageId: toMessageId },

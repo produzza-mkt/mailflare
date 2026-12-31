@@ -6,6 +6,7 @@ import { openFileBucket } from "./file-bucket";
 import { mailerConfigFromEnv, openMailer, type Mailer } from "./mailer";
 import { openAssets, openRateLimiter } from "./misc";
 import { openQueue, openQueueStore, type InProcessQueue } from "./queue";
+import { INBOUND_MAX_RETRIES, inboundRetryDelaySeconds } from "@/lib/email/inbound-retry";
 import { RealtimeHubRegistry } from "./realtime";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite-database";
 import type { NodeRuntime } from "./types";
@@ -36,7 +37,8 @@ export function createNodeRuntime(options: NodeRuntimeOptions = {}): NodeRuntime
 	const mailer = openMailer(mailerConfigFromEnv(source));
 	// Jobs survive a restart in a file of their own, apart from the app database.
 	const queueStore = openQueueStore(dataDir, { secretKey: optional("MCP_ENCRYPTION_KEY") });
-	const inboundQueue = openQueue("mailflare-inbound", queueStore);
+	// Mail already accepted from the sender waits out a longer outage (about four hours) before it is set aside.
+	const inboundQueue = openQueue("mailflare-inbound", queueStore, { maxRetries: INBOUND_MAX_RETRIES, retryDelayMs: (attempt) => inboundRetryDelaySeconds(attempt) * 1000 });
 	const outboundQueue = openQueue("mailflare-outbound", queueStore);
 	const agentQueue = openQueue("mailflare-agent", queueStore);
 	const realtime = new RealtimeHubRegistry();

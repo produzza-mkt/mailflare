@@ -15,7 +15,7 @@ await build({
 			export { applyMigrations } from "./server/runtime/migrate.ts";
 			export { getDb } from "./src/db/index.ts";
 			export { messages } from "./src/db/schema/index.ts";
-			export { loadPromotionModes, inboxVisibleCondition } from "./src/lib/promotions/settings.ts";
+			export { loadPromotionModes, inboxVisibleCondition, setDefaultPromotions } from "./src/lib/promotions/settings.ts";
 		`,
 		resolveDir: root,
 		sourcefile: "promotions-list-entry.ts",
@@ -59,6 +59,13 @@ test("loadPromotionModes returns only mailboxes with a row; a missing row is off
 	const modes = await m.loadPromotionModes(db, ["a", "b", "c"]);
 	assert.deepEqual([...modes].sort(), [["a", "separate"], ["b", "show"]]);
 	assert.equal((await m.loadPromotionModes(db, [])).size, 0);
+});
+
+test("a new mailbox keeps promotions out of Inbox; a mailbox that already chose keeps its mode", async (t) => {
+	const db = await fixture(t);
+	await m.setDefaultPromotions(db, "c");
+	await m.setDefaultPromotions(db, "b");
+	assert.deepEqual([...await m.loadPromotionModes(db, ["b", "c"])].sort(), [["b", "show"], ["c", "separate"]]);
 });
 
 test("before the migration every mailbox is off", async (t) => {

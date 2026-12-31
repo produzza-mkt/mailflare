@@ -1,9 +1,10 @@
 import type { MetadataRoute } from "next";
+import { DEFAULT_APP_NAME } from "@/lib/branding/name";
 
 export default function manifest(): MetadataRoute.Manifest {
 	return {
-		name: "Mailflare",
-		short_name: "Mailflare",
+		name: DEFAULT_APP_NAME,
+		short_name: DEFAULT_APP_NAME,
 		description: "Email, anywhere.",
 		id: "/",
 		scope: "/",

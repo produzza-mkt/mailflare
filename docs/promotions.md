@@ -1,6 +1,6 @@
 # Promotions and subscriptions
 
-Separate marketing mail from personal mail. Off for every mailbox until you turn it on. For anyone who manages a mailbox.
+Separate marketing mail from personal mail. New mailboxes start with promotions out of Inbox; mailboxes created before Promotions existed stay off until you turn it on. For anyone who manages a mailbox.
 
 ## Prerequisites
 
@@ -9,13 +9,13 @@ Separate marketing mail from personal mail. Off for every mailbox until you turn
 
 ## Turn it on
 
-Open **Settings → Inbox → Promotions** and choose a mode per mailbox.
+Open **Settings → Inbox → Promotions and subscriptions** and choose a mode per mailbox.
 
 | Mode | Inbox | Promotions page | Notifications for promotions |
 | --- | --- | --- | --- |
-| Off (default) | Unchanged | Hidden | Unchanged |
+| Off (no choice saved) | Unchanged | Hidden | Unchanged |
 | Show Promotions | Unchanged, with a **Promotion** chip | Shown | Unchanged |
-| Move promotions out of Inbox | Promotions hidden | Shown, with unread count | Not sent (open windows still refresh) |
+| Move promotions out of Inbox (new mailboxes) | Promotions hidden | Shown, with unread count | Not sent (open windows still refresh) |
 
 People with read-only or send-only access can see the mode but cannot change it, move, override or trash mail.
 
@@ -53,6 +53,7 @@ Each new message is checked once, from headers such as `List-Unsubscribe`, `List
 | --- | --- |
 | Search | `category:promotions`, `category:primary` |
 | Webhooks | `message.inbound` includes `category` (`"promotions"` or `null`) |
+| IMAP (plugin) | In a mailbox that moves promotions out of Inbox, a **Promotions** folder. Moving a message between it and INBOX is the same correction as in the app. Fetch mail again after changing the mode. |
 | JMAP | Read-only keyword `$promotion` (filter with `hasKeyword`, `notKeyword`), only for mailboxes with Promotions on. The JMAP Inbox always includes promotions. |
 
 ## Database write limit

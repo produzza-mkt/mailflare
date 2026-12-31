@@ -22,6 +22,7 @@ export type StepUpAction =
 	| "routing.forward"
 	| "webhook.change"
 	| "app_password.create"
+	| "phone_link.create"
 	| "api_key.create"
 	| "mcp_key.approve_own_sends"
 	| "oidc.link"

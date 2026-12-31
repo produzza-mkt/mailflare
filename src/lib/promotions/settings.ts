@@ -23,13 +23,14 @@ export async function loadPromotionModes(db: Db, mailboxIds: string[]): Promise<
 }
 
 /**
- * A new mailbox starts with Promotions on in `show` mode: mail stays in Inbox, labelled, and also gets a folder. Existing
+ * A new mailbox starts with Promotions in `separate` mode: promotions stay out of Inbox, in their own folder, without
+ * notifications (the original project starts in `show`). Existing
  * mailboxes keep what they have (no row means off). Never fails the creation of the mailbox: without the table (before its
  * migration) or on any error the mailbox simply stays off.
  */
 export async function setDefaultPromotions(db: Db, mailboxId: string): Promise<void> {
 	try {
-		await db.insert(mailboxPromotionSettings).values({ mailboxId, mode: "show", updatedAt: new Date() }).onConflictDoNothing();
+		await db.insert(mailboxPromotionSettings).values({ mailboxId, mode: "separate", updatedAt: new Date() }).onConflictDoNothing();
 	} catch (error) {
 		if (!isMissingTableError(error)) console.error("Could not turn Promotions on for a new mailbox", error);
 	}

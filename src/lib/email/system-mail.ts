@@ -1,3 +1,4 @@
+import { DEFAULT_APP_NAME } from "@/lib/branding/name";
 import { isEmailAppOn } from "@/lib/apps/mail-app";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -104,7 +105,7 @@ export async function pickSystemSender(
 	const canSend = (row: DomainSendingState) => canDomainSend(env, row);
 	const usable = rows.filter(canSend);
 	const chosen = usable.find((row) => row.role === "admin") ?? usable[0];
-	if (chosen) return { address: `${chosen.localPart}@${chosen.hostname}`, name: chosen.displayName ?? "Mailflare" };
+	if (chosen) return { address: `${chosen.localPart}@${chosen.hostname}`, name: chosen.displayName ?? DEFAULT_APP_NAME };
 
 	// No enabled mailbox on a sending domain: system mail does not need one, so
 	// send from no-reply@ on any domain whose provider can send.
@@ -117,5 +118,5 @@ export async function pickSystemSender(
 		))
 		.limit(50);
 	const domain = sendingDomains.find(canSend);
-	return domain ? { address: `no-reply@${domain.hostname}`, name: "Mailflare" } : null;
+	return domain ? { address: `no-reply@${domain.hostname}`, name: DEFAULT_APP_NAME } : null;
 }

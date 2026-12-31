@@ -1,5 +1,6 @@
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
+import { isMissingColumnError, isMissingTableError } from "@/lib/database-errors";
 import { appSettings, domains, emailSuppressions, messages } from "@/db/schema";
 import { getEmailAddressList } from "@/lib/email/address";
 import { newId } from "@/lib/ids";
@@ -18,13 +19,17 @@ const DSN_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_DSN_ENTRIES = 50;
 const STRENGTH: Record<SuppressionReason, number> = { manual: 0, hard_bounce: 1, complaint: 2 };
 
-/** Installation-wide mode. Reads "off" until the migration that adds the column is applied. */
+/**
+ * Installation-wide mode. Reads "off" until the migration that adds the column is applied. Any other database error is
+ * thrown: reading it as "off" would let a send through to addresses the list exists to stop.
+ */
 export async function getSuppressionMode(env: CloudflareEnv): Promise<SuppressionMode> {
 	try {
 		const [row] = await getDb(env).select({ mode: appSettings.suppressionMode }).from(appSettings).where(eq(appSettings.id, SETTINGS_ID)).limit(1);
 		return row?.mode === "record" || row?.mode === "enforce" ? row.mode : "off";
-	} catch {
-		return "off";
+	} catch (error) {
+		if (isMissingColumnError(error) || isMissingTableError(error)) return "off";
+		throw error;
 	}
 }
 

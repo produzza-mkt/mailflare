@@ -237,7 +237,8 @@ async function sendSubscriptionPush(
 			"Content-Encoding": "aes128gcm",
 			"Content-Type": "application/octet-stream",
 			TTL: "86400",
-			Urgency: "normal",
+			// Android holds "normal" pushes back while the screen is off.
+			Urgency: "high",
 		},
 		body: toArrayBuffer(body),
 	});
@@ -300,7 +301,7 @@ export async function sendPushContent(
 	const notificationPayload = JSON.stringify({
 		...content,
 		icon: "/icon-192.png",
-		badge: "/icon-96.png",
+		badge: "/badge-96.png",
 	});
 
 	await Promise.allSettled(

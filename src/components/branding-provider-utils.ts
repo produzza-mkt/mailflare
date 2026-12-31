@@ -1,7 +1,8 @@
+import { DEFAULT_APP_NAME } from "@/lib/branding/name";
 import type { Branding } from "@/lib/branding/types";
 
 export const DEFAULT_BRANDING: Branding = {
-	appName: "Mailflare",
+	appName: DEFAULT_APP_NAME,
 	hasCustomIcon: false,
 	canCustomizeBranding: false,
 };

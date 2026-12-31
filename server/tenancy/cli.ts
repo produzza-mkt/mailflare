@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import Database from "better-sqlite3";
+import { dropCopies, restoreCopies } from "./attachment-copies";
 import { envScope, isTenantConfigurable } from "./env-vars";
 import { DEFAULT_SETUP_VALID_HOURS, RegistryError, SETUP_PARAM_NAME, SETUP_PATH, TenantRegistry, normalizeHostName } from "./registry";
 
@@ -32,6 +33,10 @@ const USAGE = `Usage: tenancy-cli <command>
   adopt <id> --host <host> [--host ...] [--import-env] [--force]
                                          turn this DATA_DIR's single-tenant install into tenant <id> (server stopped)
   outbound <id>                          outbound usage (today, this month), quota readings, open alerts and the retry queue (JSON)
+  attachments drop-copies|restore-copies <id> [--apply]
+                                         removes attachment copies the stored original already holds, or writes them
+                                         again (needed before going back to an older image); without --apply it only
+                                         counts; --apply needs the tenant suspended
   delete <id> --confirm <id> [--purge]   remove a suspended tenant; its data moves to DATA_DIR/deleted/ unless --purge
 
 Environment: DATA_DIR (default ./data), MAILFLARE_TENANCY_KEY (required, same as the server's).`;
@@ -205,6 +210,18 @@ function dispatch(registry: TenantRegistry, root: string, command: string, args:
 		case "outbound":
 			if (!id) return usage(io, "outbound <id>");
 			return outboundReport(registry, id, io);
+		case "attachments": {
+			const [action, tenantId] = args;
+			if (!tenantId || (action !== "drop-copies" && action !== "restore-copies")) return usage(io, "attachments drop-copies|restore-copies <id> [--apply]");
+			const record = registry.get(tenantId);
+			if (!record) throw new RegistryError(`No tenant "${tenantId}"`);
+			const apply = args.includes("--apply");
+			if (apply && record.status !== "suspended") throw new RegistryError(`Suspend tenant ${tenantId} first and wait 5 seconds (its server must not use the files meanwhile)`);
+			const report = (action === "drop-copies" ? dropCopies : restoreCopies)(registry.tenantDir(tenantId), { apply });
+			io.out(JSON.stringify({ tenant: tenantId, action, applied: apply, ...report }, null, 2));
+			// An attachment left without its copy would not open in an older image.
+			return action === "restore-copies" && report.replaced !== report.checked ? 1 : 0;
+		}
 		case "delete": {
 			if (!id || flagValues(args, "--confirm")[0] !== id) return usage(io, "delete <id> --confirm <id> (the id twice, on purpose)");
 			const record = registry.get(id);

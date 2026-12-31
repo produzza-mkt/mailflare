@@ -28,6 +28,7 @@ export const ENV_VARS: Readonly<Record<string, EnvScope>> = {
 	SMTP_MAX_SIZE: "process",
 	SMTP_TLS_KEY: "process",
 	SMTP_TLS_CERT: "process",
+	SMTP_TLS_HOSTS_DIR: "process",
 	SMTP_TLS_REJECT_UNAUTHORIZED: "process",
 	IMAP_ENABLED: "process",
 	IMAP_PORT: "process",

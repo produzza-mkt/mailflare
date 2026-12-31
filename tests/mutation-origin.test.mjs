@@ -109,6 +109,7 @@ const EXEMPT = {
 	"auth/password-reset/request/route.ts": "pre-session, Turnstile protected",
 	"auth/password-reset/confirm/route.ts": "pre-session, proves a single-use emailed token",
 	"auth/mfa/verify/route.ts": "pre-session, proves a login challenge token",
+	"auth/phone-link/redeem/route.ts": "pre-session, redeems a single-use code created by a signed-in session after step-up; refuses a foreign-site request itself",
 	"auth/oidc/setup/start/route.ts": "pre-session, a setup link's token in the body proves which account it is for; refuses a foreign-site request itself and sets only the ep_oidc binding cookie",
 	"auth/oidc/complete/route.ts": "pre-session, redeems a single-use sign-in ticket bound to the browser that started the attempt (ep_oidc cookie); refuses a foreign-site request itself",
 	"auth/passkey/mfa/options/route.ts": "pre-session login challenge",

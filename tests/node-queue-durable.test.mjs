@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -267,4 +267,62 @@ test("a consumer that sends synchronously does not get a due job twice", async (
 	await until(() => rows(dir).length === 0);
 	await queue.stop();
 	assert.deepEqual([...seen].sort(), ["a", "b", "c", "child"]);
+});
+
+test("a backoff is computed per attempt, and an interrupted attempt waits for its turn after a restart", async (t) => {
+	quiet(t);
+	const dir = dataDir(t);
+	let now = 1_000_000;
+	const delays = [];
+	const options = { maxRetries: 12, retryDelayMs: (attempt) => { delays.push(attempt); return attempt * 60_000; } };
+	const first = openQueue("q", store(t, dir, { now: () => now }), options);
+	let calls = 0;
+	first.setConsumer(async () => { calls += 1; throw new Error("database is locked"); });
+	await first.send({ id: "mail" });
+	await until(() => calls === 1 && rows(dir)[0].run_at === now + 60_000);
+	assert.equal(rows(dir)[0].state, "pending");
+	await first.stop();
+
+	now += 60_000;
+	const second = openQueue("q", store(t, dir, { now: () => now }), options);
+	second.setConsumer(() => new Promise(() => undefined));
+	await until(() => rows(dir)[0].attempts === 2);
+	// The process dies here: the row already holds the time of the next try.
+	assert.equal(rows(dir)[0].run_at, now + 120_000);
+	assert.ok(delays.includes(1) && delays.includes(2));
+});
+
+test("the self-hosted inbound queue uses the inbound backoff", async () => {
+	const source = readFileSync(join(root, "server/runtime/env.ts"), "utf8");
+	assert.match(source, /openQueue\("mailflare-inbound", queueStore, \{ maxRetries: INBOUND_MAX_RETRIES, retryDelayMs:/);
+});
+
+test("a job out of retries reaches the exhausted hook once, also when its last attempt killed the process", async (t) => {
+	quiet(t);
+	const dir = dataDir(t);
+	const seen = [];
+	const onExhausted = async (body, error) => { seen.push([body.id, error.message]); };
+	const options = { maxRetries: 1, retryDelayMs: () => 0 };
+	const first = openQueue("q", store(t, dir), options);
+	first.setConsumer(async () => { throw new Error("database is locked"); }, { onExhausted });
+	await first.send({ id: "mail" });
+	await until(() => seen.length === 1);
+	assert.deepEqual(seen[0], ["mail", "database is locked"]);
+	assert.equal(rows(dir)[0].state, "failed");
+	await first.stop();
+
+	const db = new Database(join(dir, "queue.sqlite"));
+	db.prepare("UPDATE jobs SET state = 'pending', run_at = 0, attempts = 2").run();
+	db.close();
+	const second = openQueue("q", store(t, dir), options);
+	let delivered = 0;
+	second.setConsumer(async () => { delivered += 1; }, { onExhausted });
+	await until(() => seen.length === 2);
+	assert.equal(delivered, 0);
+	assert.equal(rows(dir)[0].state, "failed");
+});
+
+test("the self-hosted server sets exhausted inbound mail aside under dead/", () => {
+	const source = readFileSync(join(root, "server/index.ts"), "utf8");
+	assert.match(source, /inboundQueue\.setConsumer\([\s\S]*?onExhausted: async \(body, error\)[\s\S]*?deadLetterInboundMail\(env, body, error\)[\s\S]*?outboundQueue\.setConsumer/);
 });

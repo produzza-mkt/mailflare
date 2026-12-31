@@ -20,7 +20,7 @@ export const settingsNavSections: SettingsNavSection[] = [
 				labelKey: "settings.nav.inbox",
 				mainPage: true,
 				children: [
-					{ id: "subscriptions", labelKey: "navigation.subscriptions" },
+					{ id: "subscriptions", labelKey: "settings.nav.promotionsSubscriptions" },
 					{ id: "rules", labelKey: "settings.nav.rules" },
 					{ id: "send-as", labelKey: "settingsPage.inbox.sendAs", requiresSendAs: true },
 				],
@@ -32,7 +32,7 @@ export const settingsNavSections: SettingsNavSection[] = [
 			},
 			{
 				href: "/settings/credentials",
-				searchPrefixes: ["settingsPage.security.", "settings.password.", "signIn.", "passkey.", "twoStep.", "mfa.", "devices.", "apiKeys.", "appPasswords.", "settingsPage.appPasswords.", "emailClients.", "mcp."],
+				searchPrefixes: ["settingsPage.security.", "settings.password.", "signIn.", "passkey.", "twoStep.", "mfa.", "devices.", "phoneLink.", "apiKeys.", "appPasswords.", "settingsPage.appPasswords.", "emailClients.", "mcp."],
 				labelKey: "settings.nav.credentials",
 				children: [
 					{ id: "password", labelKey: "settings.nav.password" },

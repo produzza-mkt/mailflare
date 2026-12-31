@@ -9,6 +9,7 @@
 #   browser    runs in the browser only ("use client" module, client UI helper or client-side cache)
 server/runtime/cloudflare-workers-vercel.ts	env	process	Vercel runtime only; tenancy is Node-only
 server/runtime/vercel-env.ts	cached	process	Vercel runtime only; tenancy is Node-only
+server/runtime/mime-slice.ts	BASE64	immutable	constant lookup table, filled at module load and never changed
 server/tenancy/cli.ts	OWN_ENTRIES	immutable	constant set, never changed
 src/app/(dashboard)/use-assistant-availability.ts	lastCheckedAt	browser	"use client" module
 src/app/(settings)/settings/import/page.tsx	defaultSections	browser	"use client" module
