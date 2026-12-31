@@ -415,6 +415,232 @@ describe("tenant leak: HTTP", { skip: skipReason, timeout: 600_000 }, () => {
 		});
 	});
 
+	describe("CalDAV/CardDAV and app passwords stay inside their tenant", () => {
+		const NS = 'xmlns:A="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:R="urn:ietf:params:xml:ns:carddav" xmlns:S="http://calendarserver.org/ns/"';
+		const KINDS = [
+			{ area: "calendars", ext: "ics", type: "text/calendar", reportNs: "C", data: "calendar-data", multiget: "calendar-multiget", query: "calendar-query", filter: '<C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter>', seeded: (t) => `Collide event ${t.id}` },
+			{ area: "addressbooks", ext: "vcf", type: "text/vcard", reportNs: "R", data: "address-data", multiget: "addressbook-multiget", query: "addressbook-query", filter: '<R:filter><R:prop-filter name="FN"/></R:filter>', seeded: (t) => `Collide contact ${t.id}` },
+		];
+		const userIds = new Map();
+		const uid = (t) => userIds.get(t.id);
+		const home = (t, kind, id = uid(t)) => `/dav/${kind.area}/${id}/default/`;
+		const dav = (t, method, path, { body, headers = {}, secret = t.appPassword } = {}) =>
+			http(port(), { method, host: t.host, path, body, headers: { ...basic(`admin@${t.domain}`, secret), "X-Forwarded-Proto": "https", ...headers } });
+		const xml = (t, method, path, body, depth = "0") => dav(t, method, path, { body: `<?xml version="1.0"?>${body}`, headers: { Depth: depth, "Content-Type": "application/xml" } });
+		const propfind = (t, path, depth = "0") => xml(t, "PROPFIND", path, `<A:propfind ${NS}><A:prop><A:resourcetype/><A:getetag/><A:sync-token/><S:getctag/></A:prop></A:propfind>`, depth);
+		const query = (t, kind, path = home(t, kind)) => xml(t, "REPORT", path, `<${kind.reportNs}:${kind.query} ${NS}><A:prop><A:getetag/><${kind.reportNs}:${kind.data}/></A:prop>${kind.filter}</${kind.reportNs}:${kind.query}>`, "1");
+		const multiget = (t, kind, hrefs, path = home(t, kind)) => xml(t, "REPORT", path, `<${kind.reportNs}:${kind.multiget} ${NS}><A:prop><A:getetag/><${kind.reportNs}:${kind.data}/></A:prop>${hrefs.map((href) => `<A:href>${href}</A:href>`).join("")}</${kind.reportNs}:${kind.multiget}>`, "1");
+		const sync = (t, kind, token, path = home(t, kind)) => xml(t, "REPORT", path, `<A:sync-collection ${NS}><A:sync-token>${token}</A:sync-token><A:sync-level>1</A:sync-level><A:prop><A:getetag/></A:prop></A:sync-collection>`);
+		const tokenIn = (res) => res.text.match(/<(?:\w+:)?sync-token>([^<]+)</)?.[1];
+		const position = async (t, kind) => {
+			const res = await propfind(t, home(t, kind));
+			assert.equal(res.status, 207, res.text);
+			const ctag = res.text.match(/getctag>([^<]+)</)?.[1];
+			assert.ok(ctag && tokenIn(res), res.text);
+			return { ctag, token: tokenIn(res) };
+		};
+		/** Resource names the collection of `t` lists to `t` itself. */
+		const members = async (t, kind) => {
+			const res = await propfind(t, home(t, kind), "1");
+			assert.equal(res.status, 207, res.text);
+			return [...res.text.matchAll(new RegExp(`${home(t, kind)}([^<]+\\.${kind.ext})<`, "g"))].map((match) => match[1]);
+		};
+		const item = (kind, resourceUid, marker) => (kind.area === "calendars"
+			? ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//leak//EN", "BEGIN:VEVENT", `UID:${resourceUid}`, "DTSTAMP:20260101T000000Z", "DTSTART:20300101T100000Z", "DTEND:20300101T110000Z", `SUMMARY:${marker}`, "END:VEVENT", "END:VCALENDAR", ""]
+			: ["BEGIN:VCARD", "VERSION:3.0", `UID:${resourceUid}`, `FN:${marker}`, `N:${marker};;;;`, `EMAIL:${resourceUid}@example.invalid`, "END:VCARD", ""]).join("\r\n");
+		const put = (t, kind, path, body, headers = {}) => dav(t, "PUT", path, { body, headers: { "Content-Type": `${kind.type}; charset=utf-8`, ...headers } });
+		/** Everything the tenant's own collection holds: names, etags and bodies. */
+		const contents = async (t, kind) => {
+			const res = await query(t, kind);
+			assert.equal(res.status, 207, res.text);
+			return res.text.split(/<(?:\w+:)?response>/).slice(1).sort().join("\n");
+		};
+
+		before(async () => {
+			for (const t of [A, B]) userIds.set(t.id, (await t.admin.json("GET", "/api/app-passwords")).dav.userId);
+			assert.ok(uid(A) && uid(B));
+			assert.notEqual(uid(A), uid(B));
+		});
+
+		test("B's app password on B cannot read or change anything through A's user id", async () => {
+			const nobody = "usr_doesnotexist0000000000";
+			const real = new Map();
+			const before = new Map();
+			for (const kind of KINDS) {
+				const names = await members(A, kind);
+				assert.ok(names.length, `control: A has a resource in ${kind.area}`);
+				real.set(kind, names[0]);
+				before.set(kind, { a: await contents(A, kind), b: await contents(B, kind), ctag: (await position(A, kind)).ctag });
+				assert.ok(before.get(kind).a.includes(kind.seeded(A)), `control: A reads its own ${kind.area}`);
+				assert.equal((await propfind(B, home(B, kind))).status, 207, "control: B reaches its own collection");
+			}
+			const probe = async (label, run) => {
+				const crossed = await run(uid(A));
+				const unknown = await run(nobody);
+				assert.equal(crossed.status, 404, `${label}: ${crossed.status} ${crossed.text.slice(0, 300)}`);
+				assert.equal(crossed.status, unknown.status, label);
+				assert.equal(crossed.text, unknown.text, label);
+				assert.equal(crossed.headers["content-type"], unknown.headers["content-type"], label);
+				assert.equal(crossed.headers.etag, unknown.headers.etag, label);
+				assertNoTrace(crossed, A, label);
+			};
+			for (const depth of ["0", "1"]) await probe(`PROPFIND ${depth} principal`, (id) => propfind(B, `/dav/principals/${id}/`, depth));
+			for (const kind of KINDS) {
+				const name = real.get(kind);
+				for (const depth of ["0", "1"]) {
+					await probe(`PROPFIND ${depth} ${kind.area} home`, (id) => propfind(B, `/dav/${kind.area}/${id}/`, depth));
+					await probe(`PROPFIND ${depth} ${kind.area}`, (id) => propfind(B, home(B, kind, id), depth));
+					await probe(`PROPFIND ${depth} ${kind.area} resource`, (id) => propfind(B, home(B, kind, id) + name, depth));
+				}
+				await probe(`${kind.query}`, (id) => query(B, kind, home(B, kind, id)));
+				await probe(`${kind.multiget}`, (id) => multiget(B, kind, [home(B, kind, id) + name], home(B, kind, id)));
+				await probe(`sync-collection ${kind.area}`, (id) => sync(B, kind, "", home(B, kind, id)));
+				await probe(`GET ${kind.area}`, (id) => dav(B, "GET", home(B, kind, id) + name));
+				await probe(`PUT over ${kind.area}`, (id) => put(B, kind, home(B, kind, id) + name, item(kind, "intruder", "Intruder")));
+				await probe(`PUT new ${kind.area}`, (id) => put(B, kind, `${home(B, kind, id)}intruder.${kind.ext}`, item(kind, "intruder", "Intruder"), { "If-None-Match": "*" }));
+				await probe(`DELETE ${kind.area}`, (id) => dav(B, "DELETE", home(B, kind, id) + name));
+			}
+			for (const kind of KINDS) {
+				assert.equal(await contents(A, kind), before.get(kind).a, `A's ${kind.area} changed`);
+				assert.equal(await contents(B, kind), before.get(kind).b, `B's ${kind.area} changed`);
+				assert.equal((await position(A, kind)).ctag, before.get(kind).ctag);
+			}
+		});
+
+		test("listing, queries and multiget show each tenant only its own data", async () => {
+			for (const [own, other] of [[B, A], [A, B]]) {
+				for (const kind of KINDS) {
+					const theirs = await members(other, kind);
+					const mine = await members(own, kind);
+					assert.ok(theirs.length && mine.length);
+					const foreign = theirs.filter((name) => !mine.includes(name));
+					assert.ok(foreign.length, "control: the other tenant has names this one does not");
+					const listing = await propfind(own, home(own, kind), "1");
+					for (const name of foreign) assert.ok(!listing.text.includes(name), `PROPFIND on ${own.id} lists ${name}`);
+					assertNoTrace(listing, other, `PROPFIND ${kind.area} on ${own.id}`);
+					const found = await query(own, kind);
+					assert.equal(found.status, 207, found.text);
+					assert.ok(found.text.includes(kind.seeded(own)), `control: ${kind.query} on ${own.id}: ${found.text.slice(0, 400)}`);
+					assertNoTrace(found, other, `${kind.query} on ${own.id}`);
+					const hrefs = theirs.flatMap((name) => [
+						home(other, kind) + name,
+						`https://${other.host}${home(other, kind)}${name}`,
+						`https://${other.host}${home(own, kind)}${name}`,
+					]).concat(foreign.map((name) => home(own, kind) + name));
+					const got = await multiget(own, kind, hrefs);
+					assert.equal(got.status, 207, got.text);
+					assert.ok(!got.text.includes(kind.data) && !got.text.includes("getetag"), `${kind.multiget} on ${own.id} returned a resource: ${got.text.slice(0, 400)}`);
+					assert.match(got.text, /404 Not Found/);
+					assertNoTrace(got, other, `${kind.multiget} on ${own.id}`);
+				}
+			}
+		});
+
+		test("a sync token of A is useless on B, and a write in A does not move B's ctag or sync token", async () => {
+			for (const kind of KINDS) {
+				const initialA = await sync(A, kind, "");
+				const initialB = await sync(B, kind, "");
+				assert.equal(initialA.status, 207, initialA.text);
+				assert.equal(initialB.status, 207, initialB.text);
+				const tokenA = tokenIn(initialA);
+				const tokenB = tokenIn(initialB);
+				assert.ok(tokenA && tokenB);
+				// As issued, and re-addressed to B's host and collection (so only A's epoch is left to tell them apart).
+				const dressed = tokenA.replace(A.host, B.host).replace(uid(A), uid(B));
+				assert.notEqual(dressed, tokenA);
+				for (const token of [tokenA, dressed]) {
+					const res = await sync(B, kind, token);
+					assert.equal(res.status, 403, `${token} on B: ${res.status} ${res.text.slice(0, 300)}`);
+					assert.match(res.text, /valid-sync-token/);
+					assertNoTrace(res, A, "sync on B");
+				}
+				const beforeA = await position(A, kind);
+				const beforeB = await position(B, kind);
+				const path = `${home(A, kind)}only-alpha-sync.${kind.ext}`;
+				for (const step of [() => put(A, kind, path, item(kind, "only-alpha-sync", "SECRET-ALPHA sync"), { "If-None-Match": "*" }), () => dav(A, "DELETE", path)]) {
+					const res = await step();
+					assert.ok(res.status === 201 || res.status === 204, `${res.status} ${res.text}`);
+					assert.notEqual((await position(A, kind)).ctag, beforeA.ctag, "control: A's ctag moves");
+					assert.deepEqual(await position(B, kind), beforeB);
+					const changes = await sync(B, kind, tokenB);
+					assert.equal(changes.status, 207, changes.text);
+					assert.ok(!changes.text.includes("only-alpha-sync"), changes.text);
+					assert.equal(tokenIn(changes), tokenB);
+				}
+			}
+		});
+
+		test("the same resource name and UID live separately in each tenant", async () => {
+			for (const kind of KINDS) {
+				const name = `collide.${kind.ext}`;
+				for (const t of [A, B]) {
+					const res = await put(t, kind, home(t, kind) + name, item(kind, "collide-uid", `Same name of ${t.id}`), { "If-None-Match": "*" });
+					assert.equal(res.status, 201, `PUT on ${t.id}: ${res.status} ${res.text}`);
+				}
+				for (const [own, other] of [[A, B], [B, A]]) {
+					const res = await dav(own, "GET", home(own, kind) + name);
+					assert.equal(res.status, 200, res.text);
+					assert.ok(res.text.includes(`Same name of ${own.id}`), res.text);
+					assert.ok(!res.text.includes(`Same name of ${other.id}`), res.text);
+				}
+				const keptB = await dav(B, "GET", home(B, kind) + name);
+				assert.equal((await dav(A, "DELETE", home(A, kind) + name)).status, 204);
+				assert.equal((await dav(A, "GET", home(A, kind) + name)).status, 404);
+				const stillB = await dav(B, "GET", home(B, kind) + name);
+				assert.equal(stillB.status, 200, "deleting on A deleted on B");
+				assert.equal(stillB.text, keptB.text);
+				assert.equal(stillB.headers.etag, keptB.headers.etag);
+				assert.equal((await dav(B, "DELETE", home(B, kind) + name)).status, 204);
+			}
+		});
+
+		test("an app password revoked on A stops at once on A; B's keeps working", async () => {
+			const created = await A.admin.json("POST", "/api/app-passwords", {
+				name: "To be revoked",
+				protocols: A.protocols,
+				mailboxIds: [A.adminMailbox.id],
+				stepUpToken: await A.admin.stepUp("app_password.create", "Collide-Pass-123"),
+			});
+			const use = (t, secret) => dav(t, "PROPFIND", "/dav/", { secret, headers: { Depth: "0" } });
+			assert.equal((await use(A, created.key)).status, 207);
+			// B's admin naming A's app password id revokes nothing.
+			assert.equal((await B.admin.req("DELETE", `/api/app-passwords/${created.id}`)).status, 404);
+			assert.equal((await use(A, created.key)).status, 207);
+			await A.admin.json("DELETE", `/api/app-passwords/${created.id}`);
+			assert.equal((await use(A, created.key)).status, 401);
+			assert.equal((await http(port(), { host: A.host, path: "/.well-known/jmap", headers: basic(`admin@${A.domain}`, created.key) })).status, 401);
+			assert.equal((await use(B, B.appPassword)).status, 207);
+		});
+
+		test("the addresses shown with app passwords are the asking tenant's own APP_URL", async () => {
+			// Not the request's own origin, so the answer can only come from the tenant's setting.
+			const publicUrl = (t) => `https://mail.${t.host}`;
+			const shown = async (t) => (await t.admin.get("/api/app-passwords")).json();
+			// Settings apply when the tenant's runtime is opened again (docs/multi-tenancy.md): suspend and activate.
+			const reopen = (t, args) => {
+				world.cli(["config", ...args]);
+				world.cli(["suspend", t.id]);
+				world.cli(["activate", t.id]);
+			};
+			const originBecomes = async (t, expected) => assert.ok(await eventually(async () => (await shown(t))?.dav?.origin === expected), `${t.id}: origin never became ${expected}`);
+			const unconfigured = new Map();
+			for (const t of [A, B]) unconfigured.set(t.id, (await shown(t)).dav.origin);
+			try {
+				for (const t of [A, B]) reopen(t, ["set", t.id, `APP_URL=${publicUrl(t)}`]);
+				for (const t of [A, B]) await originBecomes(t, publicUrl(t));
+				for (const [own, other] of [[A, B], [B, A], [A, B]]) {
+					const body = await shown(own);
+					assert.equal(body.dav.origin, publicUrl(own));
+					assert.equal(body.jmapSessionUrl, `${publicUrl(own)}/jmap/session`);
+					assert.ok(!JSON.stringify(body).includes(other.host), JSON.stringify(body));
+				}
+			} finally {
+				for (const t of [A, B]) reopen(t, ["unset", t.id, "APP_URL"]);
+				for (const t of [A, B]) await originBecomes(t, unconfigured.get(t.id));
+			}
+		});
+	});
+
 	describe("shared process state and caches", () => {
 		test("branding, JMAP session and DAV discovery are each tenant's own", async () => {
 			const brandA = (await http(port(), { host: A.host, path: "/api/branding" })).json();
