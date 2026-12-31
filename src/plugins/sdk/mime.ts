@@ -19,11 +19,15 @@ export function encodeHeaderText(value: string): string {
 
 /** `Name <a@b>` keeps the address and encodes the name; a bare address passes through. */
 export function encodeAddress(value: string): string {
-	const match = value.match(/^\s*(.*?)\s*<([^<>]+)>\s*$/);
-	if (!match) return value.replace(/[\r\n]+/g, "").trim();
-	const name = match[1].replace(/^"(.*)"$/, "$1").replace(/\\"/g, '"');
-	if (!name) return `<${match[2]}>`;
-	return hasNonAscii(name) ? `${encodeHeaderText(name)} <${match[2]}>` : `"${name.replace(/(["\\])/g, "\\$1")}" <${match[2]}>`;
+	// Split by position: a pattern with a lazy name next to optional spaces takes quadratic time on long runs of spaces.
+	const trimmed = value.trim();
+	const open = trimmed.endsWith(">") ? trimmed.lastIndexOf("<") : -1;
+	const address = open >= 0 ? trimmed.slice(open + 1, -1) : "";
+	const rawName = open >= 0 ? trimmed.slice(0, open).trim() : "";
+	if (!address || address.includes(">") || /[\r\n\u2028\u2029]/.test(rawName)) return value.replace(/[\r\n]+/g, "").trim();
+	const name = rawName.replace(/^"(.*)"$/, "$1").replace(/\\"/g, '"');
+	if (!name) return `<${address}>`;
+	return hasNonAscii(name) ? `${encodeHeaderText(name)} <${address}>` : `"${name.replace(/(["\\])/g, "\\$1")}" <${address}>`;
 }
 
 /** The bare address of `Name <a@b>` or `a@b`, used for the SMTP envelope. */

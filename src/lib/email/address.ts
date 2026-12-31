@@ -19,7 +19,9 @@ export function parseEmailAddressParts(value: string): EmailAddressParts {
 	// A quoted display name may contain backslash-escaped quotes and
 	// backslashes, as written by formatEmailAddress (`"Maya \"MJ\" Chen"`).
 	// The name is optional: `<bob@example.com>` is a valid address on its own.
-	const headerMatch = trimmed.match(/^(?:"((?:[^"\\]|\\.)*)"|([^<"]+))?\s*<([^>]+)>$/);
+	// Only the quoted form allows for spaces before `<`: the bare name already takes them, and a second
+	// quantifier over the same spaces makes the time grow with the square of their number.
+	const headerMatch = trimmed.match(/^(?:"((?:[^"\\]|\\.)*)"\s*|([^<"]+))?<([^>]+)>$/);
 
 	if (headerMatch) {
 		const quotedName = headerMatch[1]?.replace(/\\(.)/g, "$1");
